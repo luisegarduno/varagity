@@ -838,25 +838,53 @@ selection are deliberately orthogonal. Operational facts:
   structurally rejects bi-encoders (e5, jina) there, and the rerank client
   surfaces that as a clear, non-retryable error instead of backing off into
   it. Never point `RERANK_MODEL` at an embedding model.
+- **Each rerank document is capped at `RERANK_MAX_DOC_TOKENS`** (default
+  768), counted with the reranker's own tokenizer
+  ([below](#first-run-model-downloads)). The blurb is trimmed first and the
+  chunk is cut last. With a question of up to 256 tokens and a pair's 4
+  special tokens, no pair is then longer than the 1,028 tokens infinity
+  warms the reranker up with at startup. Attention memory grows with the
+  square of the pair length, so prove a higher cap on this card before
+  keeping it. The knob is env-only — not in the settings drawer.
+- **A reranker that runs out of GPU memory hangs; it does not crash.** The
+  allocation fails inside onnxruntime, and infinity's rerank worker stops
+  without failing the request. Its log
+  (`docker compose logs infinity-embeddings`) reads
+  `Failed to allocate memory for requested buffer`. From then on
+  `/v1/rerank` never answers, while the container stays `healthy` and
+  `/health` returns 200. The rerank client does not retry a read timeout, so
+  the question fails after one 120 s wait, with an error that starts
+  `no rerank response in 120 s` and says to restart `infinity-embeddings`.
+  Nothing recovers the worker in-process, so run
+  `docker compose restart infinity-embeddings`. Connection errors, 5xx and
+  429 still get the client's four attempts.
 - **Measured cost: ≈0.66 s per query** for the default 40-candidate pool on
   this card — charted as the `rerank` stage on Grafana's Query dashboard.
 
 ## First-run model downloads
 
-Beyond the bind-mounted LLM/embedding models, three things download on first
+Beyond the bind-mounted LLM/embedding models, four things download on first
 use and are cached afterwards:
 
 - **Docling layout/table models** → `~/.cache/huggingface` (first PDF parse).
 - **EasyOCR weights** → pinned to `~/.cache/docling/models/EasyOcr` by our
   engine factory (first OCR fallback).
+- **The reranker's `tokenizer.json`** (17 MB, from the `RERANK_MODEL`
+  repository on Hugging Face) → `~/.cache/huggingface` (first `reranked`
+  question). The rerank document cap counts with it. The Python containers
+  don't mount the embedding models' directory, so they fetch their own
+  copy. If it can't load (no network, or `RERANK_MODEL` names no Hugging
+  Face repository), the cap counts characters instead, which trims more
+  than it needs to, and one warning is logged. A question never fails on
+  it, but the process keeps the character count until it restarts.
 - **tiktoken's `cl100k_base`** ranks file (first token count; if it can't
   download, counting degrades to a chars/4 estimate with a warning — ingest
   never fails on it).
 
 In-container, the `model_cache` volume (mounted over `/home/user/.cache` in
 **both** the `app` and `api` containers — CLI- and GUI-triggered ingests
-share one cache) covers the first two, so they survive rebuilds. Expect the
-first PDF ingest to be minutes slower than steady state.
+share one cache) covers the first three, so they survive rebuilds. Expect
+the first PDF ingest to be minutes slower than steady state.
 
 ## Containers & file permissions
 
@@ -1115,6 +1143,8 @@ context):
 | ES `red`, ingest hangs/times out | Host disk > 90% (watermarks) — free disk; testcontainers are immune by config |
 | `localhost:8081` unreachable | infinity binds a specific interface — `docker compose port infinity-embeddings 8081` |
 | infinity crashes at warmup after GPU/engine changes | torch has no `sm_120` kernels — keep `INFINITY_ENGINE=optimum`; reranker OOM → keep the `32;4` batch cap |
+| A `reranked` question fails after 2 minutes with `no rerank response in 120 s` | infinity's rerank worker has stopped, most likely on a GPU OOM (`Failed to allocate memory for requested buffer` in its logs); the container still reads `healthy` — `docker compose restart infinity-embeddings`, and lower `RERANK_MAX_DOC_TOKENS` if it happens again ([above](#the-reranker-rides-the-embedding-container)) |
+| Logs warn `reranker tokenizer for … unavailable` | The reranker's `tokenizer.json` didn't load, so the rerank cap counts characters and trims more than it needs to — restore network access (or the Hugging Face cache) and restart the process ([above](#first-run-model-downloads)) |
 | Config change didn't take effect on ingest | Content hashes unchanged — run `ingest --reingest` (or the GUI's stale-banner action) |
 | Ingest warns `no served token count — cutting the document preamble…` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The file still ingests, situated in a shorter byte-safe head. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'` |
 | A file fails contextualization with `exceed_context_size_error` (HTTP 400) | The prompt alone overflows `LLM_CONTEXT_TOKENS`. The document preamble is fitted with the served tokenizer, so this means a chunk far past its 2048-token allowance — a token-based `CHUNK_SIZE` set very high; lower it |

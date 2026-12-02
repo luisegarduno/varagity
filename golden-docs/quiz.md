@@ -565,10 +565,12 @@ out of scope for now; it gets its own set later.
        never `reranked`);
     2. cross-encode every candidate — its **original `content` plus its
        situating blurb**, in the cookbook's `"{content}\n\nContext: {blurb}"`
-       format — against the query at infinity's
+       format, capped at `RERANK_MAX_DOC_TOKENS` with the blurb trimmed
+       first — against the query at infinity's
        `POST /v1/rerank` with `bge-reranker-v2-m3` — a dedicated `httpx`
        `RerankClient`, since the endpoint is not an OpenAI-SDK method, with the
-       same `tenacity` posture as the other clients;
+       other clients' `tenacity` posture, except that a read timeout is not
+       retried (a reranker that has stopped answering stays stopped);
     3. keep `min(k, RERANK_TOP_N)` (default 5), writing `rerank_score`,
        `rerank_delta = pre − post` (+ means moved up), and `final_rank` onto
        each trace; the chunk's `score` becomes the cross-encoder relevance.
