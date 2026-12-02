@@ -68,7 +68,7 @@ flowchart TB
 
 | Service | Image / build | Role | Host port | GPU |
 |---|---|---|---|---|
-| `llamacpp` | `ghcr.io/ggml-org/llama.cpp:server-cuda` | Chat LLM (answers + contextualization blurbs), OpenAI-compatible `/v1`, model `.gguf` bind-mounted from the host | `8080` | GPU 0 (`count: 1`) |
+| `llamacpp` | `ghcr.io/ggml-org/llama.cpp:server-cuda-b12888` (build pinned; `server-cuda` is a moving tag) | Chat LLM (answers + contextualization blurbs), OpenAI-compatible `/v1`, model `.gguf` bind-mounted from the host | `8080` | GPU 0 (`count: 1`) |
 | `infinity-embeddings` | `michaelf34/infinity:0.0.76-trt-onnx` | `multilingual-e5-large-instruct` embeddings (1024-dim) **and** `bge-reranker-v2-m3` at `/v1/rerank`, wired into the query path (see [Reranking](#reranking-wired-in-v2)) | `8081` (single-interface binding) | GPU 1 (`device_ids: ["1"]`) |
 | `postgres` | `pgvector/pgvector:pg16` | Dense vectors + the canonical chunk metadata, plus the v2 conversation and settings tables (see [Data model](data-model.md)) | `5432` | — |
 | `elasticsearch` | `docker.elastic.co/elasticsearch/elasticsearch:9.2.0` | Contextual BM25 index (single-node, `yellow` by design) | `9200` (+ `9300`) | — |

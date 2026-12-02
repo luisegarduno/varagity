@@ -2,7 +2,14 @@ services:
 
   llamacpp:
     container_name: llamacpp
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    # Pinned build. `server-cuda` is a moving tag that upstream re-points at
+    # each new build, and one such build changed a server default under us
+    # (see --parallel below). Bump it on purpose, then re-check what the LLM
+    # client relies on. b12888 has all four (checked 2026-12-02): one slot
+    # under --parallel 1, /tokenize at the server root, HTTP 400
+    # exceed_context_size_error for a prompt over the window, and
+    # finish_reason=length when a generation reaches the window.
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-b12888
     deploy:
       resources:
         reservations:
@@ -15,11 +22,12 @@ services:
     ports:
       - "8080:8080"
     # --parallel 1 is load-bearing: newer server builds default to FOUR slots
-    # sharing the one --ctx-size KV pool (server-cuda is a moving tag; the
-    # default changed under us at b9935). Two ~8k contextualization prompts
-    # cached on different slots then exhaust the pool mid-decode ("Context
-    # size has been exceeded"). One slot = the full window per request, plus
-    # stable prompt-cache reuse across a document's chunks (spec §9.4).
+    # sharing the one --ctx-size KV pool (the default changed under us at
+    # b9935, while the image still tracked the moving server-cuda tag). Two
+    # ~8k contextualization prompts cached on different slots then exhaust
+    # the pool mid-decode ("Context size has been exceeded"). One slot = the
+    # full window per request, plus stable prompt-cache reuse across a
+    # document's chunks (spec §9.4).
     command: >
       -m /models/${BASE_MODEL}
       --host 0.0.0.0 --port 8080
