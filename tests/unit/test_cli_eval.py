@@ -5,6 +5,7 @@ are stubbed at the CLI module boundary (like ``test_cli.py`` does for the
 ingest/query flows); these tests cover the ``eval`` subcommand routing and
 the table renderers over faithful result documents — the exact shapes
 :func:`varagity.eval.evaluate.run_matrix`,
+:func:`varagity.eval.cookbook.run_cookbook_eval`,
 :func:`varagity.eval.evaluate.run_chat_eval`,
 :func:`varagity.eval.graph_eval.run_graph_eval`, and
 :func:`varagity.eval.ocr_benchmark.run_ocr_benchmark` return.
@@ -13,12 +14,12 @@ Documents carry a single k value to keep the tables narrow, and the shared
 console is widened for the module so asserted tokens are never wrapped
 mid-word by rich's 80-column non-terminal default.
 
-The matrix document is built from the strategy table itself, as
-``run_matrix`` builds it, and what the tests expect of its table is derived
-from the same rows: a new strategy needs no edit here.
+The matrix and cookbook documents are built from the strategy table itself,
+as their runners build them, and what the tests expect of each table is
+derived from the same rows: a new strategy needs no edit here.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import pytest
@@ -30,8 +31,12 @@ from varagity.debug.show import console
 from varagity.eval.strategies import (
     CONTEXTUAL_INDEX,
     INDEXES,
+    NO_LLM_PER_QUERY,
+    NONCONTEXTUAL_INDEX,
     STRATEGIES,
     SWEEP_STRATEGIES,
+    EvalIndex,
+    Strategy,
     config_key,
 )
 
@@ -58,6 +63,29 @@ def _scores(base: float, k_values: tuple[int, ...]) -> dict[str, Any]:
     }
 
 
+def _table_configs(
+    strategies: Sequence[Strategy], indexes: Sequence[EvalIndex], n_queries: int
+) -> dict[str, Any]:
+    """The configs of ``strategies`` on each of ``indexes`` they list.
+
+    As ``measure_strategies`` writes them. Config ``n`` (from 1, in table
+    order) scores ``0.35 + n / 20`` and took ``n`` seconds per question.
+    """
+    configs: dict[str, Any] = {}
+    for index in indexes:
+        for strategy in strategies:
+            if index.key in strategy.indexes:
+                n = len(configs) + 1
+                configs[config_key(strategy, index)] = {
+                    "label": strategy.label,
+                    "index": index.key,
+                    "six": strategy.six,
+                    "seconds": float(n * n_queries),
+                    **_scores(0.35 + n / 20, (5,)),
+                }
+    return configs
+
+
 # ── retrieval matrix ─────────────────────────────────────────────────────
 
 _N_QUERIES = 11
@@ -69,25 +97,13 @@ def matrix_doc(*, with_sweep: bool = True) -> dict[str, Any]:
     Config ``n`` (from 1, in table order) scores ``0.35 + n / 20`` and took
     ``n`` seconds per question.
     """
-    configs: dict[str, Any] = {}
-    for index in INDEXES:
-        for strategy in STRATEGIES:
-            if index.key in strategy.indexes:
-                n = len(configs) + 1
-                configs[config_key(strategy, index)] = {
-                    "label": strategy.label,
-                    "index": index.key,
-                    "six": strategy.six,
-                    "seconds": float(n * _N_QUERIES),
-                    **_scores(0.35 + n / 20, (5,)),
-                }
     doc: dict[str, Any] = {
         "kind": "retrieval_matrix",
         "n_queries": _N_QUERIES,
         "k_values": [5],
         "chunks_ingested": 42,
         "indexes": [{"key": index.key, "label": index.label} for index in INDEXES],
-        "configs": configs,
+        "configs": _table_configs(STRATEGIES, INDEXES, _N_QUERIES),
         "results_path": "/data/eval/results/20260721-matrix.json",
     }
     if with_sweep:
@@ -178,6 +194,37 @@ class TestEvalDispatch:
             ["hyde_rerank_contextual", "0.900", "0.905", "—"],
         ]
         assert "Chunker sweep" not in out
+
+    def test_eval_cookbook_runs_the_cookbook_flow_and_renders(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[int] = []
+        monkeypatch.setattr(
+            cli_app, "cookbook_eval_flow", lambda verbose: seen.append(verbose) or cookbook_doc()
+        )
+        # The target replaces the default run: the fixtures matrix stays out of it.
+        monkeypatch.setattr(cli_app, "eval_flow", lambda verbose: seen.append(-1) or matrix_doc())
+        with console.capture() as capture:
+            assert cli_app.run(["-v", "0", "eval", "cookbook"]) == 0
+        assert seen == [0]
+        out = capture.get()
+        assert "Cookbook retrieval" in out
+        assert "248 queries" in out
+        assert "737 chunks" in out
+        assert "recall@5" in out and "pass@5" in out and "s/question" in out
+        assert "20261202-cookbook.json" in out
+        assert "Retrieval matrix" not in out
+
+    def test_eval_cookbook_takes_its_own_verbose_flag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[int] = []
+        monkeypatch.setattr(
+            cli_app, "cookbook_eval_flow", lambda verbose: seen.append(verbose) or cookbook_doc()
+        )
+        with console.capture():
+            assert cli_app.run(["eval", "cookbook", "-v", "2"]) == 0
+        assert seen == [2]
 
     def test_eval_ocr_runs_benchmark_flow(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[int] = []
@@ -392,6 +439,84 @@ class TestShowMatrixResults:
         out = capture.get()
         assert "Retrieval matrix" in out
         assert "Chunker sweep" not in out
+
+
+# ── cookbook retrieval eval ──────────────────────────────────────────────
+
+_COOKBOOK_QUERIES = 248
+
+# What `run_cookbook_eval` measures: the rows that call no LLM per question,
+# on the one index it builds.
+_COOKBOOK_ROWS = [s for s in NO_LLM_PER_QUERY if NONCONTEXTUAL_INDEX.key in s.indexes]
+
+
+def cookbook_doc() -> dict[str, Any]:
+    """A cookbook document, as ``run_cookbook_eval`` writes it.
+
+    One index and the rows without an LLM call on it. Config ``n`` (from 1,
+    in table order) scores ``0.35 + n / 20`` and took ``n`` seconds per
+    question.
+    """
+    return {
+        "kind": "cookbook_retrieval",
+        "dataset": {
+            "repo": "anthropics/claude-cookbooks",
+            "commit": "ed9b068",
+            "documents": 90,
+            "chunks": 737,
+        },
+        "n_queries": _COOKBOOK_QUERIES,
+        "k_values": [5],
+        "ambiguous_golden": ["doc_33_chunk_0", "doc_81_chunk_0"],
+        "chunks_ingested": 737,
+        "indexes": [{"key": NONCONTEXTUAL_INDEX.key, "label": NONCONTEXTUAL_INDEX.label}],
+        "configs": _table_configs(NO_LLM_PER_QUERY, [NONCONTEXTUAL_INDEX], _COOKBOOK_QUERIES),
+        "results_path": "/data/eval/results/20261202-cookbook.json",
+    }
+
+
+def _cookbook_output(doc: dict[str, Any]) -> str:
+    with console.capture() as capture:
+        cli_app._show_cookbook_results(doc)
+    return capture.get()
+
+
+class TestShowCookbookResults:
+    def test_the_title_counts_the_questions_and_the_chunks(self) -> None:
+        out = _cookbook_output(cookbook_doc())
+
+        assert "Cookbook retrieval" in out
+        assert "248 queries" in out
+        assert "737 chunks" in out
+
+    def test_the_rows_sit_under_the_one_index_the_run_built(self) -> None:
+        rows = _body_rows(_cookbook_output(cookbook_doc()), "Cookbook retrieval")
+
+        assert [row[0] for row in rows] == [
+            NONCONTEXTUAL_INDEX.label,
+            *(f"  {strategy.label}" for strategy in _COOKBOOK_ROWS),
+        ]
+        # The heading is a row of its own, with no numbers.
+        assert rows[0][1:] == ["", "", ""]
+
+    def test_each_row_shows_its_scores_and_seconds_per_question(self) -> None:
+        rows = _body_rows(_cookbook_output(cookbook_doc()), "Cookbook retrieval")
+
+        # Config n scores 0.35 + n / 20 and took n × n_queries seconds.
+        assert [row[1:] for row in rows[1:]] == [
+            [f"{0.35 + n / 20:.3f}", f"{0.355 + n / 20:.3f}", f"{n:.2f}"]
+            for n in range(1, len(_COOKBOOK_ROWS) + 1)
+        ]
+
+    def test_the_table_and_the_results_path_are_all_that_prints(self) -> None:
+        out = _cookbook_output(cookbook_doc())
+
+        assert "Chunker sweep" not in out
+        # One table, and nothing between its last line and the path.
+        lines = out.rstrip().splitlines()
+        assert len([line for line in lines if line.startswith("└")]) == 1
+        assert lines[-2].startswith("└")
+        assert lines[-1] == "Results written to /data/eval/results/20261202-cookbook.json"
 
 
 # ── chat-engine eval ─────────────────────────────────────────────────────

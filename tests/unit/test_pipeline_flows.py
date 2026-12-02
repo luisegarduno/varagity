@@ -27,12 +27,16 @@ from tests.unit.test_backup_rag import FakeRebuildBM25, FakeRestoreStore, rezip
 from tests.unit.test_backup_rag import FakeStore as FakeCorpusStore
 from tests.unit.test_backup_rag import chunk as backup_chunk
 from tests.unit.test_backup_rag import document as backup_document
+from tests.unit.test_eval_cookbook import three_documents, write_corpus
 from tests.unit.test_graph_service import FAKE_FORMAT, FakeEngine
 from tests.unit.test_loader import FakeBM25, FakeEmbeddings, FakeStore
 from varagity.chat import PreparedQuery, Turn
+from varagity.eval.containers import EphemeralStores
+from varagity.eval.cookbook import ingest_prechunked, load_cookbook_corpus
 from varagity.graph.base import GRAPH_ENGINE_REGISTRY
 from varagity.graph.records import BuildReport
 from varagity.graph.service import GraphService
+from varagity.ingest.loader import IngestStages
 from varagity.pipeline import ingest_flow, query_flow
 from varagity.pipeline.ingest_flow import (
     chunk_document_task,
@@ -504,6 +508,67 @@ class TestEvalFlows:
         assert result == {"kind": "retrieval_matrix"}
         assert captured["ingest"] is ingest_flow  # eval ingests are tracked subflows
         assert captured["verbose"] == 0
+
+    def test_cookbook_eval_flow_passes_the_tracked_stages(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Its dataset is already chunked: no ingest flow to pass, so the stages go instead."""
+        eval_flow_module = importlib.import_module("varagity.pipeline.eval_flow")
+        from varagity.pipeline import cookbook_eval_flow
+
+        captured: dict[str, object] = {}
+
+        def fake_run_cookbook_eval(**kwargs: object) -> dict[str, str]:
+            captured.update(kwargs)
+            return {"kind": "cookbook_retrieval"}
+
+        monkeypatch.setattr(eval_flow_module, "run_cookbook_eval", fake_run_cookbook_eval)
+        result = cookbook_eval_flow(verbose=2)
+
+        assert result == {"kind": "cookbook_retrieval"}
+        assert set(captured) == {"stages", "verbose"}
+        assert captured["stages"] is ingest_flow_module.TASK_STAGES
+        assert captured["verbose"] == 2
+
+    def test_a_cookbook_ingest_tracks_each_documents_embed_and_store(
+        self, pinned_settings: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Through those stages, the pre-chunked ingest's calls are the eval run's task runs."""
+        eval_flow_module = importlib.import_module("varagity.pipeline.eval_flow")
+        from varagity.pipeline import cookbook_eval_flow
+
+        dataset = load_cookbook_corpus(write_corpus(tmp_path, three_documents()))
+        store, bm25 = FakeStore(), FakeBM25()
+        stores = EphemeralStores(
+            store=store,  # type: ignore[arg-type]
+            bm25=bm25,  # type: ignore[arg-type]
+            pg_conninfo="",
+            es_url="",
+        )
+
+        def ingest_only(*, stages: IngestStages, verbose: int) -> dict[str, int]:
+            # The runner's ingest step, without its containers and model services.
+            written = ingest_prechunked(
+                dataset,
+                stores=stores,
+                embeddings=FakeEmbeddings(),  # type: ignore[arg-type]
+                blurbs=None,
+                reingest=False,
+                stages=stages,
+                verbose=verbose,
+            )
+            return {"chunks_ingested": written}
+
+        monkeypatch.setattr(eval_flow_module, "run_cookbook_eval", ingest_only)
+        state = cookbook_eval_flow(verbose=0, return_state=True)
+
+        assert state.is_completed()
+        assert state.result() == {"chunks_ingested": 5}
+        assert len(store.records) == len(bm25.indexed) == 5
+        # One embed and one store per document, and no other stage: nothing
+        # is discovered, parsed, chunked or contextualized.
+        names = _task_run_names(state.state_details.flow_run_id)
+        assert sorted(names) == ["embed_chunks"] * 3 + ["store_chunks"] * 3
 
     def test_graph_eval_flow_forwards_its_parameters(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The graph bake-off has no ingest seam — engines self-store."""

@@ -1,7 +1,8 @@
 """CLI argument parsing, subcommand dispatch, and the terminal Q&A loop.
 
 Subcommands: ``ingest``, ``chat`` (the default when no subcommand is
-given), and ``eval`` / ``eval ocr`` / ``eval chat`` / ``eval graph``.
+given), and ``eval`` / ``eval cookbook`` / ``eval ocr`` / ``eval chat`` /
+``eval graph``.
 ``chat`` follows the spec §13
 startup sequence: ingest the
 corpus first, then loop — prompt → retrieve → show matches → grounded
@@ -38,6 +39,7 @@ from varagity.logging_setup import setup_logging
 from varagity.models.registry import get_model
 from varagity.pipeline import (
     chat_eval_flow,
+    cookbook_eval_flow,
     eval_flow,
     graph_eval_flow,
     ingest_flow,
@@ -117,12 +119,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="measure retrieval quality (recall@k/pass@k, retrieval matrix) on ephemeral stores",
         description="Run the spec §16 evaluation harness against ephemeral testcontainers "
         "stores (Docker required) and the live GPU services. Without a target, runs the "
-        "retrieval matrix and the chunker sweep; `eval ocr` benchmarks the OCR engines; "
-        "`eval chat` compares the chat engines on multi-turn conversations; "
+        "retrieval matrix and the chunker sweep; `eval cookbook` measures retrieval on "
+        "Anthropic's Contextual Retrieval cookbook dataset; `eval ocr` benchmarks the OCR "
+        "engines; `eval chat` compares the chat engines on multi-turn conversations; "
         "`eval graph` runs the GraphRAG bake-off (no stores — engines self-store).",
     )
     _add_verbose_option(evaluate, default=argparse.SUPPRESS)
     eval_targets = evaluate.add_subparsers(dest="eval_command", metavar="TARGET")
+    eval_cookbook = eval_targets.add_parser(
+        "cookbook",
+        help="measure retrieval on Anthropic's Contextual Retrieval cookbook dataset",
+        description="Ingest the vendored cookbook dataset (data/eval/cookbook), which arrives "
+        "already chunked, into ephemeral stores and score retrieval against its answer key: "
+        "recall@k / pass@k for the strategy table's rows that call no LLM per question, on "
+        "the non-contextual index (the chunks as they are). Needs Docker, the embeddings "
+        "service and the reranker; no LLM is called.",
+    )
+    _add_verbose_option(eval_cookbook, default=argparse.SUPPRESS)
     eval_ocr = eval_targets.add_parser(
         "ocr",
         help="benchmark the OCR engines (CER/WER, pages/sec, retrieval recall)",
@@ -204,6 +217,8 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "ingest":
         return _run_ingest(verbose, reingest=args.reingest)
     if args.command == "eval":
+        if getattr(args, "eval_command", None) == "cookbook":
+            return _run_eval_cookbook(verbose)
         if getattr(args, "eval_command", None) == "ocr":
             return _run_eval_ocr(verbose)
         if getattr(args, "eval_command", None) == "chat":
@@ -366,6 +381,20 @@ def _run_eval(verbose: int) -> int:
     return 0
 
 
+def _run_eval_cookbook(verbose: int) -> int:
+    """Execute the ``eval cookbook`` subcommand: the cookbook retrieval eval.
+
+    Args:
+        verbose: Effective console verbosity.
+
+    Returns:
+        ``0`` on success (a failed run raises).
+    """
+    results = cookbook_eval_flow(verbose=verbose)
+    _show_cookbook_results(results)
+    return 0
+
+
 def _run_eval_ocr(verbose: int) -> int:
     """Execute the ``eval ocr`` subcommand: the OCR engine benchmark.
 
@@ -498,6 +527,20 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
         f"{results['chunks_ingested']} chunks",
     )
     _show_chunker_sweep(results)
+    console.print(f"Results written to [bold]{results['results_path']}[/]")
+
+
+def _show_cookbook_results(results: dict[str, Any]) -> None:
+    """Render the cookbook retrieval eval: the configs table, then the results path.
+
+    Args:
+        results: The :func:`varagity.eval.cookbook.run_cookbook_eval`
+            document.
+    """
+    _show_configs(
+        results,
+        f"Cookbook retrieval — {results['n_queries']} queries, {results['chunks_ingested']} chunks",
+    )
     console.print(f"Results written to [bold]{results['results_path']}[/]")
 
 
