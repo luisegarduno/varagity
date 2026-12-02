@@ -367,8 +367,9 @@ reverse nesting is config-rejected, as are `bm25` — it ignores query
 vectors — and recursion). `HYDE_ENABLED=false` is the same kill-switch
 shape as `RERANK_ENABLED`: `hyde` degrades to its base method's raw-query
 retrieval and logs it — and every generation failure degrades identically
-at `WARNING`. Matrix configs 6–7 (`hyde_contextual`,
-`hyde_rerank_contextual`) measure both forms.
+at `WARNING`. The eval's
+[strategy table](pipelines.md#the-strategy-table) measures both forms
+(`hyde_contextual`, `hyde_rerank_contextual`).
 
 ## The message graph (GraphRAG)
 
@@ -604,7 +605,7 @@ varagity/
 │   ├── backup_runner.py  # the same shape for backup exports and restores, one per corpus
 │   ├── corpus_gate.py    # one writer per corpus across every runner → 409 corpus_busy
 │   └── runtime_settings.py, deps.py
-├── eval/                 # golden set, 7-config matrix, chunker sweep, OCR benchmark, testcontainers
+├── eval/                 # golden set, strategy table + retrieval matrix, chunker sweep, OCR benchmark, testcontainers
 ├── cli/                  # argparse subcommands: ingest / chat / eval [ocr]
 └── debug/show.py         # v_<name>() rich renderers behind the verbose= convention
 

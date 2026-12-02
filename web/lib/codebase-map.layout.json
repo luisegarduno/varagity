@@ -434,7 +434,7 @@
       "from": "eval",
       "to": "qflow",
       "kind": "calls",
-      "label": "5-config matrix"
+      "label": "retrieval matrix"
     },
     {
       "from": "api",
@@ -606,7 +606,7 @@
     [
       "eval",
       {
-        "x": 648,
+        "x": 642,
         "y": 1205.5,
         "w": 222,
         "h": 56
@@ -1330,12 +1330,12 @@
           "y": 1233.5
         },
         {
-          "x": 648,
+          "x": 642,
           "y": 1233.5
         }
       ],
       "labelPos": {
-        "x": 555,
+        "x": 549,
         "y": 1249.5
       }
     },
@@ -1876,13 +1876,13 @@
     {
       "from": "eval",
       "to": "group:1",
-      "label": "5-config matrix",
+      "label": "retrieval matrix",
       "orig": [
         27
       ],
       "points": [
         {
-          "x": 870,
+          "x": 864,
           "y": 1233.5
         },
         {
@@ -1899,7 +1899,7 @@
         }
       ],
       "labelPos": {
-        "x": 978,
+        "x": 975,
         "y": 1249.5
       }
     },

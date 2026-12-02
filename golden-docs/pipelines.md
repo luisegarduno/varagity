@@ -593,16 +593,14 @@ but `eval-graph` also need Docker (ephemeral testcontainers stores — the
 graph harness stores nothing in pg or ES).
 
 - **`eval-matrix`** (`main.py eval`): recall@k / pass@k (k ∈ {5, 10, 20})
-  across the seven-configuration ladder — (1) semantic non-contextual,
-  (2) semantic contextual, (3) contextual BM25, (4) hybrid contextual,
-  (5) **hybrid + rerank contextual** (spec_v2 §5.5 — the ≈67% tier),
-  (6) HyDE → hybrid contextual, (7) **HyDE → hybrid + rerank contextual**
-  (the ADR-016 pairing). Two ingests into **ephemeral testcontainers
-  stores** cover all seven configs (ingest A non-contextual → config 1;
-  ingest B contextual, reingest → configs 2–7); embeddings, the
+  for every row of the [strategy table](#the-strategy-table), on each index
+  the row lists: the non-contextual index, then the contextual one. Both go
+  into the same **ephemeral testcontainers stores**, which hold one index
+  at a time, so the second ingest is a reingest. Embeddings, the
   contextualizing LLM (which also writes the HyDE passages — one
-  generation per query per HyDE config), and the reranker are the live GPU
-  services (stateless). The live corpus is never touched (ADR-003).
+  generation per query per HyDE row), and the reranker are the live GPU
+  services (stateless). The live corpus is never touched (ADR-003). The
+  chunker sweep follows in the same run.
 - **`eval-ocr`** (`main.py eval ocr`): the OCR engine benchmark behind
   ADR-004 — per engine: CER/WER against the fixtures' known ground truth,
   pages/sec, and (supplementary) retrieval recall on the scanned-doc golden
@@ -636,33 +634,65 @@ graph harness stores nothing in pg or ES).
   number. Details and profiles in the
   [runbook](runbook.md#the-graphrag-bake-off-eval-graph).
 
-How `eval-matrix` covers all seven configs with only two ingests into the
+### The strategy table
+
+What `eval-matrix` measures is declared once, in
+`varagity/eval/strategies.py`: every retrieval strategy, and the two indexes
+of the eval's chunks. The `noncontextual` index holds the chunks as they
+are; the `contextual` index holds each chunk with its LLM blurb. A
+**config** is one strategy measured on one index, under the key
+`{strategy}_{index}`: `hybrid_rerank_contextual`, say.
+
+| Strategy | Label | Indexes | One of the six | LLM call per question | Retriever |
+|---|---|---|---|---|---|
+| `semantic` | semantic | both | yes | | `SemanticRetriever` |
+| `bm25` | BM25 | contextual | | | `BM25Retriever` |
+| `hybrid` | hybrid | both | yes | | `HybridRetriever` |
+| `hybrid_rerank` | hybrid + rerank | both | yes | | `RerankedRetriever` over hybrid (spec_v2 §5.5; on the contextual index, the ≈67% tier) |
+| `hybrid_rerank_content_only` | hybrid + rerank, content only | contextual | | | the same pool, with the reranker reading each chunk without its blurb |
+| `hyde` | HyDE → hybrid | contextual | | yes | `HydeRetriever` over hybrid (ADR-016) |
+| `hyde_rerank` | HyDE → hybrid + rerank | contextual | | yes | `RerankedRetriever` over HyDE: the passage steers the pool, the cross-encoder judges the real query |
+
+- **The six** are the Contextual Retrieval comparison: semantic, hybrid and
+  hybrid + rerank, each without and with blurbs. The non-contextual index
+  has no blurbs, so its reranker judges content alone. The content-only row
+  asks for the same judgment on the contextual index, beside the
+  content + blurb input that ships.
+- **One loop runs the table** (`measure_strategies`): ingest an index, check
+  the answer key against it (first index only), then measure every row that
+  lists it. An eval supplies only how to ingest an index, so adding a
+  strategy is one row in the table and no other edit.
+- **The chunker sweep takes its rows from the table too**: the contextual
+  rows with no LLM call per question.
+
+How `eval-matrix` covers both indexes with two ingests into the same
 throwaway stores — and where the chunker sweep rides:
 
 ```mermaid
 flowchart LR
     gpu["live GPU services<br/>embeddings + contextualizing LLM + reranker<br/>(stateless — never touch the live corpus)"]
+    table["strategy table<br/>strategies × indexes"]
 
     subgraph tc["ephemeral testcontainers · pg + ES (ADR-003)"]
-        A["ingest A<br/>CONTEXTUALIZE=false"] --> c1["config 1<br/>semantic non-contextual"]
-        B["ingest B<br/>CONTEXTUALIZE=true, reingest"] --> c2["config 2 · semantic contextual"]
-        B --> c3["config 3 · contextual BM25"]
-        B --> c4["config 4 · hybrid contextual"]
-        B --> c5["config 5 · hybrid + rerank contextual"]
-        B --> c6["config 6 · HyDE → hybrid contextual — ADR-016"]
-        B --> c7["config 7 · HyDE → hybrid + rerank contextual"]
-        B --> sweep["chunker sweep — spec_v2 §7<br/>reingest per strategy ×<br/>{semantic, bm25, hybrid, reranked}<br/>(no HyDE re-measure: the passage depends on the query, not the boundaries)"]
+        A["non-contextual index<br/>ingest, CONTEXTUALIZE=false<br/>check the answer key<br/>measure its rows"]
+        B["contextual index<br/>reingest, CONTEXTUALIZE=true<br/>measure its rows"]
+        sweep["chunker sweep — spec_v2 §7<br/>reingest per chunking strategy ×<br/>the contextual rows with no LLM call per question<br/>(no HyDE re-measure: the passage depends on the query, not the boundaries)"]
+        A --> B --> sweep
     end
 
+    table --> A
+    table --> B
+    table --> sweep
     gpu -.-> A
     gpu -.-> B
     gpu -.-> sweep
 ```
 
 **The chunker sweep** (spec_v2 §7, ADR-008) follows the matrix in the same
-run: every registered strategy is ingested contextually
-(`recursive_character` reuses ingest B's index; the other four reingest over
-the same throwaway stores) and measured across all four retrieval methods.
+run: every registered chunking strategy is ingested contextually
+(`recursive_character` reuses the contextual index the matrix left loaded;
+each other strategy reingests over the same throwaway stores) and measured
+across the table's sweep rows.
 Golden refs are re-resolved **by fact** per strategy
 (`resolve_golden_by_fact`): the golden set's `chunk_index` anchors are
 authored against the default boundaries and are meaningless under a foreign
@@ -679,6 +709,22 @@ of golden chunks in the top-k, averaged); `pass@k` is the strict complement
 variants are the same two numbers with each golden ref generalized from one
 chunk id to its acceptable fact-carrying set.
 
+The matrix file describes itself. `indexes` lists the indexes that ran, and
+each entry of `configs` records, beside its `recall` and `pass` scores:
+
+| Field | What it holds |
+|---|---|
+| `label` | The row's display label, from the strategy table |
+| `index` | The key of the index it was measured on |
+| `six` | Whether it is one of the six |
+| `seconds` | Wall-clock time of the one measurement that covers all of the config's questions. A rerank row's time includes its hybrid base, and a HyDE row's includes its generation |
+
+Each sweep entry carries the same fields, under its strategy's key
+(`sweep_retrieval_configs` lists the keys). The CLI draws its table from the
+file: rows sit under their index's heading, rows outside the six print dim,
+and `s/question` is `seconds` over the question count. A file from before
+the strategy table still renders — by raw key, with a dash for the time.
+
 !!! note "The fixtures corpus saturates the matrix"
     At 16 chunks, k ≤ 20 ≥ corpus size, so every config scores 1.000 at
     k ∈ {10, 20} — the harness is proven, but the numbers only become a
@@ -693,7 +739,7 @@ chunk id to its acceptable fact-carrying set.
 |---|---|---|
 | `uv run main.py ingest [--reingest]` | `ingest` | One tracked ingest run; exit 1 if any file failed — or, with one line, if a backup restore holds the corpus |
 | `uv run main.py chat` *(default)* | `ingest`, then `query` per question | Spec §13 startup sequence: ingest first, then the Q&A loop (`:quit` exits). Since v3 the loop threads an **in-memory history** into each turn (session-scoped, cleared by `:quit`, never persisted) so the configured chat engine can condense |
-| `uv run --group eval main.py eval` | `eval-matrix` (+ ingest subflows) | 7-config retrieval matrix + the chunker sweep, on ephemeral stores |
+| `uv run --group eval main.py eval` | `eval-matrix` (+ ingest subflows) | The retrieval matrix (every config of the [strategy table](#the-strategy-table)) + the chunker sweep, on ephemeral stores |
 | `uv run --group eval main.py eval ocr` | `eval-ocr` (+ ingest subflows) | OCR engine benchmark (CER/WER, pages/s, recall) |
 | `uv run --group eval main.py eval chat` | `eval-chat` (+ ingest subflow) | Multi-turn chat-engine eval over the conversation fixtures ([above](#evaluation-flows)) |
 | `uv run main.py eval graph` | `eval-graph` | GraphRAG regression harness over its own throwaway workdirs (no `--group eval`, no stores — [runbook](runbook.md#the-graphrag-bake-off-eval-graph)) |

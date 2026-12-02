@@ -132,7 +132,7 @@ the cross-encoder keeps the top `RERANK_TOP_N`.
 uv run main.py ingest              # ingest DOCS_PATH into both stores
 uv run main.py ingest --reingest   # re-process after pipeline-setting changes
 uv run main.py chat                # ingest, then Q&A loop (the default command)
-uv run --group eval main.py eval       # retrieval-quality matrix (5 configs × k) + chunker sweep
+uv run --group eval main.py eval       # retrieval matrix + chunker sweep
 uv run --group eval main.py eval ocr   # OCR engine benchmark (CER/WER, pages/s)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017)
 ```

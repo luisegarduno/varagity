@@ -115,7 +115,7 @@ uv run main.py ingest              # ingest DOCS_PATH into both stores
 uv run main.py ingest --reingest   # re-process (config changes don't change content hashes)
 uv run main.py chat                # ingest, then terminal Q&A (default command; :quit exits)
 uv run uvicorn varagity.api.main:create_app --factory --port 8000   # API on the host
-uv run --group eval main.py eval       # 7-config retrieval matrix + chunker sweep (needs Docker + live GPU services)
+uv run --group eval main.py eval       # retrieval matrix + chunker sweep (needs Docker + live GPU services)
 uv run --group eval main.py eval ocr   # OCR engine benchmark
 uv run --group eval main.py eval chat  # multi-turn chat-engine eval (the ADR-011 decision harness)
 uv run main.py eval graph              # graph-engine eval (the ADR-017 harness; live GPUs + Prefect, no stores)
