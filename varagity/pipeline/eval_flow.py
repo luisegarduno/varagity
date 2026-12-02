@@ -5,9 +5,10 @@ Thin ``@flow`` shells over :func:`varagity.eval.evaluate.run_matrix`,
 :func:`varagity.eval.ocr_benchmark.run_ocr_benchmark` and
 :func:`varagity.eval.graph_eval.run_graph_eval`, passing the tracked
 :func:`~varagity.pipeline.ingest_flow.ingest_flow` through the harness's
-ingest seam — every eval ingest (two for the matrix, one each for the
-chat eval and per OCR engine) is a subflow with per-stage task runs at
-the Prefect UI, and the eval run itself is one flow run. The graph
+ingest seam — every eval ingest (one per index and one per further swept
+chunker for the matrix, one each for the chat eval and per OCR engine) is
+a subflow with per-stage task runs at the Prefect UI, and the eval run
+itself is one flow run. The graph
 bake-off has no ingest seam to thread: graph engines self-store, so its
 flow is a pure tracking shell.
 
@@ -30,7 +31,7 @@ from varagity.pipeline.ingest_flow import ingest_flow
 
 @flow(name="eval-matrix", validate_parameters=False)
 def eval_flow(verbose: int | None = None) -> dict[str, Any]:
-    """Run the 7-configuration retrieval matrix as a tracked flow run.
+    """Run the retrieval matrix and the chunker sweep as a tracked flow run.
 
     Args:
         verbose: Console verbosity (0–2); defaults to

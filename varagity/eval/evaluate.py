@@ -1,23 +1,31 @@
-"""Retrieval evaluation: recall@k / pass@k over the 7-config matrix (spec §16).
+"""Retrieval evaluation: recall@k / pass@k over the strategy table (spec §16).
 
-Quantifies the retrieval-quality ladder, on the golden set over
-``tests/fixtures/corpus``:
+Quantifies the retrieval-quality ladder on the golden set over
+``tests/fixtures/corpus``. What is measured is declared once, in
+:mod:`varagity.eval.strategies`: every strategy in the table runs on each
+index it lists — the non-contextual one (chunks as they are) and the
+contextual one (each chunk with its LLM blurb) — as the config
+``{strategy}_{index}``. The ladder climbs from ``semantic_noncontextual``,
+the vanilla-RAG v1 baseline, through contextual embeddings
+(``semantic_contextual``, ≈35% tier) and rank fusion
+(``hybrid_contextual``, ≈49% tier, the default) to cross-encoder
+re-ranking (``hybrid_rerank_contextual``, ≈67% tier, spec_v2 §5.5); the
+table's other rows are measured beside it.
 
-1. ``semantic_noncontextual`` — the vanilla-RAG v1 baseline,
-2. ``semantic_contextual`` — contextual embeddings (≈35% tier),
-3. ``bm25_contextual`` — contextual BM25,
-4. ``hybrid_contextual`` — rank fusion (≈49% tier, the default),
-5. ``hybrid_rerank_contextual`` — + cross-encoder re-ranking (≈67% tier,
-   spec_v2 §5.5),
-6. ``hyde_contextual`` — HyDE over the same hybrid base (ADR-016): the
-   dense arm searches with an LLM-written hypothetical passage,
-7. ``hyde_rerank_contextual`` — the HyDE+rerank pairing (``reranked``
-   composing ``hyde``): HyDE steers the candidate pool, the cross-encoder
-   judges the real query.
+:func:`measure_strategies` is the loop that runs the table: for each index
+in turn it ingests, then measures every row that lists that index. Every
+eval over the table shares it and supplies only how to ingest an index.
+Each config it returns carries its label, its index, whether it is one of
+the six Contextual Retrieval strategies, and its ``seconds`` beside its
+scores, so a results file describes itself. ``seconds`` is the wall-clock
+time of the one :func:`measure_retriever` call that covers all of a
+config's questions: a rerank row's time includes its base retrieval, and a
+HyDE row's includes its passage generations.
 
 The **chunker sweep** (spec_v2 §7.4) follows the matrix: every
 registered chunking strategy gets its own contextual ingest over the same
-ephemeral stores and is measured across the contextual retrieval configs.
+ephemeral stores and is measured across :data:`SWEEP_RETRIEVAL_CONFIGS` —
+the table's contextual rows that call no LLM per question.
 Because the golden set's ``chunk_index`` refs are authored against the
 pinned default boundaries, the sweep re-resolves each ref **by content**:
 a ref's ``fact`` snippet is located in the strategy-true chunks
@@ -28,14 +36,15 @@ foreign boundaries would measure nothing but the boundary mismatch.
 Measurement runs against **ephemeral testcontainers stores** (plan decision
 #4) so the live corpus is never touched, while embeddings, the
 contextualizing LLM, and the reranker are the real GPU services from the
-running compose stack (they are stateless). Two ingests cover all seven
-configs: ingest A (``CONTEXTUALIZE=false``) backs config 1; ingest B
-(``CONTEXTUALIZE=true``, ``reingest`` over the same stores) backs configs
-2–7 against the same index — and doubles as the sweep's
-``recursive_character`` row. Each remaining strategy adds one reingest.
-The two HyDE configs additionally pay one live-LLM passage generation per
-query each (independent generations — sampling noise between configs 6 and
-7 is part of what the pairing comparison measures).
+running compose stack (they are stateless). One pair of stores holds one
+index at a time, so the two indexes are two ingests: the non-contextual
+one (``CONTEXTUALIZE=false``) first, then the contextual one
+(``CONTEXTUALIZE=true``, a ``reingest`` over the same stores), which
+doubles as the sweep's ``recursive_character`` row. Each remaining
+chunking strategy adds one reingest. The HyDE rows additionally pay one
+live-LLM passage generation per query each (independent generations —
+sampling noise between ``hyde`` and ``hyde_rerank`` is part of what the
+pairing comparison measures).
 
 Metric semantics: :func:`recall_at_k` is the Anthropic cookbook's
 evaluation number (there called *Pass@n*) — the per-query fraction of
@@ -74,6 +83,7 @@ import os
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -95,15 +105,22 @@ from varagity.eval.datasets import (
     load_golden,
     resolve_golden,
 )
+from varagity.eval.strategies import (
+    CONTEXTUAL_INDEX,
+    INDEXES,
+    STRATEGIES,
+    SWEEP_STRATEGIES,
+    EvalIndex,
+    RetrieverDeps,
+    Strategy,
+    config_key,
+)
 from varagity.ingest.loader import IngestSummary, ingest_corpus
 from varagity.models.llm import LLMClient
 from varagity.models.registry import get_model
 from varagity.retrieval.base import Retriever
-from varagity.retrieval.bm25 import BM25Retriever
 from varagity.retrieval.hybrid import HybridRetriever
-from varagity.retrieval.hyde import HydeRetriever
 from varagity.retrieval.reranked import RerankedRetriever
-from varagity.retrieval.semantic import SemanticRetriever
 from varagity.stores.records import RetrievedChunk
 from varagity.stores.vector_store import ContextualVectorDB
 
@@ -128,11 +145,11 @@ RESULTS_DIR = Path("data/eval/results")
 # The pipeline settings every eval run pins (see the module docstring).
 # CONTEXTUALIZE is deliberately absent — it is the variable under test —
 # as are the model endpoints, which name the live GPU services. The rerank
-# pins (spec_v2 §5.5) hold RERANK_TOP_N at max(K_VALUES) so the reranked
-# config fills the deepest reported cut, and TOP_K alongside it so the
+# pins (spec_v2 §5.5) hold RERANK_TOP_N at max(K_VALUES) so the rerank
+# rows fill the deepest reported cut, and TOP_K alongside it so the
 # combination stays valid whatever RETRIEVAL_METHOD the host env selects.
 # The HyDE pins are the PINNED_CHAT_SETTINGS lesson over again: a host env
-# with HYDE_ENABLED=false would silently measure configs 6–7 as plain
+# with HYDE_ENABLED=false would silently measure the HyDE rows as plain
 # hybrid(+rerank).
 PINNED_EVAL_SETTINGS: dict[str, str] = {
     "ALLOWED_EXTENSIONS": ".pdf,.txt,.md",
@@ -161,11 +178,10 @@ PINNED_EVAL_SETTINGS: dict[str, str] = {
 # `ingest_flow` (same keyword surface), injected by the pipeline layer.
 IngestCallable = Callable[..., IngestSummary]
 
-# The retrieval configs each swept chunker is measured across (the matrix's
-# contextual ladder; the CONTEXTUALIZE dimension is orthogonal to chunking
-# and already measured by configs 1–2, so the sweep doesn't re-pay a
-# non-contextual ingest per strategy).
-SWEEP_RETRIEVAL_CONFIGS: tuple[str, ...] = ("semantic", "bm25", "hybrid", "reranked")
+# The strategies each swept chunker is measured across, by key: a view of
+# the strategy table (SWEEP_STRATEGIES says which rows, and why), written
+# into the matrix document as "sweep_retrieval_configs".
+SWEEP_RETRIEVAL_CONFIGS: tuple[str, ...] = tuple(strategy.key for strategy in SWEEP_STRATEGIES)
 
 # The retrieval configs each chat engine is measured across: the production
 # method and its base. Each turn condenses once; the same search_query is
@@ -693,6 +709,155 @@ def validate_golden_against_store(
     return unresolvable
 
 
+@dataclass(frozen=True)
+class StrategyRun:
+    """What :func:`measure_strategies` measured, and what it left loaded.
+
+    Attributes:
+        configs: Per config key (``{strategy}_{index}``), the config's
+            ``label``, ``index``, ``six`` flag and ``seconds`` beside its
+            ``recall`` and ``pass`` scores — a results document's
+            ``configs`` section as is.
+        ranks: Per config key, each entry's golden ranks (the second half
+            of :func:`measure_retriever`'s return).
+        ingest_seconds: Wall-clock seconds of each index's ingest, by index
+            key.
+        chunks: Chunks written by the last index's ingest.
+        indexes: The indexes that ran, in order.
+        retrievers: Each strategy's retriever, by strategy key. They stay
+            bound to the stores, which still hold the last index, so a
+            caller can go on measuring (the chunker sweep does).
+    """
+
+    configs: dict[str, dict[str, Any]]
+    ranks: dict[str, list[dict[str, int | None]]]
+    ingest_seconds: dict[str, float]
+    chunks: int
+    indexes: tuple[EvalIndex, ...]
+    retrievers: dict[str, Retriever]
+
+
+def _result_config(
+    strategy: Strategy, index: EvalIndex, seconds: float, scores: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Build one self-describing result config.
+
+    The one shape a strategy's measurement takes in a results document —
+    the matrix's configs and the sweep's entries alike.
+
+    Args:
+        strategy: The table row that was measured.
+        index: The index it was measured on.
+        seconds: Wall-clock seconds the measurement took, over all of its
+            questions.
+        scores: The ``recall`` / ``pass`` summary.
+
+    Returns:
+        The row's label, index key and ``six`` flag and the rounded
+        ``seconds``, then the scores.
+    """
+    return {
+        "label": strategy.label,
+        "index": index.key,
+        "six": strategy.six,
+        "seconds": round(seconds, 2),
+        **scores,
+    }
+
+
+def measure_strategies(
+    entries: Sequence[ResolvedGoldenEntry],
+    *,
+    deps: RetrieverDeps,
+    ingest_index: Callable[[EvalIndex, bool], int],
+    strategies: Sequence[Strategy] = STRATEGIES,
+    indexes: Sequence[EvalIndex] = INDEXES,
+    clock: Callable[[], float] = time.monotonic,
+) -> StrategyRun:
+    """Build each index in turn and measure every strategy that lists it.
+
+    The loop every eval over the strategy table runs; an eval supplies only
+    how to ingest an index. One retriever is built per strategy, bound to
+    the run's stores, so it reads whichever index is loaded. Then, for each
+    index in order, under :func:`pinned_eval_settings` with
+    ``CONTEXTUALIZE`` set as the index says:
+
+    1. the index is ingested — a reingest for every index after the first,
+       since they share the stores;
+    2. on the first index only, the answer key is checked against the store
+       (strictly; every index holds the same chunks);
+    3. each strategy that lists the index is measured, as the config
+       ``{strategy}_{index}``.
+
+    The pins cover the measurements as well as the ingest, because the
+    retrievers read their depths and weights from settings.
+
+    A config's ``seconds`` is the wall-clock time of its one
+    :func:`measure_retriever` call, which covers all of its questions,
+    rounded like the ingest's. A rerank row's time therefore includes its
+    base retrieval, and a HyDE row's its passage generations.
+
+    Args:
+        entries: Resolved golden entries (the answer key).
+        deps: The run's stores and model clients, which every strategy
+            builds its retriever from.
+        ingest_index: Ingests one index into ``deps.stores`` and returns
+            the chunks written. Called as ``ingest_index(index, reingest)``
+            inside that index's pinned block; it must raise if anything
+            failed (a partial index would silently under-report every
+            score).
+        strategies: The table rows to measure. A row is skipped on an
+            index it doesn't list.
+        indexes: The indexes to build, in order.
+        clock: Monotonic clock in seconds (the test seam).
+
+    Returns:
+        The run: every config with its scores and timing, the per-entry
+        golden ranks, and the retrievers, still bound to the last index.
+
+    Raises:
+        ValueError: If ``entries``, ``strategies`` or ``indexes`` is empty,
+            or the answer key doesn't match the first index's chunk
+            boundaries.
+    """
+    if not entries:
+        raise ValueError("measure_strategies needs at least one golden entry")
+    if not strategies:
+        raise ValueError("measure_strategies needs at least one strategy")
+    if not indexes:
+        raise ValueError("measure_strategies needs at least one index")
+
+    retrievers = {strategy.key: strategy.build(deps) for strategy in strategies}
+    configs: dict[str, dict[str, Any]] = {}
+    ranks: dict[str, list[dict[str, int | None]]] = {}
+    ingest_seconds: dict[str, float] = {}
+    chunks = 0
+    for position, index in enumerate(indexes):
+        with pinned_eval_settings(CONTEXTUALIZE=str(index.contextualize).lower()):
+            logger.info("ingesting the %s into the ephemeral stores", index.label)
+            started = clock()
+            chunks = ingest_index(index, position > 0)
+            ingest_seconds[index.key] = round(clock() - started, 2)
+            if position == 0:
+                validate_golden_against_store(entries, deps.stores, strict=True)
+            for strategy in strategies:
+                if index.key not in strategy.indexes:
+                    continue
+                key = config_key(strategy, index)
+                logger.info("measuring %s", key)
+                started = clock()
+                scores, ranks[key] = measure_retriever(retrievers[strategy.key], entries)
+                configs[key] = _result_config(strategy, index, clock() - started, scores)
+    return StrategyRun(
+        configs=configs,
+        ranks=ranks,
+        ingest_seconds=ingest_seconds,
+        chunks=chunks,
+        indexes=tuple(indexes),
+        retrievers=retrievers,
+    )
+
+
 def write_results(kind: str, payload: dict[str, Any], *, results_dir: Path = RESULTS_DIR) -> Path:
     """Persist one evaluation run's results as timestamped JSON (spec §16).
 
@@ -720,19 +885,20 @@ def run_matrix(
     ingest: IngestCallable = ingest_corpus,
     verbose: int | None = None,
 ) -> dict[str, Any]:
-    """Run the 7-config retrieval matrix + the chunker sweep; persist results.
+    """Run the retrieval matrix + the chunker sweep; persist results.
 
-    Two ingests into ephemeral stores cover all seven configs (see the
-    module docstring); the chunker sweep then reingests once per remaining
-    registered strategy (``recursive_character`` reuses ingest B) and
-    measures each across :data:`SWEEP_RETRIEVAL_CONFIGS` with fact-anchored
-    golden resolution — deliberately *without* the HyDE configs: the
-    hypothetical passage depends only on the query, never on chunk
-    boundaries, so a per-strategy re-measure would re-pay every LLM
-    generation to measure the same transformation. Embeddings, the
+    :func:`measure_strategies` runs the whole strategy table over the
+    fixtures corpus: the non-contextual ingest, then the contextual
+    reingest into the same ephemeral stores (see the module docstring). The
+    chunker sweep then reingests once per remaining registered chunking
+    strategy (``recursive_character`` reuses the contextual index the
+    matrix left loaded) and measures each across
+    :data:`SWEEP_RETRIEVAL_CONFIGS` with fact-anchored golden resolution,
+    timing every measurement like the matrix's. Embeddings, the
     contextualizing LLM (which also writes the HyDE passages), and the
     reranker resolve from settings — the live GPU services (the ``semantic``
-    strategy additionally embeds at ingest time through the same service).
+    chunking strategy additionally embeds at ingest time through the same
+    service).
 
     Args:
         corpus_root: The eval corpus (defaults to the fixtures corpus the
@@ -740,8 +906,8 @@ def run_matrix(
         golden_path: The golden dataset file.
         results_dir: Directory for the timestamped results JSON.
         ingest: Ingest callable (``ingest_corpus``, or the Prefect
-            ``ingest_flow`` when invoked through the eval flow so both
-            ingests are tracked subflows).
+            ``ingest_flow`` when invoked through the eval flow so every
+            eval ingest is a tracked subflow).
         verbose: Console verbosity (0–2); defaults to
             ``settings.DEFAULT_VERBOSE``.
 
@@ -754,7 +920,7 @@ def run_matrix(
             match the ingested chunk boundaries.
         FileNotFoundError: If the golden set or a referenced corpus file
             is missing.
-        RuntimeError: If either eval ingest reports failed files (a partial
+        RuntimeError: If an eval ingest reports failed files (a partial
             index would silently under-report every score).
     """
     verbose = check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)
@@ -766,116 +932,78 @@ def run_matrix(
     llm = get_model("default")
     rerank = get_model("rerank")
 
-    configs: dict[str, dict[str, dict[str, float]]] = {}
-    ranks_by_config: dict[str, list[dict[str, int | None]]] = {}
-    ingest_seconds: dict[str, float] = {}
-
     with ephemeral_stores() as stores:
-        hybrid = HybridRetriever(store=stores.store, bm25=stores.bm25, embeddings=embeddings)
-        hyde = HydeRetriever(base=hybrid, llm=llm, embeddings=embeddings)
-        retrievers: dict[str, Retriever] = {
-            "semantic": SemanticRetriever(store=stores.store, embeddings=embeddings),
-            "bm25": BM25Retriever(bm25=stores.bm25, store=stores.store),
-            "hybrid": hybrid,
-            # Config 5 composes the same store-wired hybrid; the reranker
-            # is the live infinity container's /rerank (spec_v2 §5.5).
-            "reranked": RerankedRetriever(base=hybrid, rerank=rerank),
-            # Configs 6–7 (ADR-016): hyde steers the same hybrid's dense
-            # arm with a live-LLM hypothetical passage; the pairing stacks
-            # rerank OUTSIDE hyde, so the cross-encoder judges the real
-            # query while HyDE shapes the candidate pool.
-            "hyde": hyde,
-            "hyde_reranked": RerankedRetriever(base=hyde, rerank=rerank),
-        }
 
-        # Ingest A — non-contextual baseline → config 1.
-        with pinned_eval_settings(CONTEXTUALIZE="false"):
-            logger.info("ingest A (non-contextual baseline) into ephemeral stores")
-            started = time.monotonic()
-            summary_a = ingest(
+        def ingest_fixtures(index: EvalIndex, reingest: bool) -> int:
+            """Ingest the fixtures corpus as one index of the ephemeral stores.
+
+            Args:
+                index: The index to build (its blurbs need the LLM).
+                reingest: Replace what the stores already hold.
+
+            Returns:
+                The chunks written.
+
+            Raises:
+                RuntimeError: If any file failed to ingest.
+            """
+            summary = ingest(
                 str(corpus_root),
                 store=stores.store,
                 bm25=stores.bm25,
                 embeddings=embeddings,
+                llm=llm if index.contextualize else None,
+                reingest=reingest,
                 verbose=verbose,
             )
-            ingest_seconds["noncontextual"] = round(time.monotonic() - started, 2)
-            if summary_a.failed:
-                raise RuntimeError(f"ingest A failed for {summary_a.failed} file(s)")
-            validate_golden_against_store(entries, stores, strict=True)
-            configs["semantic_noncontextual"], ranks_by_config["semantic_noncontextual"] = (
-                measure_retriever(retrievers["semantic"], entries)
-            )
-
-        # Ingest B — contextual (LLM blurbs) → configs 2–7 on one index.
-        with pinned_eval_settings(CONTEXTUALIZE="true"):
-            logger.info("ingest B (contextual) into the same ephemeral stores (reingest)")
-            started = time.monotonic()
-            summary_b = ingest(
-                str(corpus_root),
-                store=stores.store,
-                bm25=stores.bm25,
-                embeddings=embeddings,
-                llm=llm,
-                reingest=True,
-                verbose=verbose,
-            )
-            ingest_seconds["contextual"] = round(time.monotonic() - started, 2)
-            if summary_b.failed:
-                raise RuntimeError(f"ingest B failed for {summary_b.failed} file(s)")
-            for config, retriever_name in (
-                ("semantic_contextual", "semantic"),
-                ("bm25_contextual", "bm25"),
-                ("hybrid_contextual", "hybrid"),
-                ("hybrid_rerank_contextual", "reranked"),
-                ("hyde_contextual", "hyde"),
-                ("hyde_rerank_contextual", "hyde_reranked"),
-            ):
-                configs[config], ranks_by_config[config] = measure_retriever(
-                    retrievers[retriever_name], entries
+            if summary.failed:
+                raise RuntimeError(
+                    f"eval ingest of the {index.label} "
+                    f"({get_settings().CHUNKING_STRATEGY} chunks) "
+                    f"failed for {summary.failed} file(s)"
                 )
+            return summary.chunks
+
+        run = measure_strategies(
+            entries,
+            deps=RetrieverDeps(stores=stores, embeddings=embeddings, rerank=rerank, llm=llm),
+            ingest_index=ingest_fixtures,
+        )
 
         # ── Chunker sweep (spec_v2 §7.4): one contextual ingest per
-        # strategy, measured across the contextual retrieval configs with
+        # chunking strategy, measured across the table's sweep rows with
         # fact-anchored golden resolution. recursive_character goes first,
-        # reusing ingest B's index before any reingest replaces it.
+        # reusing the contextual index the matrix left loaded before any
+        # reingest replaces it.
         sweep: dict[str, dict[str, Any]] = {}
-        strategies = ["recursive_character"] + sorted(
+        chunkers = ["recursive_character"] + sorted(
             name for name in CHUNKER_REGISTRY if name != "recursive_character"
         )
-        for strategy in strategies:
-            with pinned_eval_settings(CONTEXTUALIZE="true", CHUNKING_STRATEGY=strategy):
-                if strategy == "recursive_character":
-                    chunks_ingested, seconds = summary_b.chunks, ingest_seconds["contextual"]
+        for chunker in chunkers:
+            with pinned_eval_settings(CONTEXTUALIZE="true", CHUNKING_STRATEGY=chunker):
+                if chunker == "recursive_character":
+                    chunks_ingested = run.chunks
+                    seconds = run.ingest_seconds[CONTEXTUAL_INDEX.key]
                 else:
-                    logger.info("chunker sweep: reingesting with %r", strategy)
+                    logger.info("chunker sweep: reingesting with %r", chunker)
                     started = time.monotonic()
-                    summary = ingest(
-                        str(corpus_root),
-                        store=stores.store,
-                        bm25=stores.bm25,
-                        embeddings=embeddings,
-                        llm=llm,
-                        reingest=True,
-                        verbose=verbose,
-                    )
+                    chunks_ingested = ingest_fixtures(CONTEXTUAL_INDEX, True)
                     seconds = round(time.monotonic() - started, 2)
-                    if summary.failed:
-                        raise RuntimeError(
-                            f"chunker-sweep ingest ({strategy}) failed for {summary.failed} file(s)"
-                        )
-                    chunks_ingested = summary.chunks
                 fact_entries = resolve_golden_by_fact(entries, stores.store)
                 unresolved = [
                     ref.label for entry in fact_entries for ref in entry.refs if not ref.chunk_ids
                 ]
-                methods: dict[str, dict[str, dict[str, float]]] = {}
+                methods: dict[str, dict[str, Any]] = {}
                 method_ranks: dict[str, list[dict[str, int | None]]] = {}
-                for name in SWEEP_RETRIEVAL_CONFIGS:
-                    methods[name], method_ranks[name] = measure_retriever_facts(
-                        retrievers[name], fact_entries
+                for strategy in SWEEP_STRATEGIES:
+                    started = time.monotonic()
+                    scores, method_ranks[strategy.key] = measure_retriever_facts(
+                        run.retrievers[strategy.key], fact_entries
                     )
-                sweep[strategy] = {
+                    methods[strategy.key] = _result_config(
+                        strategy, CONTEXTUAL_INDEX, time.monotonic() - started, scores
+                    )
+                sweep[chunker] = {
                     "chunks": chunks_ingested,
                     "ingest_seconds": seconds,
                     "unresolved_facts": unresolved,
@@ -894,20 +1022,19 @@ def run_matrix(
         "embedding_model": settings.EMBEDDING_MODEL,
         "rerank_model": settings.RERANK_MODEL,
         "pinned_settings": dict(PINNED_EVAL_SETTINGS),
-        "chunks_ingested": summary_b.chunks,
-        "ingest_seconds": ingest_seconds,
-        "configs": configs,
+        "chunks_ingested": run.chunks,
+        "ingest_seconds": run.ingest_seconds,
+        "indexes": [{"key": index.key, "label": index.label} for index in run.indexes],
+        "configs": run.configs,
         "sweep_retrieval_configs": list(SWEEP_RETRIEVAL_CONFIGS),
         "chunker_sweep": sweep,
         "per_query": [
             {
                 "query": entry.query,
                 "golden": entry.chunk_ids,
-                "golden_ranks": {
-                    config: ranks_by_config[config][index] for config in ranks_by_config
-                },
+                "golden_ranks": {config: ranks[position] for config, ranks in run.ranks.items()},
             }
-            for index, entry in enumerate(entries)
+            for position, entry in enumerate(entries)
         ],
     }
     results["results_path"] = str(write_results("matrix", results, results_dir=results_dir))
