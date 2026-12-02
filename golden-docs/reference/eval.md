@@ -4,6 +4,8 @@
 
 ::: varagity.eval.containers
 
+::: varagity.eval.strategies
+
 ::: varagity.eval.evaluate
 
 ::: varagity.eval.graph_fixtures

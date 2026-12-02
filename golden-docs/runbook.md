@@ -140,7 +140,7 @@ uv run main.py ingest              # ingest DOCS_PATH into both stores
 uv run main.py ingest --reingest   # delete + re-process every discovered doc
 uv run main.py chat                # ingest, then the Q&A loop (the default)
 uv run main.py -v 2 chat           # verbose: full chunk/retrieval panels
-uv run --group eval main.py eval       # 7-config retrieval matrix + chunker sweep
+uv run --group eval main.py eval       # retrieval matrix (the strategy table) + chunker sweep
 uv run --group eval main.py eval ocr   # OCR engine benchmark
 uv run --group eval main.py eval chat  # multi-turn chat-engine eval (ADR-011)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017) — see below

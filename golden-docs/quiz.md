@@ -653,8 +653,9 @@ out of scope for now; it gets its own set later.
       `embed` observation, mirroring rerank inside `retrieve`.
     - Cost ~12.5 s per query on this stack, on the same llama.cpp server that
       answers; the passage is never persisted. The default stays `hybrid` —
-      HyDE was added to be *evaluated* (matrix configs 6–7), and because the
-      fixture corpus saturates, the verdict waits on the discriminative corpus.
+      HyDE was added to be *evaluated* (the strategy table's HyDE rows), and
+      because the fixture corpus saturates, the verdict waits on the
+      discriminative corpus.
 
 ## Query path, chat & API
 
@@ -918,11 +919,16 @@ out of scope for now; it gets its own set later.
       ([ADR-003 §3](adr/ADR-003-vertical-build-and-ops-choices.md); the
       throwaway ES disables its disk-watermark checks) and uses the live GPU
       services, which are stateless — the live stores are never touched.
-    - Two ingests cover the seven-configuration ladder: ingest A
-      (`CONTEXTUALIZE=false`) → (1) semantic non-contextual; ingest B
-      (contextual, reingest) → (2) semantic contextual, (3) contextual BM25,
-      (4) hybrid contextual, (5) hybrid + rerank contextual (the ≈67% tier),
-      (6) HyDE → hybrid, (7) HyDE → hybrid + rerank. Eval pins its settings
+    - What is measured is declared once, in the
+      [strategy table](pipelines.md#the-strategy-table)
+      (`varagity/eval/strategies.py`): each retrieval strategy, on the
+      indexes it lists. One loop ingests the non-contextual index
+      (`CONTEXTUALIZE=false`), checks the answer key and measures that
+      index's rows, then reingests with blurbs and measures the contextual
+      index's rows. Semantic, hybrid and hybrid + rerank run on both (the
+      six; contextual hybrid + rerank is the ≈67% tier), and the rest only
+      with blurbs. Each config records its label, its index, whether it is
+      one of the six, and its seconds. Eval pins its settings
       (`recursive_character` 400/50; `RERANK_CANDIDATES=40` and
       `RERANK_TOP_N=20` so recall@10/20 stay meaningful).
     - Metrics: `recall@k` (per-query fraction of golden chunks in the top-k,
@@ -931,12 +937,13 @@ out of scope for now; it gets its own set later.
       golden set (`data/eval/golden_qa.jsonl`) names relevant chunks portably
       by `rel_source` + `chunk_index` + a literal `fact` snippet, so refs
       resolve to `chunk_id`s from corpus files alone.
-    - The **chunker sweep** rides the same run: every registered strategy is
-      ingested contextually and measured under all four methods, with golden
+    - The **chunker sweep** rides the same run: every registered chunking
+      strategy is ingested contextually and measured under the table's
+      contextual rows that call no LLM per question, with golden
       refs re-resolved **by fact** (`resolve_golden_by_fact`) because foreign
       chunk boundaries make `chunk_index` meaningless; an unmatched fact is a
-      guaranteed miss, never dropped. HyDE configs are excluded from the sweep —
-      the passage depends on the query, not the boundaries.
+      guaranteed miss, never dropped. That leaves the HyDE rows out of the
+      sweep — the passage depends on the query, not the boundaries.
     - The honest caveat: the 16-chunk fixture corpus saturates (every config
       1.000 at k ≥ 10), so the harness proves the wiring and `reranked ≥ hybrid`;
       the discriminative verdict waits on the deferred cookbook corpus (737

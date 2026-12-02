@@ -436,7 +436,7 @@ export const CODEBASE_MAP = {
 
       { from: "web", to: "preview", kind: "triggers", label: "evidence page peek" },
       { from: "preview", to: "docsdir", kind: "reads", label: "renders source page" },
-      { from: "eval", to: "qflow", kind: "calls", label: "5-config matrix" },
+      { from: "eval", to: "qflow", kind: "calls", label: "retrieval matrix" },
 
       { from: "api", to: "graph-build", kind: "triggers", label: "POST /api/graph/build" },
       { from: "graph-build", to: "graph-docs", kind: "reads", label: "changed doc_keys only" },
