@@ -11,4 +11,9 @@ docs/
 graph-docs/
 graph-data/
 
+# Cookbook eval dataset — 4.7 MB of vendored JSON that only `eval cookbook`
+# reads, and evals run from the host (they start their own store containers),
+# so neither image needs it
+data/eval/cookbook/
+
 .git/
