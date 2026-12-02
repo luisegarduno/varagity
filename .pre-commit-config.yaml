@@ -7,17 +7,23 @@ repos:
     hooks:
       # golden-docs/assets/map/ is a committed Vite build (ADR-018) —
       # regenerated, never hand-edited, so the hygiene fixers leave it alone.
+      # data/eval/cookbook/ is a vendored dataset kept byte-identical to its
+      # upstream commit (a unit test pins both files' sha256s): the fixers
+      # would rewrite it, so they skip it as well.
       - id: trailing-whitespace
-        exclude: ^golden-docs/assets/map/
+        exclude: ^(golden-docs/assets/map/|data/eval/cookbook/)
       - id: end-of-file-fixer
-        exclude: ^golden-docs/assets/map/
+        exclude: ^(golden-docs/assets/map/|data/eval/cookbook/)
       # --unsafe: syntax-only check. mkdocs.yml carries a `!!python/name:...`
       # tag (the Material mermaid fence formatter) that the safe loader can't
       # construct; --unsafe still catches genuine YAML syntax errors.
       - id: check-yaml
         args: [--unsafe]
       - id: check-toml
+      # The 500 KB limit holds everywhere but the vendored cookbook dataset,
+      # whose two files are 1.1 MB and 3.5 MB.
       - id: check-added-large-files
+        exclude: ^data/eval/cookbook/
       - id: check-merge-conflict
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
