@@ -30,6 +30,7 @@ from varagity.pipeline.backup_flow import (  # noqa: E402
 )
 from varagity.pipeline.eval_flow import (  # noqa: E402
     chat_eval_flow,
+    cookbook_eval_flow,
     eval_flow,
     graph_eval_flow,
     ocr_benchmark_flow,
@@ -45,6 +46,7 @@ from varagity.pipeline.query_flow import query_flow, query_stream_flow  # noqa: 
 __all__ = [
     "GraphBatches",
     "chat_eval_flow",
+    "cookbook_eval_flow",
     "eval_flow",
     "graph_build_flow",
     "graph_eval_flow",

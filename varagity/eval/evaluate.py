@@ -862,7 +862,8 @@ def write_results(kind: str, payload: dict[str, Any], *, results_dir: Path = RES
     """Persist one evaluation run's results as timestamped JSON (spec §16).
 
     Args:
-        kind: Short result-file tag (``"matrix"`` or ``"ocr"``).
+        kind: Short result-file tag, one per eval target (``"matrix"``,
+            ``"cookbook"``, ``"ocr"``, ``"chat"`` or ``"graph"``).
         payload: The full results document.
         results_dir: Directory for result files (created if missing).
 

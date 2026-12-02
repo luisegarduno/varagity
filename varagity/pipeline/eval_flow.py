@@ -12,6 +12,12 @@ itself is one flow run. The graph
 bake-off has no ingest seam to thread: graph engines self-store, so its
 flow is a pure tracking shell.
 
+:func:`varagity.eval.cookbook.run_cookbook_eval` gets the seam one level
+down. Its dataset is already chunked, so it has no ingest flow to hand
+over; it takes the ingest's task-wrapped stages
+(:data:`~varagity.pipeline.ingest_flow.TASK_STAGES`) instead, and each
+document's embed and store calls are task runs of the eval flow run itself.
+
 Like the other flows, parameter validation is off (duck-typed internals)
 and the measurement work carries no Prefect-level retries: an unreachable
 GPU service or Docker daemon should fail the run loudly, not back off —
@@ -23,10 +29,11 @@ from typing import Any
 
 from prefect import flow
 
+from varagity.eval.cookbook import run_cookbook_eval
 from varagity.eval.evaluate import run_chat_eval, run_matrix
 from varagity.eval.graph_eval import run_graph_eval
 from varagity.eval.ocr_benchmark import run_ocr_benchmark
-from varagity.pipeline.ingest_flow import ingest_flow
+from varagity.pipeline.ingest_flow import TASK_STAGES, ingest_flow
 
 
 @flow(name="eval-matrix", validate_parameters=False)
@@ -57,6 +64,21 @@ def chat_eval_flow(verbose: int | None = None) -> dict[str, Any]:
         :func:`varagity.eval.evaluate.run_chat_eval`).
     """
     return run_chat_eval(ingest=ingest_flow, verbose=verbose)
+
+
+@flow(name="eval-cookbook", validate_parameters=False)
+def cookbook_eval_flow(verbose: int | None = None) -> dict[str, Any]:
+    """Run the cookbook retrieval eval as a tracked flow run.
+
+    Args:
+        verbose: Console verbosity (0–2); defaults to
+            ``settings.DEFAULT_VERBOSE``.
+
+    Returns:
+        The results document (see
+        :func:`varagity.eval.cookbook.run_cookbook_eval`).
+    """
+    return run_cookbook_eval(stages=TASK_STAGES, verbose=verbose)
 
 
 @flow(name="eval-graph", validate_parameters=False)
