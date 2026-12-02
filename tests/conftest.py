@@ -3,8 +3,44 @@
 from collections.abc import Callable, Iterator
 
 import pytest
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import WhitespaceSplit
 
 from varagity.config import get_settings
+from varagity.models import rerank
+
+
+@pytest.fixture(autouse=True)
+def rerank_tokenizer_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test off Hugging Face: the reranker's tokenizer never loads.
+
+    ``RerankedRetriever.retrieve`` caps each rerank document in the
+    reranker's own tokens, and the tokenizer behind that count downloads
+    from Hugging Face on first use. With the loader returning ``None`` the
+    cap counts characters instead, which is its fallback and what every
+    test that reaches ``retrieve`` runs on. Tests of the token cap ask for
+    :func:`word_tokenizer`.
+    """
+    monkeypatch.setattr(rerank, "_rerank_tokenizer", lambda: None)
+
+
+@pytest.fixture
+def word_tokenizer(monkeypatch: pytest.MonkeyPatch) -> Tokenizer:
+    """Give the rerank cap a tokenizer that counts whitespace-separated words.
+
+    It is built in memory, so nothing downloads, and one token per word
+    lets a test read its token counts off its strings. It stands in for the
+    loader for the length of the test, in place of
+    :func:`rerank_tokenizer_unavailable`.
+
+    Returns:
+        The tokenizer, for a test that needs to change it.
+    """
+    tokenizer = Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = WhitespaceSplit()
+    monkeypatch.setattr(rerank, "_rerank_tokenizer", lambda: tokenizer)
+    return tokenizer
 
 
 @pytest.fixture
