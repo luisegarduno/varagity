@@ -11,6 +11,11 @@ format): the blurb carries document-level facts (file, section, what the
 chunk belongs to) that a query may name and the bare chunk lacks — the same
 reason it is in the embedded and BM25-indexed text.
 
+Every document is held to ``RERANK_MAX_DOC_TOKENS`` of the reranker's own
+tokens, the blurb trimmed before the chunk. A pair longer than the ones
+infinity proves at startup can exhaust the reranker's GPU memory, after
+which it stops answering (:mod:`varagity.models.rerank`).
+
 ``RERANK_ENABLED`` is a kill switch orthogonal to method selection: when
 ``false`` the retriever degrades to its base method's ranking (logged), so
 a GUI toggle and the eval baseline both work without renaming the method.
@@ -22,36 +27,55 @@ import time
 from varagity.config import get_settings
 from varagity.debug.show import check_verbose, v_retrieve
 from varagity.models.registry import get_model
-from varagity.models.rerank import RerankClient, RerankResult
+from varagity.models.rerank import RerankClient, RerankResult, truncate_rerank_tokens
 from varagity.observability import metrics
 from varagity.retrieval.base import Retriever, get_retriever, register
 from varagity.stores.records import RetrievalTrace, RetrievedChunk
 
 logger = logging.getLogger(__name__)
 
+# What separates a chunk from its blurb in a rerank document (the cookbook's format).
+_CONTEXT_LABEL = "\n\nContext: "
 
-def rerank_document(chunk: RetrievedChunk, *, include_context: bool = True) -> str:
+
+def rerank_document(chunk: RetrievedChunk, *, include_context: bool = True, max_tokens: int) -> str:
     r"""Build the text the cross-encoder judges for one candidate.
 
     The Anthropic cookbook's format: the original chunk first, then its
     situating blurb behind a ``Context:`` label
     (``f"{content}\n\nContext: {context}"``), so the cross-encoder judges
-    the chunk *and* where it sits in its document. Content leads so that a
-    model truncating a long pair cuts the blurb, never the chunk.
+    the chunk *and* where it sits in its document.
+
+    The text is held to ``max_tokens`` of the reranker's own tokens
+    (:func:`~varagity.models.rerank.truncate_rerank_tokens`). Content
+    leads, so the blurb is trimmed first and the chunk is cut only when the
+    chunk alone is over the cap. A blurb with no room left is dropped
+    whole, label included.
 
     Args:
         chunk: A candidate from the base retriever.
         include_context: Append the blurb when the chunk has one. ``False``
             scores the bare ``content`` (the eval's plain-rerank baseline).
+        max_tokens: Ceiling on the returned text, in the reranker's tokens
+            (``settings.RERANK_MAX_DOC_TOKENS`` on the query path). Must be
+            non-negative.
 
     Returns:
-        The document text to cross-encode. ``content`` unchanged when the
-        chunk has no blurb (ingested with ``CONTEXTUALIZE`` off, or an
-        empty blurb) or ``include_context`` is off.
+        The document text to cross-encode: ``content``, then as much of the
+        blurb as fits under ``max_tokens``. Only ``content`` (cut to the
+        cap when it is longer) when the chunk has no blurb (ingested with
+        ``CONTEXTUALIZE`` off, or an empty or blank blurb),
+        ``include_context`` is off, or none of the blurb fits.
+
+    Raises:
+        ValueError: If ``max_tokens`` is negative.
     """
-    if include_context and chunk.context:
-        return f"{chunk.content}\n\nContext: {chunk.context}"
-    return chunk.content
+    content = truncate_rerank_tokens(chunk.content, max_tokens)  # the chunk is cut last
+    if not (include_context and chunk.context) or content != chunk.content:
+        return content  # no blurb wanted, or the chunk alone is over the cap
+    document = truncate_rerank_tokens(f"{content}{_CONTEXT_LABEL}{chunk.context}", max_tokens)
+    blurb = document[len(content) + len(_CONTEXT_LABEL) :]
+    return document if blurb.strip() else content  # never a dangling "Context:" label
 
 
 def apply_rerank(
@@ -199,6 +223,9 @@ class RerankedRetriever:
             ValueError: If ``verbose`` is invalid, or the rerank request is
                 permanently rejected (e.g. ``RERANK_MODEL`` is not a served
                 cross-encoder).
+            RuntimeError: If the reranker does not answer within its
+                timeout (one attempt; see
+                :meth:`varagity.models.rerank.RerankClient.rerank`).
             httpx.HTTPError: If the rerank request still fails after
                 retries.
         """
@@ -219,7 +246,11 @@ class RerankedRetriever:
             client = self._rerank if self._rerank is not None else get_model("rerank")
             rerank_started = time.perf_counter()
             documents = [
-                rerank_document(chunk, include_context=self._include_context)
+                rerank_document(
+                    chunk,
+                    include_context=self._include_context,
+                    max_tokens=settings.RERANK_MAX_DOC_TOKENS,
+                )
                 for chunk in candidates
             ]
             scored = client.rerank(query, documents, verbose=0)

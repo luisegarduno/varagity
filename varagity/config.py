@@ -232,6 +232,15 @@ class Settings(BaseSettings):
             retriever and cross-encoded per query (v2 plan decision #3 —
             the Anthropic cookbook's 150→20 over-fetch, scaled to this
             corpus).
+        RERANK_MAX_DOC_TOKENS: Ceiling on each rerank document, counted in
+            the reranker's own tokens — the blurb is trimmed before the
+            chunk (:func:`varagity.retrieval.reranked.rerank_document`).
+            The default keeps a pair inside the 1,028 tokens infinity
+            proves at startup (768 of document, up to 256 of question, 4
+            special tokens); longer pairs can exhaust the reranker's GPU
+            memory, after which it stops answering. Must be positive.
+            Env-only by design (not runtime-overridable). If the
+            tokenizer can't load, the cap counts characters instead.
         HYDE_ENABLED: Kill switch for the hypothetical-passage stage,
             orthogonal to method selection (ADR-016 — the
             ``RERANK_ENABLED`` pattern): with ``RETRIEVAL_METHOD=hyde`` and
@@ -414,6 +423,7 @@ class Settings(BaseSettings):
     RERANK_TOP_N: int = 5
     RERANK_BASE_METHOD: str = "hybrid"
     RERANK_CANDIDATES: int = 40
+    RERANK_MAX_DOC_TOKENS: int = 768  # the reranker's tokens; 768 + 256 (question) + 4 = 1,028
 
     HYDE_ENABLED: bool = True
     HYDE_BASE_METHOD: str = "hybrid"
@@ -781,13 +791,17 @@ class Settings(BaseSettings):
         wider candidate pool, so ``RERANK_TOP_N`` can never exceed the pool,
         and when the ``reranked`` method is selected it can't promise more
         results than ``TOP_K`` nor rerank a pool smaller than ``TOP_K``.
+        The document cap is checked here too: a non-positive
+        ``RERANK_MAX_DOC_TOKENS`` would leave the cross-encoder nothing to
+        judge.
 
         Returns:
             The validated settings instance.
 
         Raises:
             ValueError: If ``RERANK_TOP_N`` is not in
-                ``(0, RERANK_CANDIDATES]``, if ``RERANK_BASE_METHOD`` is not
+                ``(0, RERANK_CANDIDATES]``, if ``RERANK_MAX_DOC_TOKENS`` is
+                not positive, if ``RERANK_BASE_METHOD`` is not
                 ``semantic``/``bm25``/``hybrid``/``hyde`` (``reranked``
                 would recurse), or if ``RETRIEVAL_METHOD == "reranked"``
                 with ``RERANK_TOP_N > TOP_K`` or
@@ -797,6 +811,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"RERANK_TOP_N ({self.RERANK_TOP_N}) must be positive and at most "
                 f"RERANK_CANDIDATES ({self.RERANK_CANDIDATES})"
+            )
+        if self.RERANK_MAX_DOC_TOKENS <= 0:
+            raise ValueError(
+                f"RERANK_MAX_DOC_TOKENS must be positive; got {self.RERANK_MAX_DOC_TOKENS}"
             )
         # `hyde` is a valid rerank base (ADR-016 — that composition *is*
         # the HyDE+rerank pairing); the reverse nesting is rejected by

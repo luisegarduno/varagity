@@ -57,6 +57,7 @@ SETTINGS_ENV_VARS = (
     "RERANK_TOP_N",
     "RERANK_BASE_METHOD",
     "RERANK_CANDIDATES",
+    "RERANK_MAX_DOC_TOKENS",
     "API_HOST",
     "API_PORT",
     "API_CORS_ORIGINS",
@@ -117,6 +118,7 @@ def test_defaults_load() -> None:
     assert settings.RERANK_TOP_N == 5
     assert settings.RERANK_BASE_METHOD == "hybrid"
     assert settings.RERANK_CANDIDATES == 40
+    assert settings.RERANK_MAX_DOC_TOKENS == 768  # + 256 of question + 4 special = 1,028
     assert settings.PREVIEW_ENABLED is True  # page preview on by default (ADR-010)
     assert settings.PREVIEW_RENDER_WIDTH == 1536
     assert settings.PREVIEW_MIN_COVERAGE == 0.3
@@ -373,6 +375,21 @@ class TestRerankValidation:
     def test_top_n_beyond_candidates_fails_fast(self) -> None:
         with pytest.raises(ValidationError, match="RERANK_CANDIDATES"):
             Settings(_env_file=None, RERANK_TOP_N=50, RERANK_CANDIDATES=40)
+
+    @pytest.mark.parametrize("max_doc_tokens", [0, -1])
+    def test_nonpositive_max_doc_tokens_fails_fast(self, max_doc_tokens: int) -> None:
+        """The cap has to leave the cross-encoder something to judge."""
+        with pytest.raises(ValidationError, match="RERANK_MAX_DOC_TOKENS must be positive"):
+            Settings(_env_file=None, RERANK_MAX_DOC_TOKENS=max_doc_tokens)
+
+    def test_max_doc_tokens_override_accepted(self) -> None:
+        assert Settings(_env_file=None, RERANK_MAX_DOC_TOKENS=512).RERANK_MAX_DOC_TOKENS == 512
+
+    def test_max_doc_tokens_is_env_only(self) -> None:
+        """Not a settings-drawer knob: the API surface doesn't carry it."""
+        from varagity.api.runtime_settings import OVERRIDABLE
+
+        assert "RERANK_MAX_DOC_TOKENS" not in OVERRIDABLE
 
     @pytest.mark.parametrize("base", ["semantic", "bm25", "hybrid", "hyde"])
     def test_base_method_vocabulary_accepted(self, base: str) -> None:

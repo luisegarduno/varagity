@@ -1,9 +1,16 @@
-"""Unit tests for the reranked retriever (spec_v2 §5.2) and apply_rerank."""
+"""Unit tests for the reranked retriever (spec_v2 §5.2) and apply_rerank.
+
+The rerank document cap is tested over ``word_tokenizer`` (``conftest.py``):
+one token per whitespace-separated word, so each case's token count can be
+read off its strings. Without that fixture no tokenizer loads, and the cap
+counts characters.
+"""
 
 import logging
 from collections.abc import Callable
 
 import pytest
+from tokenizers import Tokenizer
 
 from varagity.models.rerank import RerankResult
 from varagity.retrieval import RETRIEVER_REGISTRY, get_retriever
@@ -115,21 +122,96 @@ class TestRegistry:
 
 
 class TestRerankDocument:
+    """The cookbook format, then the cap.
+
+    The cap cases share one chunk: ``chunk content 0`` (3 words, 15
+    characters) with the blurb ``From the Aurora power section.`` (5
+    words). The label between them adds one word (``Context:``), so the
+    whole document is 9 words and 56 characters.
+    """
+
     def test_appends_the_blurb_in_the_cookbook_format(self) -> None:
         """Content first, then the blurb behind a ``Context:`` label."""
         chunk = _chunk(0, 0.5, context="From the Aurora power section.")
-        assert rerank_document(chunk) == (
+        assert rerank_document(chunk, max_tokens=768) == (
             "chunk content 0\n\nContext: From the Aurora power section."
         )
 
-    @pytest.mark.parametrize("context", [None, ""])
+    @pytest.mark.parametrize("context", [None, "", " \n"])
     def test_blurbless_chunk_is_its_content(self, context: str | None) -> None:
-        """CONTEXTUALIZE off (None) or an empty blurb: nothing to append."""
-        assert rerank_document(_chunk(0, 0.5, context=context)) == "chunk content 0"
+        """CONTEXTUALIZE off (None), or an empty or blank blurb: nothing to append."""
+        chunk = _chunk(0, 0.5, context=context)
+        assert rerank_document(chunk, max_tokens=768) == "chunk content 0"
 
     def test_include_context_off_is_the_bare_content(self) -> None:
         chunk = _chunk(0, 0.5, context="From the Aurora power section.")
-        assert rerank_document(chunk, include_context=False) == "chunk content 0"
+        assert rerank_document(chunk, include_context=False, max_tokens=768) == "chunk content 0"
+
+    def test_document_at_the_cap_is_unchanged(self, word_tokenizer: Tokenizer) -> None:
+        """Nine words against a cap of nine: nothing is cut."""
+        chunk = _chunk(0, 0.5, context="From the Aurora power section.")
+        assert rerank_document(chunk, max_tokens=9) == (
+            "chunk content 0\n\nContext: From the Aurora power section."
+        )
+
+    @pytest.mark.parametrize(
+        ("max_tokens", "expected"),
+        [
+            (8, "chunk content 0\n\nContext: From the Aurora power"),
+            (6, "chunk content 0\n\nContext: From the"),
+            (5, "chunk content 0\n\nContext: From"),
+        ],
+    )
+    def test_cap_trims_the_blurb_first(
+        self, word_tokenizer: Tokenizer, max_tokens: int, expected: str
+    ) -> None:
+        """The cut comes off the end of the blurb; the chunk stays whole."""
+        chunk = _chunk(0, 0.5, context="From the Aurora power section.")
+        assert rerank_document(chunk, max_tokens=max_tokens) == expected
+
+    @pytest.mark.parametrize("max_tokens", [4, 3])
+    def test_label_is_dropped_when_no_blurb_fits(
+        self, word_tokenizer: Tokenizer, max_tokens: int
+    ) -> None:
+        """Room for the label alone (4), or for the chunk alone (3): no ``Context:``."""
+        chunk = _chunk(0, 0.5, context="From the Aurora power section.")
+        assert rerank_document(chunk, max_tokens=max_tokens) == "chunk content 0"
+
+    @pytest.mark.parametrize(
+        ("max_tokens", "expected"), [(2, "chunk content"), (1, "chunk"), (0, "")]
+    )
+    def test_chunk_is_cut_last(
+        self, word_tokenizer: Tokenizer, max_tokens: int, expected: str
+    ) -> None:
+        """Only a chunk that is over the cap by itself loses text, and then no blurb follows."""
+        chunk = _chunk(0, 0.5, context="From the Aurora power section.")
+        assert rerank_document(chunk, max_tokens=max_tokens) == expected
+
+    def test_cap_cuts_the_bare_content_too(self, word_tokenizer: Tokenizer) -> None:
+        """``include_context=False`` documents are held to the same cap."""
+        chunk = _chunk(0, 0.5, context="From the Aurora power section.")
+        assert rerank_document(chunk, include_context=False, max_tokens=2) == "chunk content"
+
+    @pytest.mark.parametrize(
+        ("max_tokens", "expected"),
+        [
+            (56, "chunk content 0\n\nContext: From the Aurora power section."),
+            (30, "chunk content 0\n\nContext: From"),  # the blurb is trimmed first
+            (26, "chunk content 0"),  # room for the label only
+            (20, "chunk content 0"),  # the cut falls inside the label
+            (10, "chunk cont"),  # the chunk is cut last
+        ],
+    )
+    def test_without_a_tokenizer_the_cap_counts_characters(
+        self, max_tokens: int, expected: str
+    ) -> None:
+        """The fallback keeps the same order of cuts, measured in characters."""
+        chunk = _chunk(0, 0.5, context="From the Aurora power section.")
+        assert rerank_document(chunk, max_tokens=max_tokens) == expected
+
+    def test_negative_cap_raises(self) -> None:
+        with pytest.raises(ValueError, match="max_tokens"):
+            rerank_document(_chunk(0, 0.5), max_tokens=-1)
 
 
 class TestApplyRerank:
@@ -238,6 +320,21 @@ class TestRerankedRetriever:
             "q", k=2, verbose=0
         )
         assert client.calls == [("q", [f"chunk content {i}" for i in range(2)])]
+
+    def test_documents_are_capped_at_the_setting(
+        self, rerank_settings: Callable[..., None], word_tokenizer: Tokenizer
+    ) -> None:
+        """RERANK_MAX_DOC_TOKENS reaches every document: five words keep one of the blurb's."""
+        rerank_settings(RERANK_MAX_DOC_TOKENS=5)
+        base = FakeBase(
+            [
+                _traced_chunk(i, 0.5, fused_rank=i + 1, context=f"blurb {i} of the corpus")
+                for i in range(2)
+            ]
+        )
+        client = FakeRerank([RerankResult(index=i, relevance_score=1.0) for i in range(2)])
+        RerankedRetriever(base=base, rerank=client).retrieve("q", k=2, verbose=0)
+        assert client.calls == [("q", [f"chunk content {i}\n\nContext: blurb" for i in range(2)])]
 
     def test_pool_widens_to_k_when_k_exceeds_candidates(
         self, rerank_settings: Callable[..., None]
