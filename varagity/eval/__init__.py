@@ -1,11 +1,12 @@
 """Offline evaluation harness (spec §16).
 
 Measures retrieval quality — recall@k / pass@k over a hand-authored golden
-set — across the four Contextual Retrieval configurations, benchmarks the
-pluggable OCR engines, and compares the registered chat engines over
-multi-turn conversation fixtures (spec_v3 §4.9). Runs against ephemeral
-testcontainers stores (plan decision #4) with the live GPU services for
-embeddings/LLM.
+set — across the strategy table (:mod:`varagity.eval.strategies`: each
+retrieval strategy on the non-contextual and the contextual index it
+lists), benchmarks the pluggable OCR engines, and compares the registered
+chat engines over multi-turn conversation fixtures (spec_v3 §4.9). Runs
+against ephemeral testcontainers stores (plan decision #4) with the live
+GPU services for embeddings/LLM.
 
 The graph half (``eval graph``, spec_graphrag §12) is self-contained by
 comparison: the fixture builder writes a synthetic iMessage ``chat.db``

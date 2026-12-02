@@ -114,10 +114,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_verbose_option(chat, default=argparse.SUPPRESS)
     evaluate = subparsers.add_parser(
         "eval",
-        help="measure retrieval quality (recall@k/pass@k, 7-config matrix) on ephemeral stores",
+        help="measure retrieval quality (recall@k/pass@k, retrieval matrix) on ephemeral stores",
         description="Run the spec §16 evaluation harness against ephemeral testcontainers "
         "stores (Docker required) and the live GPU services. Without a target, runs the "
-        "7-configuration retrieval matrix; `eval ocr` benchmarks the OCR engines; "
+        "retrieval matrix and the chunker sweep; `eval ocr` benchmarks the OCR engines; "
         "`eval chat` compares the chat engines on multi-turn conversations; "
         "`eval graph` runs the GraphRAG bake-off (no stores — engines self-store).",
     )
@@ -353,7 +353,7 @@ def _run_chat(verbose: int) -> int:
 
 
 def _run_eval(verbose: int) -> int:
-    """Execute the ``eval`` subcommand: the 7-configuration retrieval matrix.
+    """Execute the ``eval`` subcommand: the retrieval matrix and chunker sweep.
 
     Args:
         verbose: Effective console verbosity.
@@ -432,17 +432,58 @@ def _run_eval_graph(
     return 0
 
 
-# Matrix config keys in ladder order, with their table labels (spec §16 +
-# spec_v2 §5.5 + ADR-016).
-_MATRIX_CONFIG_LABELS: tuple[tuple[str, str], ...] = (
-    ("semantic_noncontextual", "1. semantic, non-contextual"),
-    ("semantic_contextual", "2. semantic, contextual"),
-    ("bm25_contextual", "3. BM25, contextual"),
-    ("hybrid_contextual", "4. hybrid, contextual"),
-    ("hybrid_rerank_contextual", "5. hybrid + rerank, contextual"),
-    ("hyde_contextual", "6. HyDE → hybrid, contextual"),
-    ("hyde_rerank_contextual", "7. HyDE → hybrid + rerank, contextual"),
-)
+def _show_configs(results: dict[str, Any], title: str) -> None:
+    """Render a results document's configs as one table, grouped by index.
+
+    Rows, groups and labels all come from the document — the strategy table
+    (:mod:`varagity.eval.strategies`) wrote them there — so every eval over
+    the table renders through this function, and a new strategy needs no
+    edit here. Each index is a heading with its configs beneath it, in
+    document order. Rows outside the six Contextual Retrieval strategies
+    print dim, and the dim ``s/question`` column is each config's
+    ``seconds`` over the document's question count.
+
+    Files from before the strategy table still render: a config without a
+    ``label`` prints its raw key, one without ``seconds`` shows a dash, and
+    configs that name no listed index follow the groups, unindented.
+
+    Args:
+        results: A results document with ``k_values``, ``n_queries`` and
+            ``configs`` (and ``indexes``, since the strategy table).
+        title: The table's title.
+    """
+    k_values: list[int] = results["k_values"]
+    configs: dict[str, dict[str, Any]] = results["configs"]
+    table = Table(title=title)
+    table.add_column("Configuration")
+    for k in k_values:
+        table.add_column(f"recall@{k}", justify="right")
+    for k in k_values:
+        table.add_column(f"pass@{k}", justify="right", style="dim")
+    table.add_column("s/question", justify="right", style="dim")
+
+    def add_config(key: str, *, indent: str) -> None:
+        config = configs[key]
+        seconds = config.get("seconds")
+        table.add_row(
+            f"{indent}{config.get('label', key)}",
+            *(f"{config['recall'][str(k)]:.3f}" for k in k_values),
+            *(f"{config['pass'][str(k)]:.3f}" for k in k_values),
+            _fixed(None if seconds is None else seconds / results["n_queries"], 2),
+            style="dim" if config.get("six") is False else None,
+        )
+
+    grouped: set[str] = set()
+    for index in results.get("indexes") or []:
+        table.add_row(index["label"], style="bold")
+        for key, config in configs.items():
+            if config.get("index") == index["key"]:
+                add_config(key, indent="  ")
+                grouped.add(key)
+    for key in configs:
+        if key not in grouped:
+            add_config(key, indent="")
+    console.print(table)
 
 
 def _show_matrix_results(results: dict[str, Any]) -> None:
@@ -451,26 +492,11 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
     Args:
         results: The :func:`varagity.eval.evaluate.run_matrix` document.
     """
-    k_values: list[int] = results["k_values"]
-    table = Table(
-        title=f"Retrieval matrix — {results['n_queries']} golden queries, "
-        f"{results['chunks_ingested']} chunks"
+    _show_configs(
+        results,
+        f"Retrieval matrix — {results['n_queries']} golden queries, "
+        f"{results['chunks_ingested']} chunks",
     )
-    table.add_column("Configuration", style="bold")
-    for k in k_values:
-        table.add_column(f"recall@{k}", justify="right")
-    for k in k_values:
-        table.add_column(f"pass@{k}", justify="right", style="dim")
-    for key, label in _MATRIX_CONFIG_LABELS:
-        scores = results["configs"].get(key)
-        if scores is None:  # result files from before the ADR-016 hyde configs
-            continue
-        table.add_row(
-            label,
-            *(f"{scores['recall'][str(k)]:.3f}" for k in k_values),
-            *(f"{scores['pass'][str(k)]:.3f}" for k in k_values),
-        )
-    console.print(table)
     _show_chunker_sweep(results)
     console.print(f"Results written to [bold]{results['results_path']}[/]")
 
@@ -480,7 +506,8 @@ def _show_chunker_sweep(results: dict[str, Any]) -> None:
 
     Args:
         results: The :func:`varagity.eval.evaluate.run_matrix` document
-            (older result files without a sweep render nothing).
+            (older result files without a sweep render nothing, and a
+            sweep entry without a ``label`` prints its raw key).
     """
     sweep: dict[str, Any] = results.get("chunker_sweep") or {}
     if not sweep:
@@ -501,7 +528,7 @@ def _show_chunker_sweep(results: dict[str, Any]) -> None:
                 strategy if row == 0 else "",
                 str(data["chunks"]) if row == 0 else "",
                 f"{data['ingest_seconds']:.1f}" if row == 0 else "",
-                method,
+                scores.get("label", method),
                 *(f"{scores['recall'][str(k)]:.3f}" for k in k_values),
                 *(f"{scores['pass'][str(k)]:.3f}" for k in k_values),
             )

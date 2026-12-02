@@ -12,16 +12,28 @@ the table renderers over faithful result documents — the exact shapes
 Documents carry a single k value to keep the tables narrow, and the shared
 console is widened for the module so asserted tokens are never wrapped
 mid-word by rich's 80-column non-terminal default.
+
+The matrix document is built from the strategy table itself, as
+``run_matrix`` builds it, and what the tests expect of its table is derived
+from the same rows: a new strategy needs no edit here.
 """
 
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from rich.console import Console
 
 from varagity.cli import app as cli_app
 from varagity.config import get_settings
 from varagity.debug.show import console
+from varagity.eval.strategies import (
+    CONTEXTUAL_INDEX,
+    INDEXES,
+    STRATEGIES,
+    SWEEP_STRATEGIES,
+    config_key,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -48,42 +60,77 @@ def _scores(base: float, k_values: tuple[int, ...]) -> dict[str, Any]:
 
 # ── retrieval matrix ─────────────────────────────────────────────────────
 
-_MATRIX_KEYS = (
-    "semantic_noncontextual",
-    "semantic_contextual",
-    "bm25_contextual",
-    "hybrid_contextual",
-    "hybrid_rerank_contextual",
-    "hyde_contextual",
-    "hyde_rerank_contextual",
-)
+_N_QUERIES = 11
 
 
 def matrix_doc(*, with_sweep: bool = True) -> dict[str, Any]:
+    """A matrix document over the whole strategy table, as ``run_matrix`` writes it.
+
+    Config ``n`` (from 1, in table order) scores ``0.35 + n / 20`` and took
+    ``n`` seconds per question.
+    """
+    configs: dict[str, Any] = {}
+    for index in INDEXES:
+        for strategy in STRATEGIES:
+            if index.key in strategy.indexes:
+                n = len(configs) + 1
+                configs[config_key(strategy, index)] = {
+                    "label": strategy.label,
+                    "index": index.key,
+                    "six": strategy.six,
+                    "seconds": float(n * _N_QUERIES),
+                    **_scores(0.35 + n / 20, (5,)),
+                }
     doc: dict[str, Any] = {
         "kind": "retrieval_matrix",
-        "n_queries": 11,
+        "n_queries": _N_QUERIES,
         "k_values": [5],
         "chunks_ingested": 42,
-        "configs": {key: _scores(0.4 + index / 10, (5,)) for index, key in enumerate(_MATRIX_KEYS)},
+        "indexes": [{"key": index.key, "label": index.label} for index in INDEXES],
+        "configs": configs,
         "results_path": "/data/eval/results/20260721-matrix.json",
     }
     if with_sweep:
         doc["chunker_sweep"] = {
-            "recursive_character": {
-                "chunks": 42,
-                "ingest_seconds": 12.34,
-                "unresolved_facts": [],
-                "configs": {"semantic": _scores(0.61, (5,)), "reranked": _scores(0.71, (5,))},
-            },
-            "markdown_aware": {
-                "chunks": 39,
-                "ingest_seconds": 8.9,
-                "unresolved_facts": ["stray-fact"],
-                "configs": {"semantic": _scores(0.62, (5,)), "reranked": _scores(0.72, (5,))},
-            },
+            chunker: {
+                "chunks": chunks,
+                "ingest_seconds": ingest_seconds,
+                "unresolved_facts": unresolved,
+                "configs": {
+                    strategy.key: {
+                        "label": strategy.label,
+                        "index": CONTEXTUAL_INDEX.key,
+                        "six": strategy.six,
+                        "seconds": 2.2,
+                        **_scores(base + position / 100, (5,)),
+                    }
+                    for position, strategy in enumerate(SWEEP_STRATEGIES)
+                },
+            }
+            for chunker, chunks, ingest_seconds, unresolved, base in (
+                ("recursive_character", 42, 12.34, [], 0.61),
+                ("markdown_aware", 39, 8.9, ["stray-fact"], 0.71),
+            )
         }
     return doc
+
+
+def _body_rows(out: str, title: str) -> list[list[str]]:
+    """The body rows of the table titled ``title``, one list of cells per row.
+
+    The first cell keeps its indentation (minus the cell's own padding), so
+    a row under an index heading reads ``"  label"``; the rest are stripped.
+    """
+    lines = out.splitlines()
+    start = next(position for position, line in enumerate(lines) if title in line)
+    rows: list[list[str]] = []
+    for line in lines[start + 1 :]:
+        if line.startswith("└"):
+            break
+        if line.startswith("│"):
+            first, *rest = line.strip("│").split("│")
+            rows.append([first[1:].rstrip(), *(cell.strip() for cell in rest)])
+    return rows
 
 
 class TestEvalDispatch:
@@ -99,25 +146,38 @@ class TestEvalDispatch:
         assert "Retrieval matrix" in out
         assert "11 golden queries" in out
         assert "42 chunks" in out
-        # All seven ladder rungs rendered with their scores.
-        assert "0.400" in out and "1.000" in out
+        # Every row of the table rendered, first to last, with its scores.
+        n_configs = len(matrix_doc()["configs"])
+        assert "0.400" in out and f"{0.35 + n_configs / 20:.3f}" in out
         assert "HyDE" in out
-        assert "recall@5" in out and "pass@5" in out
+        assert "recall@5" in out and "pass@5" in out and "s/question" in out
+        assert "Chunker sweep" in out
         assert "20260721-matrix.json" in out
 
-    def test_eval_renders_result_docs_predating_the_hyde_configs(
+    def test_eval_renders_a_matrix_file_from_before_the_strategy_table(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A 5-config document (pre-ADR-016) renders without its missing rows."""
-        doc = matrix_doc(with_sweep=False)
-        for key in ("hyde_contextual", "hyde_rerank_contextual"):
-            del doc["configs"][key]
+        """No indexes, labels or timings: raw keys, ungrouped, a dash for each time."""
+        doc = {
+            "kind": "retrieval_matrix",
+            "n_queries": _N_QUERIES,
+            "k_values": [5],
+            "chunks_ingested": 42,
+            "configs": {
+                "semantic_noncontextual": _scores(0.4, (5,)),
+                "hyde_rerank_contextual": _scores(0.9, (5,)),
+            },
+            "results_path": "/data/eval/results/20260721-matrix.json",
+        }
         monkeypatch.setattr(cli_app, "eval_flow", lambda verbose: doc)
         with console.capture() as capture:
             assert cli_app.run(["-v", "0", "eval"]) == 0
         out = capture.get()
-        assert "Retrieval matrix" in out
-        assert "HyDE" not in out
+        assert _body_rows(out, "Retrieval matrix") == [
+            ["semantic_noncontextual", "0.400", "0.405", "—"],
+            ["hyde_rerank_contextual", "0.900", "0.905", "—"],
+        ]
+        assert "Chunker sweep" not in out
 
     def test_eval_ocr_runs_benchmark_flow(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[int] = []
@@ -209,19 +269,121 @@ class TestEvalDispatch:
             cli_app.run(["eval", "graph", "--message-target", "lots"])
 
 
+def _matrix_rows(doc: dict[str, Any]) -> list[list[str]]:
+    with console.capture() as capture:
+        cli_app._show_matrix_results(doc)
+    return _body_rows(capture.get(), "Retrieval matrix")
+
+
 class TestShowMatrixResults:
-    def test_renders_all_five_configs_and_the_sweep(self) -> None:
+    def test_rows_sit_under_their_index_in_table_order(self) -> None:
+        rows = _matrix_rows(matrix_doc())
+
+        expected: list[str] = []
+        for index in INDEXES:
+            expected.append(index.label)
+            expected += [f"  {s.label}" for s in STRATEGIES if index.key in s.indexes]
+        assert [row[0] for row in rows] == expected
+        # A heading is a row of its own, with no numbers.
+        assert [row[1:] for row in rows if not row[0].startswith(" ")] == [["", "", ""]] * len(
+            INDEXES
+        )
+
+    def test_each_row_shows_its_scores_and_seconds_per_question(self) -> None:
+        doc = matrix_doc()
+
+        rows = [row for row in _matrix_rows(doc) if row[0].startswith(" ")]
+
+        # Config n scores 0.35 + n / 20 and took n × n_queries seconds.
+        assert [row[1:] for row in rows] == [
+            [f"{0.35 + n / 20:.3f}", f"{0.355 + n / 20:.3f}", f"{n:.2f}"]
+            for n in range(1, len(doc["configs"]) + 1)
+        ]
+
+    def test_a_config_without_a_label_prints_its_raw_key(self) -> None:
+        doc = matrix_doc(with_sweep=False)
+        key, config = next(iter(doc["configs"].items()))
+        label = config.pop("label")
+
+        first = _matrix_rows(doc)[1]  # the row under the first index heading
+
+        assert first[0] == f"  {key}" != f"  {label}"
+
+    def test_a_config_without_seconds_shows_a_dash(self) -> None:
+        doc = matrix_doc(with_sweep=False)
+        del next(iter(doc["configs"].values()))["seconds"]
+
+        rows = [row for row in _matrix_rows(doc) if row[0].startswith(" ")]
+
+        assert rows[0][-1] == "—"
+        assert all(row[-1] != "—" for row in rows[1:])
+
+    def test_a_config_under_no_listed_index_follows_the_groups(self) -> None:
+        """Nothing in a document is dropped for want of a heading."""
+        doc = matrix_doc(with_sweep=False)
+        doc["indexes"] = doc["indexes"][:1]
+
+        rows = _matrix_rows(doc)
+
+        listed, unlisted = INDEXES[0], INDEXES[1]
+        assert [row[0] for row in rows] == [
+            listed.label,
+            *(f"  {s.label}" for s in STRATEGIES if listed.key in s.indexes),
+            *(s.label for s in STRATEGIES if unlisted.key in s.indexes),
+        ]
+
+    def test_rows_outside_the_six_print_dim_under_bold_headings(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Styles only show on a terminal, so this one renders to a styled console."""
+        styled = Console(force_terminal=True, color_system="standard", width=200)
+        monkeypatch.setattr(cli_app, "console", styled)
+        with styled.capture() as capture:
+            cli_app._show_configs(matrix_doc(), "Retrieval matrix")
+        first_cells = [
+            line.split("│")[1] for line in capture.get().splitlines() if line.startswith("│")
+        ]
+
+        bold, dim = "\x1b[1m", "\x1b[2m"
+        expected: list[tuple[bool, bool]] = []
+        for index in INDEXES:
+            expected.append((True, False))  # the heading
+            expected += [(False, not s.six) for s in STRATEGIES if index.key in s.indexes]
+        assert [(bold in cell, dim in cell) for cell in first_cells] == expected
+
+    def test_the_sweep_lists_each_methods_label(self) -> None:
         with console.capture() as capture:
             cli_app._show_matrix_results(matrix_doc())
         out = capture.get()
-        for value in ("0.500", "0.600", "0.700", "0.800", "0.900"):
-            assert value in out
-        assert "Chunker sweep" in out
-        assert "12.3" in out  # recursive_character ingest seconds, .1f
-        assert "0.610" in out and "0.720" in out
+
+        rows = _body_rows(out, "Chunker sweep")
+        labels = [strategy.label for strategy in SWEEP_STRATEGIES]
+        assert [row[3] for row in rows] == labels * 2  # once per chunker
+        # Strategy, chunks and ingest seconds (.1f) lead each chunker's first row.
+        assert [row[:3] for row in rows if row[0]] == [
+            ["recursive_character", "42", "12.3"],
+            ["markdown_aware", "39", "8.9"],
+        ]
+        assert rows[0][4:] == ["0.610", "0.615"]
         # The unresolved-facts warning names the strategy's missing fact.
         assert "stray-fact" in out
         assert "guaranteed misses" in out
+
+    def test_a_sweep_from_before_the_strategy_table_prints_its_raw_keys(self) -> None:
+        doc = matrix_doc()
+        doc["chunker_sweep"] = {
+            "recursive_character": {
+                "chunks": 42,
+                "ingest_seconds": 12.34,
+                "unresolved_facts": [],
+                "configs": {"semantic": _scores(0.61, (5,)), "reranked": _scores(0.71, (5,))},
+            }
+        }
+        with console.capture() as capture:
+            cli_app._show_matrix_results(doc)
+
+        rows = _body_rows(capture.get(), "Chunker sweep")
+        assert [row[3] for row in rows] == ["semantic", "reranked"]
 
     def test_pre_sweep_result_files_render_no_sweep_table(self) -> None:
         """Older matrix documents (no chunker_sweep key) still render."""
