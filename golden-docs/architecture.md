@@ -297,7 +297,9 @@ and its chunks carry `extraction: "ocr"`.)
   included — retries transient HTTP failures internally (`tenacity`); ingest's
   model/store *tasks* additionally carry Prefect retries for whole-stage
   re-runs (safe — both store writes are idempotent). Interactive query tasks
-  deliberately carry none.
+  deliberately carry none. One exception: the rerank client does not retry a
+  read timeout, because a reranker that has stopped answering stays stopped
+  ([below](#reranking-wired-in-v2)).
 - **Docstrings are load-bearing**: every public module/class/function carries a
   Google-style docstring, machine-enforced by ruff's pydocstyle rules and
   rendered into the [API reference](reference/index.md) by mkdocstrings.
@@ -314,9 +316,20 @@ rather than forking fusion:
 2. cross-encode every candidate against the query with `bge-reranker-v2-m3`
    at infinity's `/v1/rerank`, each judged as its original `content` plus its
    situating blurb — the cookbook's `"{content}\n\nContext: {blurb}"` format
-   (`rerank_document`);
+   (`rerank_document`), capped at `RERANK_MAX_DOC_TOKENS`;
 3. keep the `min(k, RERANK_TOP_N)` most relevant, recording `rerank_score` and
    `rerank_delta` on each chunk's trace.
+
+The cap (default 768) counts in the reranker's own tokens, with the
+tokenizer loaded once per process (`varagity/models/rerank.py`). The blurb
+is trimmed first, and the chunk is cut only when it is over the cap by
+itself. With a question of up to 256 tokens and a pair's 4 special tokens,
+no pair is then longer than the 1,028 tokens infinity warms the reranker up
+with at startup. Longer pairs can exhaust the reranker's GPU memory, after
+which it stops answering
+([runbook](runbook.md#the-reranker-rides-the-embedding-container)). The
+setting is env-only: it is not a runtime override, so the API surface does
+not carry it.
 
 `RERANK_ENABLED=false` is a **kill switch, not a method**:
 `RETRIEVAL_METHOD=reranked` then degrades to its base method's ranking and

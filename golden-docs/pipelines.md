@@ -200,9 +200,13 @@ Both flows share the staging — condense → embed → retrieve → generate, w
 - **`reranked` composes inside `retrieve`** (spec_v2 §5, ADR-006) rather
   than adding a stage: it over-fetches a pool of `max(RERANK_CANDIDATES, k)`
   from `RERANK_BASE_METHOD` (default `hybrid`), cross-encodes every
-  candidate's original `content` against the query at infinity's
-  `/v1/rerank`, and keeps `top_n = min(k, RERANK_TOP_N)` — re-ranking
-  narrows; it never invents candidates. Each survivor's `RetrievalTrace`
+  candidate against the query at infinity's `/v1/rerank`, and keeps
+  `top_n = min(k, RERANK_TOP_N)` — re-ranking narrows; it never invents
+  candidates. Each candidate is judged as its original `content` plus its
+  situating blurb (`rerank_document`: `"{content}\n\nContext: {blurb}"`),
+  capped at `RERANK_MAX_DOC_TOKENS` (default 768) of the reranker's own
+  tokens. The blurb is trimmed first; the chunk is cut only when it is over
+  the cap by itself. Each survivor's `RetrievalTrace`
   gains `rerank_score`, `rerank_delta` (+ moved up / − moved down), and
   `final_rank` — the evidence panel's `rerank +2` badges — and its `score`
   becomes the cross-encoder relevance. **`RERANK_ENABLED=false` is a kill
