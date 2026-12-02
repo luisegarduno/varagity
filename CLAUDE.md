@@ -218,6 +218,8 @@ never point a host process at the live graph while the api container is up). See
   (ruff, mypy, unit suite at the 90% floor, `mkdocs build --strict`) + web (lint,
   coverage-gated Vitest, build); integration/e2e/Playwright stay local. Shared container
   setup lives in `varagity/eval/containers.py`.
+- **ADRs** (`golden-docs/adr/`) are historical notes. Don't read them unless the user asks; the
+  code and the other `golden-docs/` pages are current.
 
 ## Gotchas worth knowing
 
