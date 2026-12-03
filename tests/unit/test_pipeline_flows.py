@@ -542,8 +542,9 @@ def _fill_through_the_cookbook_flow(
 ) -> State[dict[str, Any]]:
     """Run ``eval-cookbook`` as far as its blurb fill, with the task's retries undelayed.
 
-    The task's retry delays are zeroed via ``with_options`` (the real
-    backoff is asserted on the task itself); the retries run for real.
+    The task's retry delays are zeroed via ``with_options`` (the real ones,
+    105 s in all, are asserted on the task itself); the retries run for
+    real, as many as the shipped task makes.
 
     Args:
         monkeypatch: Swaps the runner and the task in the flow's module.
@@ -570,12 +571,10 @@ def _fill_through_the_cookbook_flow(
         )
         return dataclasses.asdict(done)
 
+    undelayed = fill_document_blurbs_task.with_options(retry_delay_seconds=0)
+    assert undelayed.retries == fill_document_blurbs_task.retries  # only the waits go
     monkeypatch.setattr(eval_flow_module, "run_cookbook_eval", fill_only)
-    monkeypatch.setattr(
-        eval_flow_module,
-        "fill_document_blurbs_task",
-        fill_document_blurbs_task.with_options(retry_delay_seconds=0),
-    )
+    monkeypatch.setattr(eval_flow_module, "fill_document_blurbs_task", undelayed)
     return cookbook_eval_flow(verbose=0, return_state=True)
 
 
@@ -628,10 +627,14 @@ class TestEvalFlows:
         assert captured["fill_document"] is fill_document_blurbs_task
         assert captured["verbose"] == 2
 
-    def test_the_blurb_fill_task_is_retried_like_a_model_task_and_never_cached(self) -> None:
+    def test_the_blurb_fill_task_is_retried_past_a_model_load_and_never_cached(self) -> None:
+        """105 s of waits: a llama.cpp model load takes about 30 s.
+
+        The ingest's model tasks wait 2 s, then 4 s, which a load outlasts.
+        """
         assert fill_document_blurbs_task.name == "fill_document_blurbs"
-        assert fill_document_blurbs_task.retries == 2
-        assert fill_document_blurbs_task.retry_delay_seconds == [2, 4]  # exponential
+        assert fill_document_blurbs_task.retries == 3
+        assert fill_document_blurbs_task.retry_delay_seconds == [15, 30, 60]
         assert fill_document_blurbs_task.cache_policy is NO_CACHE
 
     def test_a_cookbook_fill_tracks_each_document_and_a_retry_resumes_it(
@@ -641,7 +644,7 @@ class TestEvalFlows:
 
         The server goes away once, on the second chunk of the first
         document. The task's retry delays are zeroed via ``with_options``
-        (the real backoff is asserted above); the retry itself runs for
+        (the real ones are asserted above); the retry itself runs for
         real, and generates only the chunk the failed attempt did not write.
         """
         dataset = load_cookbook_corpus(write_corpus(tmp_path, three_documents()))
@@ -682,9 +685,10 @@ class TestEvalFlows:
         assert state.is_failed()
         with pytest.raises(RuntimeError, match=re.escape(SERVES_OTHER_MODEL)):
             state.result()
-        # The restart failed the first attempt, and each retry had the other model write the chunk.
+        # The restart failed the first attempt, and each of the three retries
+        # had the other model write the chunk.
         assert llm.failures == 1
-        assert llm.asked == ["doc_1_chunk_0", "doc_1_chunk_1", "doc_1_chunk_1"]
+        assert llm.asked == ["doc_1_chunk_0", *["doc_1_chunk_1"] * 3]
         # Only the blurb written before the restart is in the file.
         assert blurb_cache(tmp_path / "blurbs").load() == {(UUID_A, 0): "Chunk 0 of doc_1."}
         assert OTHER_MODEL.encode() not in cache.path.read_bytes()

@@ -835,9 +835,23 @@ and every later line is one chunk's blurb:
   `situate_context` (once per chunk). Each blurb is on disk as soon as it
   exists, so an interrupted run resumes where it stopped, and a run whose
   cache is full calls no LLM.
+- **No blurb from a byte-cut preamble.** Eight of the dataset's files are
+  too long to fit their prompt without the served model's own token count
+  (llama.cpp's `/tokenize`). When an ingest gets no count, it situates the
+  chunks in the document's first budget-many bytes
+  ([above](#ingestion-flow-ingest)). On the longest file, that cut keeps a
+  fifth of the text where a counted fit keeps nearly all of it, and 65 of
+  its 83 chunks start past the cut. The fill refuses that fallback
+  (`require_served_count`):
+  the document's task run fails before anything is generated, and its
+  retry asks for the count again. The other fallback, the byte cut after
+  re-cuts that never land under the budget, stays: the same file and
+  served tokenizer always reach it, so every fill gets the same preamble.
 - **One task run per document.** Each document with a missing blurb is a
-  `fill_document_blurbs` task run. It carries retries (`retries=2` with
-  exponential backoff, like the ingest's model tasks), and a retry loses
+  `fill_document_blurbs` task run. It carries `retries=3`, 15, 30 and 60 s
+  after each failure: 105 s of waiting, beside each attempt's own client
+  retries, which outlasts a llama.cpp model load (about 30 s). The ingest's
+  model tasks wait 2 s, then 4 s, which a load outlasts. A retry loses
   nothing: it starts at the first chunk the file still lacks. A blurb whose
   write failed partway (a full disk, say) is cut back off the file before
   the error is raised, and the retry reads the file afresh, so its line
@@ -858,6 +872,12 @@ and every later line is one chunk's blurb:
   of it changed, and the error says to delete it. A torn last line (one
   that does not parse) is dropped, but a whole last line whose newline was
   deleted is kept. A blurb written for other chunk text is generated again.
+- **What a file does not record.** The header says nothing of how a
+  document is fitted into its prompt. Changing the budget's fixed reserves
+  (`_PROMPT_OVERHEAD_TOKENS` and `_CHUNK_ALLOWANCE_TOKENS` in
+  `varagity/context/contextual.py`) or the fit itself starts no new file,
+  and the next run reuses the blurbs written under the old fit. Delete the
+  file to regenerate them.
 - **An empty blurb is kept.** When the LLM returns nothing usable, the empty
   blurb is cached like any other, so the next run does not ask again. Its
   chunk goes into the contextual index without a blurb, and the results

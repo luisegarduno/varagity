@@ -241,19 +241,70 @@ class TestFitDocumentPreamble:
         assert not any("truncating" in message for message in messages)  # no cl100k cut
         assert any("re-cutting" in message for message in messages)
 
+    @pytest.mark.parametrize(
+        "keywords", [{}, {"require_served_count": False}], ids=["default", "not-required"]
+    )
     def test_no_served_count_falls_back_to_a_byte_safe_head(
-        self, window: int, caplog: pytest.LogCaptureFixture
+        self, window: int, caplog: pytest.LogCaptureFixture, keywords: dict[str, bool]
     ) -> None:
-        """No count (server down, not llama.cpp) → the any-tokenizer byte bound."""
+        """No count (server down, not llama.cpp) → the any-tokenizer byte bound.
+
+        That is the default: an ingest situates the file in the shorter head.
+        """
         document = DIGIT_ROW * 700
         llm = RecordingLLM("blurb", served=lambda text: None)
         with caplog.at_level(logging.WARNING):
-            preamble = fit_document_preamble(document, llm=llm)  # type: ignore[arg-type]
+            preamble = fit_document_preamble(document, llm=llm, **keywords)  # type: ignore[arg-type]
 
         assert len(preamble.encode("utf-8")) <= window
         assert document.startswith(preamble)
         assert len(llm.counted) == 1  # asked once, then fell back
         assert any("no served token count" in r.message for r in caplog.records)
+
+    @pytest.mark.parametrize("lost_on_a_recut", [False, True], ids=["first-count", "recut-count"])
+    def test_a_required_count_the_server_cannot_give_raises_instead_of_cutting_by_bytes(
+        self, window: int, caplog: pytest.LogCaptureFixture, lost_on_a_recut: bool
+    ) -> None:
+        """The blurb fill's fit: the byte cut it would cache blurbs against is refused.
+
+        The server can fail the first count, or the count of a re-cut.
+        """
+        counts: list[int | None] = [2 * window, None] if lost_on_a_recut else [None]
+        answers = iter(counts)
+        llm = RecordingLLM("blurb", served=lambda text: next(answers))
+        with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError) as refused:
+            fit_document_preamble(DIGIT_ROW * 700, llm=llm, require_served_count=True)  # type: ignore[arg-type]
+
+        message = str(refused.value)
+        assert message.startswith("no served token count for the document preamble")
+        assert "llama.cpp's /tokenize" in message
+        assert "won't cache blurbs written against a byte-cut preamble" in message
+        assert len(llm.counted) == len(counts)
+        assert not any("cutting the document preamble" in r.message for r in caplog.records)
+
+    def test_a_required_count_still_takes_the_byte_cut_when_the_recuts_never_land(
+        self, window: int, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The server counted every time, and counts the same on every run: so is this cut."""
+        document = DIGIT_ROW * 700
+        llm = RecordingLLM("blurb", served=lambda text: window + 1)
+        with caplog.at_level(logging.WARNING):
+            preamble = fit_document_preamble(document, llm=llm, require_served_count=True)  # type: ignore[arg-type]
+
+        assert len(llm.counted) == _MAX_RECUTS + 1
+        # The very preamble the default gives.
+        default = RecordingLLM("blurb", served=lambda text: window + 1)
+        assert preamble == fit_document_preamble(document, llm=default)  # type: ignore[arg-type]
+        assert len(preamble.encode("utf-8")) <= window
+        assert any("still" in r.message and "re-cuts" in r.message for r in caplog.records)
+
+    def test_a_document_that_fits_uncounted_needs_no_count_even_when_one_is_required(
+        self, window: int
+    ) -> None:
+        document = "word " * 100
+        llm = RecordingLLM("blurb", served=lambda text: None)
+        assert fit_document_preamble(document, llm=llm, require_served_count=True) == document  # type: ignore[arg-type]
+        assert llm.counted == []
 
     def test_byte_safe_head_never_splits_a_character(self, window: int) -> None:
         document = "é" * window  # two UTF-8 bytes each: twice the budget

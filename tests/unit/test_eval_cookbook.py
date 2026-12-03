@@ -1011,6 +1011,21 @@ def chunk_sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def long_document_corpus(directory: Path) -> CookbookCorpus:
+    """One document of three chunks, too long to fit its prompt without a served count.
+
+    It is over the bound that needs no count (one byte per token of the
+    11,648-token budget), and well under the budget once counted, so the
+    fit keeps it whole when the server counts it.
+    """
+    sections = [f"section {n}\n" + "alpha beta gamma delta\n" * 190 for n in range(3)]
+    corpus = load_cookbook_corpus(
+        write_corpus(directory, [raw_document("doc_1", UUID_A, *sections)])
+    )
+    assert len(corpus.documents[0].content.encode()) > 11_648
+    return corpus
+
+
 @pytest.mark.usefixtures("blurb_settings")
 class TestFillBlurbCache:
     def test_a_first_fill_generates_every_blurb_in_order(
@@ -1386,14 +1401,8 @@ class TestFillDocumentBlurbs:
         assert OTHER_MODEL.encode() not in cache.path.read_bytes()
 
     def test_a_long_document_is_fitted_once_for_all_of_its_chunks(self, tmp_path: Path) -> None:
-        sections = [f"section {n}\n" + "alpha beta gamma delta\n" * 190 for n in range(3)]
-        long = load_cookbook_corpus(
-            write_corpus(tmp_path, [raw_document("doc_1", UUID_A, *sections)])
-        )
+        long = long_document_corpus(tmp_path)  # the fit asks the server for a count
         (document,) = long.documents
-        # Over the bound that needs no count (one byte per token of the
-        # 11,648-token budget), so the fit asks the server.
-        assert len(document.content.encode()) > 11_648
         llm = SituatingLLM(long)
         cache = blurb_cache(tmp_path)
 
@@ -1407,6 +1416,42 @@ class TestFillDocumentBlurbs:
         # With nothing left to write, the document is not fitted again.
         assert fill_one(document, cache, llm) == 0
         assert len(llm.counted) == 1
+
+    def test_a_document_the_server_cannot_count_gets_no_blurb_until_it_can(
+        self, tmp_path: Path
+    ) -> None:
+        """The fill refuses the byte cut an ingest falls back to, and a retry fills the document.
+
+        Here the byte cut would end partway through the last chunk, and
+        every later run would reuse the blurbs written against it.
+        """
+        long = long_document_corpus(tmp_path)
+        (document,) = long.documents
+        llm = SituatingLLM(long)
+        counting = llm.served
+        llm.served = lambda text: None  # /tokenize gave up after the client's retries
+        cache = blurb_cache(tmp_path)
+
+        with pytest.raises(RuntimeError, match="no served token count") as refused:
+            fill_one(document, cache, llm)
+
+        assert "won't cache blurbs written against a byte-cut preamble" in str(refused.value)
+        # Refused at the fit, before any generation: nothing was asked for or written.
+        assert llm.counted == [document.content]
+        assert llm.prompts == []
+        assert llm.models_asked == 0
+        assert not cache.path.exists()
+
+        # /tokenize answers again, as the eval flow's task retry may find it.
+        llm.served = counting
+        assert fill_one(document, cache, llm) == 3
+
+        assert llm.counted == [document.content, document.content]
+        assert all(
+            prompt.startswith(f"<document>\n{document.content}\n</document>")
+            for prompt in llm.prompts
+        )
+        assert blurb_cache(tmp_path).load() == blurbs_for(long)
 
 
 class ServingOnly:

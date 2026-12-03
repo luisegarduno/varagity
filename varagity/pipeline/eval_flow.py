@@ -25,9 +25,10 @@ and the measurement work carries no Prefect-level retries: an unreachable
 GPU service or Docker daemon should fail the run loudly, not back off —
 the clients already retry transient HTTP failures internally. The
 cookbook's blurb fill is generation, not measurement, and it does carry
-retries, like the ingest's model tasks. A fill takes hours, and a retry
-loses none of it, because it starts at the first chunk the cache file
-still lacks.
+retries: three, 15, 30 and 60 s after each failure, so they outlast a
+llama.cpp model load (the ingest's model tasks wait 2 s, then 4 s). A fill
+takes hours, and a retry loses none of it, because it starts at the first
+chunk the cache file still lacks.
 """
 
 from collections.abc import Sequence
@@ -36,7 +37,6 @@ from typing import Any
 from prefect import flow, task
 from prefect.cache_policies import NO_CACHE
 from prefect.logging import get_run_logger
-from prefect.tasks import exponential_backoff
 
 from varagity.eval.blurbs import BlurbCache
 from varagity.eval.cookbook import CookbookDocument, fill_document_blurbs, run_cookbook_eval
@@ -49,8 +49,8 @@ from varagity.pipeline.ingest_flow import TASK_STAGES, ingest_flow
 
 @task(
     name="fill_document_blurbs",
-    retries=2,
-    retry_delay_seconds=exponential_backoff(backoff_factor=2),
+    retries=3,
+    retry_delay_seconds=[15, 30, 60],
     cache_policy=NO_CACHE,
 )
 def fill_document_blurbs_task(
@@ -62,9 +62,15 @@ def fill_document_blurbs_task(
 ) -> int:
     """Task wrapper over one cookbook document's blurb fill.
 
-    Retried like the ingest's model tasks, as a second layer over the LLM
-    client's own retries: it re-runs the document after the client has
-    given up, as when llama.cpp restarts in the middle of a fill. Every
+    Retried three times, 15, 30 and 60 s after each failure, as a second
+    layer over the LLM client's own retries: it re-runs the document after
+    the client has given up, as when llama.cpp restarts in the middle of a
+    fill. The client gives up within about 3.5 s, and a model load takes
+    about 30 s: the waits, 105 s in all, outlast one with margin. The
+    ingest's model tasks wait 2 s, then 4 s, which would spend every
+    attempt inside one load. A fit
+    that gets no served token count fails its attempt the same way, since
+    the fill refuses the byte cut it would otherwise fall back to. Every
     blurb is in the cache file as soon as it is generated, so the retry
     generates only what is still missing. A server that comes back with
     another model fails every attempt at that model's first blurb, which
