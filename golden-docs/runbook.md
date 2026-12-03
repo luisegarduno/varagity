@@ -985,14 +985,17 @@ selection are deliberately orthogonal. Operational facts:
   ([below](#first-run-model-downloads)). In a document the blurb is trimmed
   first and the chunk is cut last. With a pair's 4 special tokens, no pair
   is then longer than the 768 + 256 + 4 = 1,028 tokens infinity warms the
-  reranker up with at startup. The question cap matters as much as the
-  document's: a chat message has no length limit, and a pasted traceback of
-  about 4,500 characters is some 1,600 tokens on its own. Attention memory
-  grows with the square of the pair length, so prove higher caps on this
-  card before keeping them. The question is cut for the cross-encoder only,
-  keeping its head: retrieval, HyDE and condense get all of it, so after a
-  long paste the cross-encoder may not see the question's end. Each cut
-  question logs `the question is over RERANK_MAX_QUERY_TOKENS …` at INFO.
+  reranker up with at startup. That bound holds while the caps count
+  tokens; while the tokenizer can't load they count characters, which
+  approximates it without guaranteeing it. The question cap matters as
+  much as the document's: a chat message has no length limit, and a pasted
+  traceback of about 4,500 characters is some 1,600 tokens on its own.
+  Attention memory grows with the square of the pair length, so prove
+  higher caps on this card before keeping them. The question is cut for
+  the cross-encoder only, keeping its head: retrieval, HyDE and condense
+  get all of it, so after a long paste the cross-encoder may not see the
+  question's end. Each cut question logs
+  `the question is over RERANK_MAX_QUERY_TOKENS …` at INFO.
   Both knobs are env-only — not in the settings drawer. The evals pin them
   at 768 and 256 (`PINNED_EVAL_SETTINGS`), so caps lowered here for
   production don't reach `eval`, `eval chat` or `eval cookbook`, whose
@@ -1021,21 +1024,32 @@ use and are cached afterwards:
 - **Docling layout/table models** → `~/.cache/huggingface` (first PDF parse).
 - **EasyOCR weights** → pinned to `~/.cache/docling/models/EasyOcr` by our
   engine factory (first OCR fallback).
-- **The reranker's `tokenizer.json`** (17 MB, from the `RERANK_MODEL`
-  repository on Hugging Face) → `~/.cache/huggingface` (first `reranked`
-  question). The rerank length caps, the documents' and the question's,
-  count with it. The Python containers
-  don't mount the embedding models' directory, so they fetch their own
-  copy. If it can't load (no network, Hugging Face unreachable or
-  rate-limiting, a cache the process can't write, or a `RERANK_MODEL` that
-  names no Hugging Face repository, such as a renamed served alias), the
-  caps count characters instead, which trims more than they need to: a
-  question over 256 characters then reaches the cross-encoder cut short. A
-  question never fails on it, and the process tries again: the first
-  `reranked` question 30 s or more after a failed load makes the next
-  attempt, and each further failure in a row doubles that wait, up to
-  5 minutes. Each failed attempt logs a warning that names the error and
-  the wait (the traceback comes with the first one only). The first load
+- **The reranker's `tokenizer.json`** (17 MB, from the Hugging Face repo
+  `RERANK_TOKENIZER` names, or `RERANK_MODEL` when that is unset) →
+  `~/.cache/huggingface` (first `reranked` question). The rerank length
+  caps, the documents' and the question's, count with it. The Python
+  containers don't mount the embedding models' directory, so they fetch
+  their own copy. `RERANK_MODEL` is the *served* name, so when infinity
+  serves the reranker under an alias that is not its repo id, set
+  `RERANK_TOKENIZER` to the repo id (`BAAI/bge-reranker-v2-m3`). Set it to
+  the path of a `tokenizer.json` instead and that file is read, with
+  nothing downloaded: an offline host's way around Hugging Face (in a
+  container, the path must be inside one of its mounts). If it can't load
+  (no network, Hugging Face unreachable or rate-limiting, a cache the
+  process can't write, a repo id that names no Hugging Face repository,
+  such as a renamed served alias, or a file that isn't a readable
+  `tokenizer.json`), the caps count characters instead. That approximates
+  the token caps; it doesn't bound the pair in tokens. It usually trims
+  more than it needs to, since ordinary text has fewer tokens than
+  characters (a question over 256 characters reaches the cross-encoder cut
+  short). But a character the tokenizer's normalizer expands becomes
+  several tokens, so text full of them runs over: 768 `㎡` signs are
+  1,536 tokens, and 768 `ﷺ` are 3,072. A question never fails on it, and
+  the process tries again: the first `reranked` question 30 s or more
+  after a failed load makes the next attempt, and each further failure in
+  a row doubles that wait, up to 5 minutes. Each failed attempt logs a
+  warning that names what it tried to load, the error and the wait (the
+  traceback comes with the first one only). The first load
   that succeeds logs `… the rerank length cap counts tokens again` at
   INFO, and the tokenizer is then kept until the process ends. The question
   that makes an attempt waits for it, however long the download takes to
@@ -1307,8 +1321,8 @@ context):
 | ES `red`, ingest hangs/times out | Host disk > 90% (watermarks) — free disk; testcontainers are immune by config |
 | `localhost:8081` unreachable | infinity binds a specific interface — `docker compose port infinity-embeddings 8081` |
 | infinity crashes at warmup after GPU/engine changes | torch has no `sm_120` kernels — keep `INFINITY_ENGINE=optimum`; reranker OOM → keep the `32;4` batch cap |
-| A `reranked` question fails after 2 minutes with `no rerank response in 120 s` | infinity's rerank worker has stopped, most likely on a GPU OOM (`Failed to allocate memory for requested buffer` in its logs); the container still reads `healthy` — `docker compose restart infinity-embeddings`. The two caps hold every pair to the 1,028 tokens infinity proves at startup, so if it happens again under them, lower `RERANK_MAX_DOC_TOKENS` (or `RERANK_MAX_QUERY_TOKENS`) ([above](#the-reranker-rides-the-embedding-container)) |
-| Logs warn `reranker tokenizer for … did not load` | The reranker's `tokenizer.json` didn't load, so the rerank length caps (each document's and the question's) count characters and trim more than they need to. The warning names the error and when the next attempt is (30 s after the first failure, doubling up to 5 min). Restore network access, or write access to the Hugging Face cache, and the next attempt recovers without a restart: an INFO line `… the rerank length cap counts tokens again` confirms it. If every attempt fails with the network fine, check that `RERANK_MODEL` (the served name, `INFINITY_SERVED_MODEL_NAME` in compose) is the reranker's Hugging Face repo id: a renamed alias never loads ([above](#first-run-model-downloads)) |
+| A `reranked` question fails after 2 minutes with `no rerank response in 120 s` | infinity's rerank worker has stopped, most likely on a GPU OOM (`Failed to allocate memory for requested buffer` in its logs); the container still reads `healthy` — `docker compose restart infinity-embeddings`. The two caps hold every pair to the 1,028 tokens infinity proves at startup, so if it happens again under them, lower `RERANK_MAX_DOC_TOKENS` (or `RERANK_MAX_QUERY_TOKENS`) ([above](#the-reranker-rides-the-embedding-container)). That holds while the caps count tokens: after a `reranker tokenizer from … did not load` warning they count characters, which is no hard bound ([above](#first-run-model-downloads)), so get the tokenizer loading first |
+| Logs warn `reranker tokenizer from … did not load` | The reranker's `tokenizer.json` didn't load, so the rerank length caps (each document's and the question's) count characters. That usually trims more than it needs to, but it is no hard bound in tokens: text full of characters the tokenizer's normalizer expands runs over. The warning names what it tried to load (`RERANK_TOKENIZER`, or `RERANK_MODEL` when that is unset), the error, and when the next attempt is (30 s after the first failure, doubling up to 5 min). Restore network access, or write access to the Hugging Face cache, and the next attempt recovers without a restart: an INFO line `… the rerank length cap counts tokens again` confirms it. If every attempt fails with the network fine, `RERANK_MODEL` (the served name, `INFINITY_SERVED_MODEL_NAME` in compose) is probably not the reranker's Hugging Face repo id, and a renamed alias never loads: set `RERANK_TOKENIZER` to the repo id. On a host with no route to Hugging Face, set it to the path of a `tokenizer.json` instead ([above](#first-run-model-downloads)) |
 | `eval cookbook` stops with `this blurb cache was not written under this run's settings` | `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` or `CONTEXTUALIZE_MAX_TOKENS` is not what the cache file was written under (the error names which) — set it back, or delete the file to regenerate its blurbs ([above](#the-blurb-cache)) |
 | `eval cookbook` stops with `the LLM server serves […], not BASE_MODEL` | Blurbs are missing and llama.cpp has another model loaded, from the start or since a restart mid-fill (the blurbs written before the restart stay in the file) — load `BASE_MODEL`, or set it to the model the server has ([above](#the-blurb-cache)) |
 | `eval cookbook` stops with `no served token count for the document preamble` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer through the fill's retries, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The fill won't write blurbs against the byte-cut preamble an ingest falls back to. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'`, then run again: it resumes where it stopped ([above](#the-blurb-cache)) |

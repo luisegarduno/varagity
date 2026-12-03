@@ -52,6 +52,7 @@ SETTINGS_ENV_VARS = (
     "BM25_WEIGHT",
     "RERANK_ENABLED",
     "RERANK_MODEL",
+    "RERANK_TOKENIZER",
     "RERANK_API_URL",
     "RERANK_API_KEY",
     "RERANK_TOP_N",
@@ -115,6 +116,7 @@ def test_defaults_load() -> None:
     assert settings.BM25_WEIGHT == 0.2
     assert settings.RERANK_ENABLED is False  # kill switch off by default (spec_v2 §5)
     assert settings.RERANK_MODEL == "BAAI/bge-reranker-v2-m3"
+    assert settings.RERANK_TOKENIZER is None  # the caps' tokenizer is then RERANK_MODEL's
     assert settings.RERANK_API_URL == "http://infinity-embeddings:8081/v1"
     assert settings.RERANK_TOP_N == 5
     assert settings.RERANK_BASE_METHOD == "hybrid"
@@ -407,6 +409,17 @@ class TestRerankValidation:
         from varagity.api.runtime_settings import OVERRIDABLE
 
         assert "RERANK_MAX_QUERY_TOKENS" not in OVERRIDABLE
+
+    @pytest.mark.parametrize("tokenizer", ["BAAI/bge-reranker-v2-m3", "/models/tokenizer.json"])
+    def test_tokenizer_accepts_a_repo_id_or_a_path(self, tokenizer: str) -> None:
+        settings = Settings(_env_file=None, RERANK_TOKENIZER=tokenizer)
+        assert tokenizer == settings.RERANK_TOKENIZER
+
+    def test_tokenizer_is_env_only(self) -> None:
+        """Like the caps it serves: the settings drawer doesn't carry it."""
+        from varagity.api.runtime_settings import OVERRIDABLE
+
+        assert "RERANK_TOKENIZER" not in OVERRIDABLE
 
     @pytest.mark.parametrize("base", ["semantic", "bm25", "hybrid", "hyde"])
     def test_base_method_vocabulary_accepted(self, base: str) -> None:

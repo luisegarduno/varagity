@@ -323,17 +323,24 @@ rather than forking fusion:
 
 Both caps (defaults 768 and 256) count in the reranker's own tokens, with the
 tokenizer loaded on first use and kept for the life of the process
-(`varagity/models/rerank.py`). While it can't be loaded, they count
-characters, and a later question retries the load after a cool-down
-([runbook](runbook.md#first-run-model-downloads)). In a document the blurb
-is trimmed first, and the chunk is cut only when it is over the cap by
-itself. With the pair's 4 special tokens, no pair is then longer than the
-768 + 256 + 4 = 1,028 tokens infinity warms the reranker up with at
-startup. Longer pairs can exhaust the reranker's GPU memory, after which it
-stops answering ([runbook](runbook.md#the-reranker-rides-the-embedding-container)).
+(`varagity/models/rerank.py`). It comes from the Hugging Face repo
+`RERANK_TOKENIZER` names, or `RERANK_MODEL` when that is unset, or from a
+`tokenizer.json` on disk when `RERANK_TOKENIZER` is the path of one. In a
+document the blurb is trimmed first, and the chunk is cut only when it is
+over the cap by itself. With the pair's 4 special tokens, no pair is then
+longer than the 768 + 256 + 4 = 1,028 tokens infinity warms the reranker up
+with at startup. Longer pairs can exhaust the reranker's GPU memory, after
+which it stops answering ([runbook](runbook.md#the-reranker-rides-the-embedding-container)).
 The question needs its cap as much as the documents do: the chat request
 puts no limit on a message, and a pasted traceback of a few thousand
 characters is over a thousand tokens by itself.
+
+While the tokenizer can't be loaded, the caps count characters instead, and
+a later question retries the load after a cool-down
+([runbook](runbook.md#first-run-model-downloads)). Characters approximate
+the 1,028-token bound without guaranteeing it: the cut is usually deeper
+than it needs to be, but a character the tokenizer's normalizer expands
+becomes several tokens.
 
 The question is cut for the cross-encoder alone, and keeps its head: the
 base retriever (HyDE included) and the condenser get all of it. So when a

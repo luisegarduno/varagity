@@ -9,20 +9,25 @@ The module's token cap is tested here too. No test loads the reranker's
 real tokenizer: ``truncate_rerank_tokens`` runs over the in-memory
 ``word_tokenizer`` (``conftest.py``), and the loader tests put a stand-in
 where the ``tokenizers`` library would reach Hugging Face, and measure the
-retry cool-down on a clock they move by hand.
+retry cool-down on a clock they move by hand. A ``tokenizer.json`` the
+loader reads from disk is one a test saves to its ``tmp_path``.
 """
 
 import json
 import logging
 import threading
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import httpx
 import pytest
 import respx
 from tenacity import wait_none
 from tokenizers import Tokenizer, normalizers
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import WhitespaceSplit
 
+from varagity.config import Settings
 from varagity.models import rerank as rerank_module
 from varagity.models.rerank import (
     RerankClient,
@@ -305,17 +310,23 @@ class _Hub:
     """Stands in for ``tokenizers.Tokenizer``: answers ``from_pretrained`` without a network.
 
     A test changes ``outcome`` to end an outage, or to start one.
+    ``from_file`` reads the file for real, as the library would.
     """
 
     def __init__(self, outcome: Tokenizer | Exception) -> None:
         self.outcome = outcome
         self.requested: list[str] = []
+        self.files: list[str] = []
 
     def from_pretrained(self, name: str) -> Tokenizer:
         self.requested.append(name)
         if isinstance(self.outcome, Exception):
             raise self.outcome
         return self.outcome
+
+    def from_file(self, path: str) -> Tokenizer:
+        self.files.append(path)
+        return Tokenizer.from_file(path)
 
 
 class _SlowHub(_Hub):
@@ -358,11 +369,32 @@ def clock() -> Iterator[_Clock]:
 
 @pytest.fixture
 def hub(settings_env: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> _Hub:
-    """Put a ``_Hub`` where the loader reaches Hugging Face, in an outage until a test ends it."""
-    settings_env(RERANK_MODEL=MODEL)
+    """Put a ``_Hub`` where the loader reaches Hugging Face, in an outage until a test ends it.
+
+    ``RERANK_TOKENIZER`` is held empty, which is unset to the loader, so it
+    loads ``MODEL`` whatever a developer ``.env`` says.
+    """
+    settings_env(RERANK_MODEL=MODEL, RERANK_TOKENIZER="")
     hub = _Hub(OSError("offline"))
     monkeypatch.setattr(rerank_module, "Tokenizer", hub)
     return hub
+
+
+def _save_word_tokenizer(path: Path) -> Path:
+    """Save a one-token-per-word tokenizer that truncates to 2 and pads to 8, as a file may.
+
+    Args:
+        path: Where to write the ``tokenizer.json``.
+
+    Returns:
+        ``path``.
+    """
+    tokenizer = Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = WhitespaceSplit()
+    tokenizer.enable_truncation(max_length=2)
+    tokenizer.enable_padding(length=8)
+    tokenizer.save(str(path))
+    return path
 
 
 def _rerank_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -390,6 +422,48 @@ class TestRerankTokenizerLoader:
             assert load_rerank_tokenizer() is word_tokenizer
         assert hub.requested == [MODEL]  # the second call is the kept one
         assert _rerank_logs(caplog) == []  # nothing failed, so nothing to say
+
+    def test_asks_for_rerank_tokenizer_when_it_is_set(
+        self, hub: _Hub, settings_env: Callable[..., None], word_tokenizer: Tokenizer
+    ) -> None:
+        """RERANK_MODEL may be a served alias; RERANK_TOKENIZER names the repo instead."""
+        settings_env(RERANK_TOKENIZER="acme/the-reranker-repo")
+        hub.outcome = word_tokenizer
+        assert load_rerank_tokenizer() is word_tokenizer
+        assert hub.requested == ["acme/the-reranker-repo"]
+
+    @pytest.mark.parametrize("unset", [None, ""], ids=["none", "empty"])
+    def test_asks_for_the_served_model_while_rerank_tokenizer_is_unset(
+        self,
+        hub: _Hub,
+        monkeypatch: pytest.MonkeyPatch,
+        word_tokenizer: Tokenizer,
+        unset: str | None,
+    ) -> None:
+        """The default, None, and an empty value in .env both mean RERANK_MODEL."""
+        settings = Settings(_env_file=None, RERANK_MODEL=MODEL, RERANK_TOKENIZER=unset)
+        monkeypatch.setattr(rerank_module, "get_settings", lambda: settings)
+        hub.outcome = word_tokenizer
+        assert load_rerank_tokenizer() is word_tokenizer
+        assert hub.requested == [MODEL]
+
+    def test_a_tokenizer_json_path_is_read_from_disk_with_truncation_and_padding_off(
+        self, hub: _Hub, settings_env: Callable[..., None], tmp_path: Path
+    ) -> None:
+        """An offline host's way around Hugging Face, with the same count the cap relies on."""
+        path = _save_word_tokenizer(tmp_path / "tokenizer.json")
+        on_disk = Tokenizer.from_file(str(path))
+        assert on_disk.truncation is not None  # the file asks for truncation
+        assert on_disk.padding is not None  # and for padding
+        settings_env(RERANK_TOKENIZER=str(path))
+
+        tokenizer = load_rerank_tokenizer()
+
+        assert tokenizer is not None
+        assert (tokenizer.truncation, tokenizer.padding) == (None, None)
+        assert len(tokenizer.encode("one two three four").ids) == 4  # not 2, not 8
+        assert hub.files == [str(path)]
+        assert hub.requested == []  # Hugging Face is never asked
 
     def test_switches_off_truncation_and_padding(
         self, hub: _Hub, word_tokenizer: Tokenizer
@@ -447,7 +521,7 @@ class TestRerankTokenizerLoader:
         word_tokenizer: Tokenizer,
     ) -> None:
         """A slow download holds the lock; a question arriving meanwhile doesn't queue behind it."""
-        settings_env(RERANK_MODEL=MODEL)
+        settings_env(RERANK_MODEL=MODEL, RERANK_TOKENIZER="")
         hub = _SlowHub(word_tokenizer)
         monkeypatch.setattr(rerank_module, "Tokenizer", hub)
         monkeypatch.setattr(rerank_module, "_rerank_tokenizer", load_rerank_tokenizer)
@@ -484,15 +558,19 @@ class TestRerankTokenizerLoader:
         assert [record.levelno for record in records] == [logging.WARNING, logging.WARNING]
         first, second = (record.getMessage() for record in records)
         assert first.startswith(
-            f"reranker tokenizer for {MODEL!r} did not load (attempt 1: OSError: 429 Too Many "
-            "Requests). The rerank length cap counts characters, which trims more than it "
-            "needs to, until the next attempt, made at its first use 30 s or more from now."
+            f"reranker tokenizer from {MODEL!r} did not load (attempt 1: OSError: 429 Too Many "
+            "Requests). The rerank length cap counts characters until the next attempt, made "
+            "at its first use 30 s or more from now. Counting characters usually trims more "
+            "than it needs to, but it is no hard bound in tokens: a character the tokenizer's "
+            "normalizer expands becomes several. Likely causes: "
         )
         for cause in (
             "no network",
             "Hugging Face unreachable or rate-limiting",
             "no write access to the Hugging Face cache",
-            "RERANK_MODEL is not a Hugging Face repo id (a renamed served alias, say)",
+            # RERANK_TOKENIZER is unset: what to set if RERANK_MODEL is an alias.
+            "RERANK_MODEL is not a Hugging Face repo id (a renamed served alias, say: then set "
+            "RERANK_TOKENIZER to the reranker's repo id, or to the path of its tokenizer.json)",
         ):
             assert cause in first
         assert "(attempt 2: OSError: 429 Too Many Requests)" in second
@@ -502,6 +580,54 @@ class TestRerankTokenizerLoader:
         assert records[0].exc_info
         assert not records[1].exc_info
         assert caplog.text.count("Traceback (most recent call last)") == 1
+
+    def test_with_rerank_tokenizer_set_the_warning_names_it_and_blames_it(
+        self,
+        hub: _Hub,
+        settings_env: Callable[..., None],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """No advice to set what is already set: its value is the suspect now."""
+        settings_env(RERANK_TOKENIZER="acme/no-such-repo")
+        hub.outcome = OSError("404 Client Error")
+        with caplog.at_level(logging.WARNING, logger=rerank_module.logger.name):
+            assert load_rerank_tokenizer() is None
+        [warning] = _rerank_logs(caplog)
+        message = warning.getMessage()
+        assert message.startswith(
+            "reranker tokenizer from 'acme/no-such-repo' did not load "
+            "(attempt 1: OSError: 404 Client Error)."
+        )
+        assert message.endswith(
+            "Likely causes: no network, Hugging Face unreachable or rate-limiting, no write "
+            "access to the Hugging Face cache, or RERANK_TOKENIZER is neither a Hugging Face "
+            "repo id nor the path of an existing file"
+        )
+        assert "RERANK_MODEL" not in message
+        assert hub.requested == ["acme/no-such-repo"]
+
+    def test_a_file_that_does_not_load_is_not_blamed_on_the_network(
+        self,
+        hub: _Hub,
+        settings_env: Callable[..., None],
+        caplog: pytest.LogCaptureFixture,
+        tmp_path: Path,
+    ) -> None:
+        """A path to an existing file never reaches Hugging Face, so the file is the suspect."""
+        path = tmp_path / "tokenizer.json"
+        path.write_text("not a tokenizer")
+        settings_env(RERANK_TOKENIZER=str(path))
+        with caplog.at_level(logging.WARNING, logger=rerank_module.logger.name):
+            assert load_rerank_tokenizer() is None
+        [warning] = _rerank_logs(caplog)
+        message = warning.getMessage()
+        assert message.startswith(
+            f"reranker tokenizer from {str(path)!r} did not load (attempt 1: "
+        )
+        assert message.endswith(
+            "Likely cause: the file is not a tokenizer.json this process can read"
+        )
+        assert (hub.files, hub.requested) == ([str(path)], [])
 
     def test_the_first_success_after_a_failure_says_the_cap_counts_tokens_again(
         self,
@@ -520,7 +646,7 @@ class TestRerankTokenizerLoader:
             assert load_rerank_tokenizer() is word_tokenizer  # said once, not on every call
         infos = [record for record in _rerank_logs(caplog) if record.levelno == logging.INFO]
         assert [record.getMessage() for record in infos] == [
-            f"reranker tokenizer for {MODEL!r} loaded on attempt 3; the rerank length cap "
+            f"reranker tokenizer from {MODEL!r} loaded on attempt 3; the rerank length cap "
             "counts tokens again"
         ]
 
