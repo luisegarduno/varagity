@@ -1,5 +1,8 @@
 .claude/*
 !.claude/settings.json
+# `.claude/*` only matches at the root; this ignores nested ones like web/.claude/.
+# Not **/.claude/: that matches the root too and would re-ignore settings.json.
+*/**/.claude/
 .serena/
 .webui_secret_key
 
