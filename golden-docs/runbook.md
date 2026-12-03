@@ -636,7 +636,7 @@ index" and five under "contextual index". Three notes follow it:
 |---|---|
 | `Blurbs: <model> · N cached, M generated` | The LLM whose blurbs built the contextual index, and how many of them this run reused and generated. A second run reads `737 cached, 0 generated` |
 | `Rerank input, contextual hybrid + rerank, recall@10 per question` | The same candidate pool judged as content + blurb and as content alone: on how many questions each input has the higher recall@10 |
-| `Rerank documents over the 768-token cap` | How many of the 737 rerank documents `RERANK_MAX_DOC_TOKENS` cuts, with and without their blurbs. It reads `768-character cap` when the reranker's tokenizer could not load ([below](#first-run-model-downloads)), and the counts are then not comparable with a token-counted run |
+| `Rerank documents over the 768-token cap` | How many of the 737 rerank documents the cap cuts, with and without their blurbs. The cap is `RERANK_MAX_DOC_TOKENS` as the evals pin it, 768 whatever your env sets. It reads `768-character cap` when the reranker's tokenizer could not load ([below](#first-run-model-downloads)), and the counts are then not comparable with a token-counted run. It reads `768-character, then 768-token, cap` when the tokenizer loaded partway through the run, so the rerank rows' scores mix the two |
 
 The results file holds the same numbers, plus `blurbs.empty`: the chunks
 whose blurb came back empty. Such a chunk is indexed without a blurb, and a
@@ -962,7 +962,11 @@ selection are deliberately orthogonal. Operational facts:
   special tokens, no pair is then longer than the 1,028 tokens infinity
   warms the reranker up with at startup. Attention memory grows with the
   square of the pair length, so prove a higher cap on this card before
-  keeping it. The knob is env-only — not in the settings drawer.
+  keeping it. The knob is env-only — not in the settings drawer. The evals
+  pin it at 768 (`PINNED_EVAL_SETTINGS`), so a cap lowered here for
+  production doesn't reach `eval`, `eval chat` or `eval cookbook`, whose
+  results record the cap and what it counted in
+  ([Pipelines](pipelines.md#evaluation-flows)).
 - **A reranker that runs out of GPU memory hangs; it does not crash.** The
   allocation fails inside onnxruntime, and infinity's rerank worker stops
   without failing the request. Its log

@@ -68,9 +68,10 @@ after a fill and an ingest.
 
 **The rerank reports.** Two more things go into the results document, both
 about what the reranker reads. :func:`count_rerank_docs_over_cap` counts
-the rerank documents that ``RERANK_MAX_DOC_TOKENS`` cuts, with and without
-their blurbs. :func:`compare_rerank_inputs` sets the two rerank rows of the
-contextual index side by side, question by question: the same candidate
+the rerank documents that the rerank rows' cap cuts, with and without
+their blurbs. That cap is ``RERANK_MAX_DOC_TOKENS`` as the evals pin it,
+never the host's. :func:`compare_rerank_inputs` sets the two rerank rows of
+the contextual index side by side, question by question: the same candidate
 pool judged as content + blurb, and as content alone.
 """
 
@@ -98,6 +99,7 @@ from varagity.eval.evaluate import (
     K_VALUES,
     PINNED_EVAL_SETTINGS,
     RESULTS_DIR,
+    RerankCapWatch,
     measure_strategies,
     write_results,
 )
@@ -106,7 +108,6 @@ from varagity.ingest.loader import IngestStages
 from varagity.models.embeddings import EmbeddingsClient
 from varagity.models.llm import LLMClient
 from varagity.models.registry import get_model
-from varagity.models.rerank import rerank_cap_unit
 from varagity.retrieval.reranked import rerank_document
 from varagity.stores.records import ChunkRecord, RetrievedChunk, content_hash, derive_doc_id
 
@@ -813,7 +814,10 @@ def count_rerank_docs_over_cap(
         corpus: The documents whose chunks are counted.
         blurbs: Each chunk's blurb by ``(document uuid, chunk index)``. An
             empty one is no blurb, as in the index.
-        max_tokens: The cap (``settings.RERANK_MAX_DOC_TOKENS``).
+        max_tokens: The cap the rerank rows are measured under
+            (``RERANK_MAX_DOC_TOKENS`` as the evals pin it:
+            :attr:`RerankCapWatch.max_doc_tokens
+            <varagity.eval.evaluate.RerankCapWatch.max_doc_tokens>`).
 
     Returns:
         The number of chunks over the cap as ``content_only``, and as
@@ -924,8 +928,11 @@ def run_cookbook_eval(
     2. Ask the reranker one tiny question.
     3. Fill the blurb cache (:func:`fill_blurb_cache`). This is the only
        step that calls the LLM, and it calls none when the cache is full.
-    4. Count the rerank documents over the cap
-       (:func:`count_rerank_docs_over_cap`).
+    4. Read the cap the rerank rows will be measured under, and what it
+       counts in (:meth:`RerankCapWatch.start
+       <varagity.eval.evaluate.RerankCapWatch.start>`): the pinned
+       ``RERANK_MAX_DOC_TOKENS``, whatever the host env sets. Then count
+       the rerank documents over it (:func:`count_rerank_docs_over_cap`).
     5. Start the ephemeral stores and hand
        :func:`~varagity.eval.evaluate.measure_strategies` both indexes and
        the rows that call no LLM per question. Each index is one
@@ -933,8 +940,8 @@ def run_cookbook_eval(
        chunks with the cache's blurbs. The loop analyzes the tables after
        each, so both indexes are searched exactly and neither one's scores
        depend on when autovacuum ran.
-    6. Compare the two rerank inputs (:func:`compare_rerank_inputs`) and
-       write the results document.
+    6. Read what the cap counts in again, compare the two rerank inputs
+       (:func:`compare_rerank_inputs`) and write the results document.
 
     The model clients resolve from settings — the live GPU services.
 
@@ -968,8 +975,11 @@ def run_cookbook_eval(
         contextual index it also holds ``chat_model`` (the LLM that wrote
         the blurbs) and ``blurbs`` (the cache file and the fill's counts,
         a :class:`BlurbFill`). For the rerank rows it holds
-        ``rerank_max_doc_tokens``, ``rerank_cap_counted_in`` (``"tokens"``,
-        or ``"chars"`` when the reranker's tokenizer could not be loaded),
+        ``rerank_max_doc_tokens`` (the cap they and the over-cap count
+        used), ``rerank_cap_counted_in`` (``"tokens"``; ``"chars"`` when the
+        reranker's tokenizer could not be loaded; ``"mixed"`` when it loaded
+        partway through the run — the matrix's two fields, from
+        :class:`~varagity.eval.evaluate.RerankCapWatch`),
         ``rerank_docs_over_cap`` and ``rerank_input``, the
         question-by-question comparison.
 
@@ -1012,7 +1022,11 @@ def run_cookbook_eval(
     )
     fill = fill_blurb_cache(corpus, cache, llm, fill_document=fill_document, verbose=verbose)
     blurbs = cache.blurbs()
-    over_cap = count_rerank_docs_over_cap(corpus, blurbs, max_tokens=settings.RERANK_MAX_DOC_TOKENS)
+    # The cap the rerank rows will be measured under (the pinned one, not
+    # the host's), and the unit it counts in from here: the over-cap count
+    # is the first thing that unit labels. Read again after the last row.
+    rerank_cap = RerankCapWatch.start()
+    over_cap = count_rerank_docs_over_cap(corpus, blurbs, max_tokens=rerank_cap.max_doc_tokens)
 
     with ephemeral_stores() as stores:
 
@@ -1043,6 +1057,7 @@ def run_cookbook_eval(
             ingest_index=ingest_dataset,
             strategies=NO_LLM_PER_QUERY,
         )
+        rerank_cap_fields = rerank_cap.finish()
 
     results: dict[str, Any] = {
         "kind": "cookbook_retrieval",
@@ -1062,8 +1077,7 @@ def run_cookbook_eval(
         "chat_model": settings.BASE_MODEL,
         "pinned_settings": dict(PINNED_EVAL_SETTINGS),
         "blurbs": {"cache": str(cache.path), **asdict(fill)},
-        "rerank_max_doc_tokens": settings.RERANK_MAX_DOC_TOKENS,
-        "rerank_cap_counted_in": rerank_cap_unit(),
+        **rerank_cap_fields,
         "rerank_docs_over_cap": over_cap,
         "rerank_input": compare_rerank_inputs(run.ranks),
         "ambiguous_golden": ambiguous_golden(entries, corpus),

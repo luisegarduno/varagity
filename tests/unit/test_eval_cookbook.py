@@ -31,7 +31,7 @@ from tests.unit.test_hyde import FakeEmbeddings as BothModesEmbeddings
 from tests.unit.test_loader import FakeBM25, FakeEmbeddings, FakeStore
 from varagity.config import get_settings
 from varagity.context.contextual import CONTEXTUAL_PROMPT
-from varagity.eval import cookbook
+from varagity.eval import cookbook, evaluate
 from varagity.eval.blurbs import BlurbCache
 from varagity.eval.containers import EphemeralStores
 from varagity.eval.cookbook import (
@@ -908,7 +908,6 @@ def blurb_settings(model_names: None, settings_env: Callable[..., None]) -> None
         LLM_TEMPERATURE=0.6,
         LLM_CONTEXT_TOKENS=16384,
         CONTEXTUALIZE_MAX_TOKENS=2048,
-        RERANK_MAX_DOC_TOKENS=768,
     )
 
 
@@ -1991,9 +1990,10 @@ class TestRunCookbookEval:
 
     @pytest.mark.usefixtures("word_tokenizer")
     def test_the_rerank_documents_over_the_cap_are_counted_in_its_tokens(
-        self, harness: Harness, settings_env: Callable[..., None]
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        settings_env(RERANK_MAX_DOC_TOKENS=12)  # words, under this tokenizer
+        # The eval's own cap, not the host's: 12 words, under this tokenizer.
+        monkeypatch.setitem(PINNED_EVAL_SETTINGS, "RERANK_MAX_DOC_TOKENS", "12")
 
         document = harness.run()
 
@@ -2005,6 +2005,61 @@ class TestRunCookbookEval:
         contextual_reranks = harness.rerank.calls[1 + len(QUESTIONS) :][: len(QUESTIONS)]
         for _, documents in contextual_reranks:
             assert [len(text.split()) for text in documents] == [12, 12, 12, 12, 9]
+
+    @pytest.mark.usefixtures("word_tokenizer")
+    def test_a_cap_lowered_on_the_host_reaches_neither_the_count_nor_the_reranker(
+        self, harness: Harness, settings_env: Callable[..., None]
+    ) -> None:
+        """As after an OOM: five words would cut nearly every rerank document here."""
+        settings_env(RERANK_MAX_DOC_TOKENS=5)
+
+        document = harness.run()
+
+        assert document["rerank_max_doc_tokens"] == 768
+        assert document["pinned_settings"]["RERANK_MAX_DOC_TOKENS"] == "768"
+        assert document["rerank_cap_counted_in"] == "tokens"
+        assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
+        # Every rerank row read its documents whole: 8 words a chunk and 4 for
+        # doc_3's, or 13 and 9 with the label and blurb.
+        bare, with_blurbs = [8, 8, 8, 8, 4], [13, 13, 13, 13, 9]
+        assert [
+            [len(text.split()) for text in documents] for _, documents in harness.rerank.calls[1:]
+        ] == [bare] * len(QUESTIONS) + [with_blurbs] * len(QUESTIONS) + [bare] * len(QUESTIONS)
+
+    def test_a_cap_unit_that_changes_mid_run_is_recorded_as_mixed(
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The reranker's tokenizer loaded partway through the rerank rows."""
+        readings = iter(["chars", "tokens"])
+
+        def read_cap_unit() -> str:
+            harness.timeline.append("cap unit")
+            return next(readings)
+
+        count_over_cap = cookbook.count_rerank_docs_over_cap
+
+        def count_on_the_timeline(*args: Any, **kwargs: Any) -> dict[str, int]:
+            harness.timeline.append("over-cap count")
+            return count_over_cap(*args, **kwargs)
+
+        monkeypatch.setattr(evaluate, "rerank_cap_unit", read_cap_unit)
+        monkeypatch.setattr(cookbook, "count_rerank_docs_over_cap", count_on_the_timeline)
+
+        document = harness.run()
+
+        assert document["rerank_cap_counted_in"] == "mixed"
+        # Read before the over-cap count it labels and the first rerank row,
+        # then again after the last row.
+        marks = {"rerank", "cap unit", "over-cap count", "stores open", "stores closed"}
+        assert [event for event in harness.timeline if event in marks] == [
+            "rerank",  # the ping
+            "cap unit",
+            "over-cap count",
+            "stores open",
+            *["rerank"] * (3 * len(QUESTIONS)),
+            "cap unit",
+            "stores closed",
+        ]
 
     def test_the_document_is_written_as_it_is_returned(self, harness: Harness) -> None:
         document = harness.run()

@@ -522,6 +522,9 @@ def _show_configs(results: dict[str, Any], title: str) -> None:
 def _show_matrix_results(results: dict[str, Any]) -> None:
     """Render the retrieval matrix and the chunker sweep as tables.
 
+    A run whose rerank cap did not count tokens throughout says so in one
+    line under the tables (:func:`_show_rerank_cap_note`).
+
     Args:
         results: The :func:`varagity.eval.evaluate.run_matrix` document.
     """
@@ -531,7 +534,50 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
         f"{results['chunks_ingested']} chunks",
     )
     _show_chunker_sweep(results)
+    _show_rerank_cap_note(results)
     console.print(f"Results written to [bold]{results['results_path']}[/]")
+
+
+def _rerank_cap(results: dict[str, Any]) -> str:
+    """Name the rerank document cap a run measured under, in the unit it counted.
+
+    Args:
+        results: A results document with ``rerank_max_doc_tokens`` and
+            ``rerank_cap_counted_in``.
+
+    Returns:
+        ``"768-token cap"``; ``"768-character cap"`` when the reranker's
+        tokenizer could not be loaded; or ``"768-character, then 768-token,
+        cap"`` when it loaded partway through the run (``"mixed"``).
+    """
+    cap = results["rerank_max_doc_tokens"]
+    counted_in = results["rerank_cap_counted_in"]
+    if counted_in == "tokens":
+        return f"{cap}-token cap"
+    if counted_in == "mixed":
+        return f"{cap}-character, then {cap}-token, cap"
+    return f"{cap}-character cap"
+
+
+def _show_rerank_cap_note(results: dict[str, Any]) -> None:
+    """Say in one line when a run's rerank cap did not count tokens throughout.
+
+    Its rerank rows then judged documents cut by characters for all of the
+    run, or for part of it, so their scores don't compare with a
+    token-capped run's. A token-capped run prints nothing, and so does a
+    file from before the cap was recorded.
+
+    Args:
+        results: The :func:`varagity.eval.evaluate.run_matrix` or
+            :func:`varagity.eval.evaluate.run_chat_eval` document.
+    """
+    counted_in = results.get("rerank_cap_counted_in")
+    if counted_in is None or counted_in == "tokens":
+        return
+    why = "loaded partway through" if counted_in == "mixed" else "did not load"
+    console.print(
+        f" Rerank rows measured under the {_rerank_cap(results)}: the reranker's tokenizer {why}"
+    )
 
 
 def _show_cookbook_results(results: dict[str, Any]) -> None:
@@ -544,7 +590,9 @@ def _show_cookbook_results(results: dict[str, Any]) -> None:
     2. the two rerank inputs of the contextual index compared question by
        question: on how many questions each one has the higher recall;
     3. how many rerank documents are over the length cap, with and without
-       their blurbs, in the unit the cap counted in.
+       their blurbs, in the unit the cap counted in: tokens, characters,
+       or characters then tokens for a run whose reranker tokenizer loaded
+       partway through (:func:`_rerank_cap`).
 
     Every number is the document's own. A note whose fields the document
     lacks is left out, so a file from before the contextual index renders
@@ -579,10 +627,9 @@ def _show_cookbook_results(results: dict[str, Any]) -> None:
         )
     over_cap = results.get("rerank_docs_over_cap")
     if over_cap is not None:
-        unit = "token" if results["rerank_cap_counted_in"] == "tokens" else "character"
         chunks = results["dataset"]["chunks"]
         console.print(
-            f" Rerank documents over the {results['rerank_max_doc_tokens']}-{unit} cap: "
+            f" Rerank documents over the {_rerank_cap(results)}: "
             f"content + blurb {over_cap['content_and_blurb']} of {chunks} · "
             f"content only {over_cap['content_only']} of {chunks}"
         )
@@ -631,6 +678,9 @@ def _show_chunker_sweep(results: dict[str, Any]) -> None:
 
 def _show_chat_results(results: dict[str, Any]) -> None:
     """Render the chat-engine eval: slice summaries and follow-up detail.
+
+    A run whose rerank cap did not count tokens throughout says so in one
+    line above the results path (:func:`_show_rerank_cap_note`).
 
     Args:
         results: The :func:`varagity.eval.evaluate.run_chat_eval` document.
@@ -739,6 +789,7 @@ def _show_chat_results(results: dict[str, Any]) -> None:
             f"[yellow]{len(results['unresolved_facts'])} golden fact(s) not found in any "
             f"chunk (guaranteed misses): {results['unresolved_facts']}[/]"
         )
+    _show_rerank_cap_note(results)
     console.print(f"Results written to [bold]{results['results_path']}[/]")
 
 

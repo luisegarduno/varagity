@@ -19,7 +19,7 @@ as their runners build them, and what the tests expect of each table is
 derived from the same rows: a new strategy needs no edit here.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import pytest
@@ -104,6 +104,8 @@ def matrix_doc(*, with_sweep: bool = True) -> dict[str, Any]:
         "chunks_ingested": 42,
         "indexes": [{"key": index.key, "label": index.label} for index in INDEXES],
         "configs": _table_configs(STRATEGIES, INDEXES, _N_QUERIES),
+        "rerank_max_doc_tokens": 768,
+        "rerank_cap_counted_in": "tokens",
         "results_path": "/data/eval/results/20260721-matrix.json",
     }
     if with_sweep:
@@ -453,12 +455,15 @@ _COOKBOOK_ROWS = {
     index.key: [s for s in NO_LLM_PER_QUERY if index.key in s.indexes] for index in INDEXES
 }
 
+# The rerank cap a run measured under and the unit it counted in, which the
+# matrix and chat documents record too: a file from before them has neither.
+_RERANK_CAP_KEYS = ("rerank_max_doc_tokens", "rerank_cap_counted_in")
+
 # The keys the contextual index brought: a file from before it has none of them.
 _CONTEXTUAL_KEYS = (
     "chat_model",
     "blurbs",
-    "rerank_max_doc_tokens",
-    "rerank_cap_counted_in",
+    *_RERANK_CAP_KEYS,
     "rerank_docs_over_cap",
     "rerank_input",
 )
@@ -581,6 +586,18 @@ class TestShowCookbookResults:
         assert notes[3] == (
             " Rerank documents over the 768-character cap: "
             "content + blurb 640 of 737 · content only 512 of 737"
+        )
+
+    def test_a_cap_that_changed_unit_mid_run_is_named_as_both(self) -> None:
+        """The reranker's tokenizer loaded partway through the rerank rows."""
+        doc = cookbook_doc()
+        doc["rerank_cap_counted_in"] = "mixed"
+
+        notes = _after_the_table(_cookbook_output(doc))
+
+        assert notes[3] == (
+            " Rerank documents over the 768-character, then 768-token, cap: "
+            "content + blurb 23 of 737 · content only 1 of 737"
         )
 
     def test_a_model_name_prints_as_it_is_spelled(self) -> None:
@@ -723,6 +740,8 @@ def chat_doc() -> dict[str, Any]:
                 "conversations": _conversations(engine_condenses=False),
             },
         },
+        "rerank_max_doc_tokens": 768,
+        "rerank_cap_counted_in": "tokens",
         "results_path": "/data/eval/results/20260721-chat.json",
     }
 
@@ -762,6 +781,63 @@ class TestShowChatResults:
         assert "no condense calls" in out  # the simple engine
         assert "ghost-fact" in out
         assert "20260721-chat.json" in out
+
+
+# ── the rerank cap note (matrix and chat) ───────────────────────────────
+
+# Each summary, by the document it renders.
+_CAP_NOTED_RUNS = {
+    "matrix": (matrix_doc, cli_app._show_matrix_results),
+    "chat": (chat_doc, cli_app._show_chat_results),
+}
+
+
+def _summary(run: str, change: Callable[[dict[str, Any]], None]) -> list[str]:
+    """The lines of ``run``'s summary over its document, changed by ``change``."""
+    make_doc, show = _CAP_NOTED_RUNS[run]
+    doc = make_doc()
+    change(doc)
+    with console.capture() as capture:
+        show(doc)
+    return capture.get().rstrip().splitlines()
+
+
+def _drop_the_cap(doc: dict[str, Any]) -> None:
+    for key in _RERANK_CAP_KEYS:
+        del doc[key]
+
+
+@pytest.mark.parametrize("run", list(_CAP_NOTED_RUNS))
+class TestRerankCapNote:
+    @pytest.mark.parametrize(
+        "change",
+        [lambda doc: None, _drop_the_cap],
+        ids=["tokens-throughout", "file-from-before-the-cap"],
+    )
+    def test_a_cap_that_counted_tokens_or_was_not_recorded_goes_unsaid(
+        self, run: str, change: Callable[[dict[str, Any]], None]
+    ) -> None:
+        lines = _summary(run, change)
+
+        assert not [line for line in lines if "Rerank rows" in line]
+        assert lines[-1].startswith("Results written to ")
+
+    def test_a_cap_counted_in_characters_is_named_as_one_above_the_path(self, run: str) -> None:
+        lines = _summary(run, lambda doc: doc.update(rerank_cap_counted_in="chars"))
+
+        assert lines[-2] == (
+            " Rerank rows measured under the 768-character cap: "
+            "the reranker's tokenizer did not load"
+        )
+        assert lines[-1].startswith("Results written to ")
+
+    def test_a_cap_that_changed_unit_mid_run_is_named_as_both(self, run: str) -> None:
+        lines = _summary(run, lambda doc: doc.update(rerank_cap_counted_in="mixed"))
+
+        assert lines[-2] == (
+            " Rerank rows measured under the 768-character, then 768-token, cap: "
+            "the reranker's tokenizer loaded partway through"
+        )
 
 
 # ── graph bake-off ───────────────────────────────────────────────────────

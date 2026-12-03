@@ -1,14 +1,15 @@
 """Unit tests for the multi-turn chat-engine eval (spec_v3 §4.9)."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.unit.test_eval_strategies import fake_services, steps
+from tests.unit.test_eval_strategies import FakeServices, ScriptedCapUnit, fake_services, steps
 from varagity.chat.base import PreparedQuery, Turn
 from varagity.chat.simple import SimpleChatEngine
 from varagity.eval import evaluate
@@ -461,60 +462,128 @@ class TestChatEvalConfig:
 CORRIDOR_CHUNKS = ("The kelp corridor runs along the reef.", "It is 1.8 kilometres long.")
 
 
+@dataclass
+class ChatRun:
+    """One ``run_chat_eval`` call over fakes, and what it touched.
+
+    ``cap_readings`` holds the rerank calls made before each scripted
+    reading of the cap's unit (``ScriptedCapUnit.reranks_before``).
+    """
+
+    document: dict[str, Any]
+    services: FakeServices
+    cap_readings: list[int]
+
+
+def run_fake_chat_eval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cap_units: Sequence[str] = ()
+) -> ChatRun:
+    """Run the real chat eval over VALID_FIXTURE's one file, with every service faked.
+
+    ``cap_units`` scripts what the rerank cap counts in at each reading;
+    without it the real reading runs, on whatever tokenizer the test set up.
+    """
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    source = corpus / "a.md"
+    source.write_text(" ".join(CORRIDOR_CHUNKS), encoding="utf-8")
+    doc_id = derive_doc_id("a.md", content_hash(source.read_bytes()))
+    services = fake_services(
+        [
+            RetrievedChunk(
+                chunk_id=f"{doc_id}::{index}",
+                doc_id=doc_id,
+                original_index=index,
+                content=text,
+                context=None,
+                metadata={"source": "a.md", "file_name": "a.md", "page": None},
+                score=0.9,
+            )
+            for index, text in enumerate(CORRIDOR_CHUNKS)
+        ]
+    )
+    cap_unit = ScriptedCapUnit(services.rerank, cap_units)
+    if cap_units:
+        monkeypatch.setattr(evaluate, "rerank_cap_unit", cap_unit)
+    conversations = tmp_path / "conversations"
+    _write_fixture(conversations, "corridor.json", VALID_FIXTURE)
+
+    def fake_ingest(docs_path: str, **kwargs: Any) -> IngestSummary:
+        services.store.events.append("ingest")
+        return IngestSummary(discovered=1, ingested=1, chunks=len(CORRIDOR_CHUNKS))
+
+    @contextmanager
+    def fake_ephemeral_stores() -> Iterator[EphemeralStores]:
+        yield services.stores
+
+    models = {
+        "embedding": services.embeddings,
+        "default": services.llm,
+        "rerank": services.rerank,
+    }
+    monkeypatch.setattr(evaluate, "ephemeral_stores", fake_ephemeral_stores)
+    monkeypatch.setattr(evaluate, "get_model", models.__getitem__)
+
+    document = run_chat_eval(
+        corpus_root=corpus,
+        conversations_dir=conversations,
+        results_dir=tmp_path / "results",
+        ingest=fake_ingest,
+        verbose=0,
+    )
+    return ChatRun(document=document, services=services, cap_readings=cap_unit.reranks_before)
+
+
 @pytest.mark.usefixtures("settings_env")
 class TestRunChatEval:
     def test_the_ingest_is_analyzed_before_anything_reads_the_index(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        corpus = tmp_path / "corpus"
-        corpus.mkdir()
-        source = corpus / "a.md"
-        source.write_text(" ".join(CORRIDOR_CHUNKS), encoding="utf-8")
-        doc_id = derive_doc_id("a.md", content_hash(source.read_bytes()))
-        services = fake_services(
-            [
-                RetrievedChunk(
-                    chunk_id=f"{doc_id}::{index}",
-                    doc_id=doc_id,
-                    original_index=index,
-                    content=text,
-                    context=None,
-                    metadata={"source": "a.md", "file_name": "a.md", "page": None},
-                    score=0.9,
-                )
-                for index, text in enumerate(CORRIDOR_CHUNKS)
-            ]
-        )
-        conversations = tmp_path / "conversations"
-        _write_fixture(conversations, "corridor.json", VALID_FIXTURE)
-
-        def fake_ingest(docs_path: str, **kwargs: Any) -> IngestSummary:
-            services.store.events.append("ingest")
-            return IngestSummary(discovered=1, ingested=1, chunks=len(CORRIDOR_CHUNKS))
-
-        @contextmanager
-        def fake_ephemeral_stores() -> Iterator[EphemeralStores]:
-            yield services.stores
-
-        models = {
-            "embedding": services.embeddings,
-            "default": services.llm,
-            "rerank": services.rerank,
-        }
-        monkeypatch.setattr(evaluate, "ephemeral_stores", fake_ephemeral_stores)
-        monkeypatch.setattr(evaluate, "get_model", models.__getitem__)
-
-        document = run_chat_eval(
-            corpus_root=corpus,
-            conversations_dir=conversations,
-            results_dir=tmp_path / "results",
-            ingest=fake_ingest,
-            verbose=0,
-        )
+        run = run_fake_chat_eval(tmp_path, monkeypatch)
 
         # The one ingest is analyzed at once; every read of the index (the
         # fact lookups, then each engine's searches) comes after.
-        assert steps(services.store.events) == ["ingest", "analyze", "read"]
-        assert document["chunks_ingested"] == len(CORRIDOR_CHUNKS)
-        assert document["unresolved_facts"] == []
-        assert list(document["engines"]) == ["condense_context", "simple"]
+        assert steps(run.services.store.events) == ["ingest", "analyze", "read"]
+        assert run.document["chunks_ingested"] == len(CORRIDOR_CHUNKS)
+        assert run.document["unresolved_facts"] == []
+        assert list(run.document["engines"]) == ["condense_context", "simple"]
+
+    def test_the_document_records_the_pinned_cap_and_what_it_counted_in(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = run_fake_chat_eval(tmp_path, monkeypatch).document
+
+        # No test loads the reranker's tokenizer, so the cap counted characters.
+        assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (
+            768,
+            "chars",
+        )
+        assert document["pinned_settings"]["RERANK_MAX_DOC_TOKENS"] == "768"
+
+    @pytest.mark.usefixtures("word_tokenizer")
+    def test_the_reranked_scores_judge_whole_documents_whatever_the_host_cap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings_env: Callable[..., None]
+    ) -> None:
+        """A host cap lowered after an OOM would cut each chunk here to three words."""
+        settings_env(RERANK_MAX_DOC_TOKENS=3)  # words, under this tokenizer
+
+        run = run_fake_chat_eval(tmp_path, monkeypatch)
+
+        judged = {text for _, documents in run.services.rerank.calls for text in documents}
+        assert judged == set(CORRIDOR_CHUNKS)
+        assert (run.document["rerank_max_doc_tokens"], run.document["rerank_cap_counted_in"]) == (
+            768,
+            "tokens",
+        )
+
+    def test_a_cap_unit_that_changes_mid_run_is_recorded_as_mixed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The reranker's tokenizer loaded partway through, so some turns counted characters."""
+        run = run_fake_chat_eval(tmp_path, monkeypatch, cap_units=("chars", "tokens"))
+
+        assert run.document["rerank_cap_counted_in"] == "mixed"
+        # One reading before the first turn is reranked, one after the last.
+        reranks = len(run.services.rerank.calls)
+        assert reranks > 0
+        assert run.cap_readings == [0, reranks]
