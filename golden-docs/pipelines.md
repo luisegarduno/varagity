@@ -838,7 +838,10 @@ and every later line is one chunk's blurb:
 - **One task run per document.** Each document with a missing blurb is a
   `fill_document_blurbs` task run. It carries retries (`retries=2` with
   exponential backoff, like the ingest's model tasks), and a retry loses
-  nothing: it starts at the first chunk the file still lacks.
+  nothing: it starts at the first chunk the file still lacks. A blurb whose
+  write failed partway (a full disk, say) is cut back off the file before
+  the error is raised, and the retry reads the file afresh, so its line
+  never runs on from the failed write's bytes.
 - **The served-model check.** `check_served_model` asks the LLM server
   which model it has loaded (`GET /v1/models`) and refuses the fill unless
   it is `BASE_MODEL`: once before the first generation, then again after
@@ -851,9 +854,10 @@ and every later line is one chunk's blurb:
   A run with nothing to generate skips the check.
 - **What a file is trusted for.** A file whose header is not this run's
   (another `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS`,
-  `CONTEXTUALIZE_MAX_TOKENS` or dataset commit) is refused, and the error
-  says to delete it. A torn last line is dropped, and a blurb written for
-  other chunk text is generated again.
+  `CONTEXTUALIZE_MAX_TOKENS` or dataset commit) is refused without a byte
+  of it changed, and the error says to delete it. A torn last line (one
+  that does not parse) is dropped, but a whole last line whose newline was
+  deleted is kept. A blurb written for other chunk text is generated again.
 - **An empty blurb is kept.** When the LLM returns nothing usable, the empty
   blurb is cached like any other, so the next run does not ask again. Its
   chunk goes into the contextual index without a blurb, and the results

@@ -3,15 +3,19 @@
 Every test works on a real cache file under ``tmp_path``. Most read it back
 through a second ``BlurbCache`` on the same file, which is how a later run
 meets what an earlier one left. The damaged files (a torn last line, another
-run's header, a line that is not JSON) are written byte for byte.
+run's header, a line that is not JSON) are written byte for byte. A write
+that fails partway is a file whose write reaches the disk only in part
+before it raises (``cut_short``), as on a full disk.
 """
 
+import errno
 import hashlib
 import json
 import logging
+import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -68,6 +72,78 @@ def encoded(row: dict[str, Any]) -> bytes:
 def lines_of(path: Path) -> list[Any]:
     """The file's lines, parsed, blank ones left out."""
     return [json.loads(line) for line in path.read_bytes().split(b"\n") if line.strip()]
+
+
+HEADER_LINE = encoded({"header": HEADER})
+LINE_A0 = encoded(blurb_line(UUID_A, 0, SHA_1, "one"))
+
+
+class CutShortFile:
+    """The file an append opens, on a disk that fills up partway through the write.
+
+    Only the first ``keep`` bytes written reach the file, and then ``error``
+    is raised: at ``write()``, or at the close, which is where buffered I/O
+    raises it for a line that fits in the buffer.
+    """
+
+    def __init__(self, file: BinaryIO, *, keep: int, at: str, error: OSError) -> None:
+        self.file, self.keep, self.at, self.error = file, keep, at, error
+        self.pending = b""
+
+    def tell(self) -> int:
+        return self.file.tell()
+
+    def write(self, data: bytes) -> int:
+        self.pending += data
+        if self.at == "write":
+            self.cut_short()
+        return len(data)
+
+    def close(self) -> None:
+        try:
+            if self.at == "close":
+                self.cut_short()
+        finally:
+            self.file.close()
+
+    def cut_short(self) -> None:
+        self.file.write(self.pending[: self.keep])
+        self.file.flush()
+        raise self.error
+
+    def __enter__(self) -> "CutShortFile":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
+@pytest.fixture
+def cut_short(monkeypatch: pytest.MonkeyPatch) -> Callable[..., OSError]:
+    """Make the next append to a cache file fail, ``at`` its open, write or close.
+
+    Called as ``cut_short(path, keep=…, at=…)``; returns the error the append
+    meets. Every other open of every file goes through untouched.
+    """
+    real_open = Path.open
+
+    def arm(path: Path, *, keep: int = 0, at: str = "close") -> OSError:
+        error = OSError(errno.ENOSPC, "No space left on device")
+        armed = True
+
+        def open_(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            nonlocal armed
+            if not (armed and self == path and mode == "ab"):
+                return real_open(self, mode, *args, **kwargs)
+            armed = False
+            if at == "open":
+                raise error
+            return CutShortFile(real_open(self, mode), keep=keep, at=at, error=error)
+
+        monkeypatch.setattr(Path, "open", open_)
+        return error
+
+    return arm
 
 
 class TestTheFile:
@@ -174,6 +250,122 @@ class TestAppend:
         cache.append(UUID_A, 1, SHA_2, "two")
 
         assert lines_of(cache.path) == [{"header": HEADER}, blurb_line(UUID_A, 1, SHA_2, "two")]
+
+
+class TestAFailedAppend:
+    """A write that fails partway, then the retry on the same cache.
+
+    The eval flow's task retries a document on the very cache object whose
+    append failed, and that object answers from memory: nothing the failed
+    write left may reach the retry's line.
+    """
+
+    @pytest.mark.parametrize("at", ["write", "close"])
+    @pytest.mark.parametrize(
+        "keep",
+        [30, len(HEADER_LINE) + 40, len(HEADER_LINE) + len(LINE_A0) - 1],
+        ids=["inside the header", "inside the line", "all but the newline"],
+    )
+    def test_a_new_files_first_append_and_its_retry_leave_one_header_and_the_line(
+        self, tmp_path: Path, cut_short: Callable[..., OSError], keep: int, at: str
+    ) -> None:
+        cache = open_cache(tmp_path)
+        cut_short(cache.path, keep=keep, at=at)
+
+        with pytest.raises(OSError):
+            cache.append(UUID_A, 0, SHA_1, "one")
+        assert cache.lookup(UUID_A, 0, SHA_1) is None  # so the retry generates it again
+        cache.append(UUID_A, 0, SHA_1, "one")
+
+        assert cache.path.read_bytes() == HEADER_LINE + LINE_A0
+        assert open_cache(tmp_path).load() == {(UUID_A, 0): "one"}
+
+    @pytest.mark.parametrize("at", ["write", "close"])
+    def test_an_append_mid_file_and_its_retry_leave_no_merged_line(
+        self, tmp_path: Path, cut_short: Callable[..., OSError], at: str
+    ) -> None:
+        cache = open_cache(tmp_path)
+        cache.append(UUID_A, 0, SHA_1, "one")
+        cache.append(UUID_A, 1, SHA_1, "two")
+        before = cache.path.read_bytes()
+        cut_short(cache.path, keep=40, at=at)
+
+        with pytest.raises(OSError):
+            cache.append(UUID_B, 0, SHA_2, "three")
+        assert cache.path.read_bytes() == before  # cut back off the file
+        assert cache.lookup(UUID_B, 0, SHA_2) is None
+        cache.append(UUID_B, 0, SHA_2, "three")
+
+        assert cache.path.read_bytes() == before + encoded(blurb_line(UUID_B, 0, SHA_2, "three"))
+        assert open_cache(tmp_path).load() == {
+            (UUID_A, 0): "one",
+            (UUID_A, 1): "two",
+            (UUID_B, 0): "three",
+        }
+
+    @pytest.mark.parametrize("at", ["open", "write", "close"])
+    def test_it_raises_its_own_error_and_reads_the_file_again_on_the_next_use(
+        self, tmp_path: Path, cut_short: Callable[..., OSError], at: str
+    ) -> None:
+        cache = open_cache(tmp_path)
+        cache.append(UUID_A, 0, SHA_1, "one")
+        before = cache.path.read_bytes()
+        error = cut_short(cache.path, keep=10, at=at)
+
+        with pytest.raises(OSError) as raised:
+            cache.append(UUID_B, 0, SHA_2, "two")
+
+        assert raised.value is error
+        assert cache.path.read_bytes() == before
+        # Memory was forgotten: a line written behind the cache's back since
+        # is there on its next use.
+        open_cache(tmp_path).append(UUID_B, 1, SHA_2, "three")
+        assert cache.blurbs() == {(UUID_A, 0): "one", (UUID_B, 1): "three"}
+
+    def test_a_cut_that_fails_too_leaves_the_write_error_and_the_next_read_drops_the_rest(
+        self,
+        tmp_path: Path,
+        cut_short: Callable[..., OSError],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        cache = open_cache(tmp_path)
+        cache.append(UUID_A, 0, SHA_1, "one")
+        before = cache.path.read_bytes()
+        line = encoded(blurb_line(UUID_B, 0, SHA_2, "two"))
+        error = cut_short(cache.path, keep=40, at="close")
+
+        def refuse(path: Any, length: int) -> None:
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        with monkeypatch.context() as patched, caplog.at_level(logging.WARNING, logger=LOGGER):
+            patched.setattr(os, "truncate", refuse)
+            with pytest.raises(OSError) as raised:
+                cache.append(UUID_B, 0, SHA_2, "two")
+
+        assert raised.value is error
+        assert "a failed append could not be cut back off the file" in caplog.text
+        assert cache.path.read_bytes() == before + line[:40]
+        # The retry reads the file again, which cuts the torn line off first.
+        cache.append(UUID_B, 0, SHA_2, "two")
+        assert cache.path.read_bytes() == before + line
+
+    def test_the_retry_still_ends_a_last_line_that_lost_its_newline(
+        self, tmp_path: Path, cut_short: Callable[..., OSError]
+    ) -> None:
+        unterminated = HEADER_LINE + LINE_A0[:-1]
+        cache = open_cache(tmp_path)
+        cache.path.write_bytes(unterminated)
+        cut_short(cache.path, keep=1, at="close")  # the newline that ends line 2 gets out
+
+        with pytest.raises(OSError):
+            cache.append(UUID_B, 0, SHA_2, "two")
+        assert cache.path.read_bytes() == unterminated
+        cache.append(UUID_B, 0, SHA_2, "two")
+
+        assert cache.path.read_bytes() == HEADER_LINE + LINE_A0 + encoded(
+            blurb_line(UUID_B, 0, SHA_2, "two")
+        )
 
 
 class TestReadingItBack:
@@ -303,17 +495,42 @@ class TestADamagedFile:
             blurb_line(UUID_B, 1, SHA_2, "two, generated again"),
         ]
 
-    def test_a_last_line_cut_just_before_its_newline_is_torn_too(self, tmp_path: Path) -> None:
-        """Its JSON is whole, but nothing says the write was."""
+    def test_a_whole_last_line_whose_newline_an_editor_deleted_is_kept(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Deleting the last line from the end of the one before takes its newline too."""
         cache = open_cache(tmp_path)
-        cache.append(UUID_A, 0, SHA_1, "one")
-        whole = cache.path.read_bytes()
-        cache.path.write_bytes(whole + encoded(blurb_line(UUID_B, 1, SHA_2, "two"))[:-1])
+        for index, blurb in enumerate(["zero", "one", "two"]):
+            cache.append(UUID_A, index, SHA_1, blurb)
+        edited = cache.path.read_bytes().rsplit(b"\n", 2)[0]  # line 2 deleted, and line 1's newline
+        cache.path.write_bytes(edited)
 
         later = open_cache(tmp_path)
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert later.load() == {(UUID_A, 0): "zero", (UUID_A, 1): "one"}
 
-        assert later.load() == {(UUID_A, 0): "one"}
-        assert later.path.read_bytes() == whole
+        assert caplog.records == []
+        assert later.path.read_bytes() == edited  # reading it changes nothing
+        later.append(UUID_A, 2, SHA_1, "two, generated again")
+        # The append ends line 1 before it writes its own.
+        assert later.path.read_bytes() == edited + b"\n" + encoded(
+            blurb_line(UUID_A, 2, SHA_1, "two, generated again")
+        )
+        assert open_cache(tmp_path).load() == {
+            (UUID_A, 0): "zero",
+            (UUID_A, 1): "one",
+            (UUID_A, 2): "two, generated again",
+        }
+
+    def test_a_header_alone_without_its_newline_is_kept(self, tmp_path: Path) -> None:
+        cache = open_cache(tmp_path)
+        cache.path.write_bytes(HEADER_LINE[:-1])
+
+        assert cache.load() == {}
+        assert cache.path.read_bytes() == HEADER_LINE[:-1]
+
+        cache.append(UUID_A, 0, SHA_1, "one")
+        assert cache.path.read_bytes() == HEADER_LINE + LINE_A0
 
     def test_a_torn_header_is_an_empty_cache(self, tmp_path: Path) -> None:
         cache = open_cache(tmp_path)
@@ -402,6 +619,41 @@ class TestAnotherRunsFile:
             with pytest.raises(ValueError, match="to regenerate"):
                 use()
         assert cache.path.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            encoded({"header": {**HEADER, "temperature": 0.7}})
+            + LINE_A0
+            + encoded(blurb_line(UUID_B, 0, SHA_2, "two"))[:40],
+            encoded({"header": {**HEADER, "temperature": 0.7}}) + LINE_A0[:-1],
+            encoded({"header": {**HEADER, "temperature": 0.7}})[:-1],
+            b"{not json\n" + LINE_A0[:40],
+        ],
+        ids=[
+            "a torn last line",
+            "a last line without its newline",
+            "a header alone without its newline",
+            "no header, then a torn line",
+        ],
+    )
+    def test_a_refused_file_is_left_byte_for_byte_whatever_it_ends_in(
+        self, tmp_path: Path, content: bytes
+    ) -> None:
+        """The header is checked before anything is cut off the file."""
+        cache = open_cache(tmp_path)
+        cache.path.write_bytes(content)
+
+        for use in (
+            cache.load,
+            lambda: cache.lookup(UUID_A, 0, SHA_1),
+            cache.blurbs,
+            lambda: cache.append(UUID_B, 1, SHA_2, "three"),
+        ):
+            with pytest.raises(ValueError, match="to regenerate"):
+                use()
+
+        assert cache.path.read_bytes() == content
 
     def test_blurbs_for_another_dataset_commit_are_refused(self, tmp_path: Path) -> None:
         open_cache(tmp_path).append(UUID_A, 0, SHA_1, "one")

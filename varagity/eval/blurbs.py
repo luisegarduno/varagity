@@ -19,15 +19,26 @@ header that says what wrote the blurbs; every later line is one chunk's::
 A line is appended, and on disk, as soon as its blurb exists. A run that
 stops halfway loses at most the blurb it was writing, and the next run
 resumes from the file. When a chunk has two lines, the later one counts.
+An append that fails partway (a full disk, say) is cut back off the file
+before its error is raised, and the cache's next use reads the file again.
+So a retry in the same process writes a line of its own, as a new run would.
 
 **Reading it back** trusts nothing it cannot check:
 
 - A header that is not this run's is refused, and the error says to delete
   the file to regenerate it. Blurbs written under another temperature,
-  context window or dataset are never reused silently.
-- A torn last line (a write cut short) is dropped with a warning, and cut
-  off the file so the next append starts on a line of its own.
-- A line that does not parse is skipped with a warning: its chunk is a miss.
+  context window or dataset are never reused silently. The header is
+  checked before anything else, so a refused file is left as it is.
+- A last line that parses is whole, newline or not. Each line is written in
+  one go, as one JSON object and its newline, and no strict prefix of a
+  JSON object parses. So a last line whose newline is gone (an editor can
+  drop it) is read like any other, and the next append ends it first.
+- A last line that does not parse is torn (a write cut short). It is
+  dropped with a warning, and cut off the file so the next append starts
+  on a line of its own. A file holding nothing but a torn first write is
+  an empty cache.
+- Any other line that is not a blurb line is skipped with a warning: its
+  chunk is a miss.
 - A blurb written for other chunk text (its ``chunk_sha256`` differs) is a
   miss too (:meth:`BlurbCache.lookup`).
 
@@ -79,7 +90,9 @@ class BlurbCache:
 
     Nothing is read until the cache is first used. :meth:`load` reads the
     file again from disk; the other methods read it once and then answer
-    from memory, which :meth:`append` keeps in step with the file.
+    from memory, which :meth:`append` keeps in step with the file. An
+    append that fails forgets that memory, so the next use reads the file
+    again.
 
     Attributes:
         path: The cache file (which may not exist yet).
@@ -132,14 +145,19 @@ class BlurbCache:
         self.path = directory / f"{stem}.{prompt_sha256[:8]}.jsonl"
         self._cached: dict[tuple[str, int], _CachedBlurb] | None = None
         self._has_header = False
+        # The file's last line is whole but has no newline (`_read` kept it).
+        self._unterminated = False
 
     def load(self) -> dict[tuple[str, int], str]:
         """Read the cache file from disk, replacing what was in memory.
 
-        A missing or empty file is an empty cache. A torn last line is
-        dropped, with a warning, and cut off the file. A line that is not a
-        blurb line is skipped, with a warning. Where a chunk has several
-        lines, the last one counts.
+        A missing or empty file is an empty cache. The header is checked
+        first, and a refused file is left as it is. A torn last line (one
+        that does not parse) is dropped, with a warning, and cut off the
+        file. A whole last line that lost its newline is kept, and the next
+        :meth:`append` ends it. A line that is not a blurb line is skipped,
+        with a warning. Where a chunk has several lines, the last one
+        counts.
 
         Returns:
             Each cached blurb by ``(document uuid, chunk index)``, whatever
@@ -181,6 +199,12 @@ class BlurbCache:
         the file has none yet. A chunk that already has a line gets
         another, which replaces the earlier one on every later read.
 
+        An append that fails takes back what it wrote. The file is cut back
+        to its size before the append, and the cache forgets what it holds,
+        so its next use reads the file again, and that read drops a torn
+        line the cut could not remove. A retry then writes a line of its
+        own, never one that runs on from the failed write's bytes.
+
         Args:
             doc_uuid: The chunk's document uuid.
             index: The chunk's index in that document.
@@ -193,18 +217,32 @@ class BlurbCache:
                 (on first use; see :meth:`load`), or an argument could not
                 be read back (an empty uuid or hash, a negative index).
                 Nothing is written either way.
+            OSError: If the line could not be written, whether the write or
+                the close failed. It is that error, raised once the write
+                has been cut back off the file, as far as the file allows.
         """
         cached = self._loaded()
         line = _BlurbLine(doc_uuid=doc_uuid, index=index, chunk_sha256=chunk_sha256, blurb=blurb)
         data = _encode(line.model_dump())
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("ab") as file:
-            # The file is empty when it is new, and when it was removed
-            # since it was read.
-            if not self._has_header or file.tell() == 0:
-                data = _encode({_HEADER_KEY: self.header}) + data
-            file.write(data)  # one write, flushed as the file closes
+        size: int | None = None
+        try:
+            # The close is covered too: a short line waits in the file's
+            # buffer, so its write reaches the disk, or fails, as it closes.
+            with self.path.open("ab") as file:
+                size = file.tell()
+                # The file is empty when it is new, and when it was removed
+                # since it was read.
+                if not self._has_header or size == 0:
+                    data = _encode({_HEADER_KEY: self.header}) + data
+                if self._unterminated and size > 0:
+                    data = b"\n" + data  # end the whole last line `_read` kept
+                file.write(data)  # one write, flushed as the file closes
+        except BaseException:
+            self._undo_append(size)
+            raise
         self._has_header = True
+        self._unterminated = False
         cached[(doc_uuid, index)] = _CachedBlurb(chunk_sha256=chunk_sha256, blurb=blurb)
 
     def blurbs(self) -> dict[tuple[str, int], str]:
@@ -233,36 +271,45 @@ class BlurbCache:
         return self._cached
 
     def _read(self) -> dict[tuple[str, int], _CachedBlurb]:
-        """Read the file, dropping a torn last line and skipping bad ones.
+        """Read the file: check its header, keep whole lines, drop a torn one.
+
+        Nothing is changed in a file whose header is refused. Otherwise a
+        torn last line is cut off the file, and a whole last line that lost
+        its newline is kept, for :meth:`append` to end.
 
         Returns:
             The file's blurbs by ``(document uuid, chunk index)``; empty
-            for a missing or empty file.
+            for a missing or empty file, and for one that holds nothing but
+            a torn first write.
 
         Raises:
             ValueError: If the file's first line is not this run's header.
         """
         self._has_header = False
+        self._unterminated = False
         try:
             raw = self.path.read_bytes()
         except FileNotFoundError:
             return {}
-        # A line ends at "\n" and nowhere else, and every line is written
-        # whole with its newline: bytes after the last one are a torn write.
-        body, _, torn = raw.rpartition(b"\n")
-        if torn:
-            logger.warning(
-                "blurb cache %s ends in a torn line (%d bytes) — dropping it; "
-                "its blurb will be generated again",
-                self.path,
-                len(torn),
-            )
-            os.truncate(self.path, len(raw) - len(torn))
+        lines = raw.split(b"\n")
+        # The bytes after the last newline: none when the file ends in one.
+        last = lines.pop()
+        torn = b""
+        if last:
+            # Each line is written in one go, as one JSON object and its
+            # newline, and no strict prefix of a JSON object parses. So bytes
+            # that parse are a whole line that lost only its newline (an
+            # editor can drop it), and bytes that do not are a write cut short.
+            if _parses(last):
+                lines.append(last)
+            else:
+                torn = last
         cached: dict[tuple[str, int], _CachedBlurb] = {}
-        for line_no, line in enumerate(body.split(b"\n"), start=1):
+        for line_no, line in enumerate(lines, start=1):
             if not line.strip():
                 continue
             if not self._has_header:
+                # Before the torn line is cut off: a refused file is left as it is.
                 self._check_header(line)
                 self._has_header = True
                 continue
@@ -279,7 +326,45 @@ class BlurbCache:
             cached[(row.doc_uuid, row.index)] = _CachedBlurb(
                 chunk_sha256=row.chunk_sha256, blurb=row.blurb
             )
+        if torn:
+            logger.warning(
+                "blurb cache %s ends in a torn line (%d bytes) — dropping it; "
+                "its blurb will be generated again",
+                self.path,
+                len(torn),
+            )
+            os.truncate(self.path, len(raw) - len(torn))
+        else:
+            self._unterminated = bool(last)
         return cached
+
+    def _undo_append(self, size: int | None) -> None:
+        """Take a failed append back: cut the file to its old size, and forget memory.
+
+        A write cut short leaves part of a line at the end of the file, and
+        a retry's line would run on from it: a line that no longer parses,
+        or a second header after a torn first one, which refuses the file
+        from then on. Memory is forgotten whether or not the cut succeeds,
+        so the next use reads the file again, and that read drops a torn
+        line the cut left.
+
+        Args:
+            size: The file's size before the append; ``None`` when the
+                append failed before the file was open.
+        """
+        self._cached = None
+        if size is None:
+            return
+        try:
+            os.truncate(self.path, size)
+        except OSError as error:
+            # Logged, never raised: the caller raises the append's own error.
+            logger.warning(
+                "blurb cache %s: a failed append could not be cut back off the file (%s) — "
+                "the next read drops a torn line it left",
+                self.path,
+                error,
+            )
 
     def _check_header(self, line: bytes) -> None:
         """Refuse a file whose first line is not this run's header.
@@ -328,3 +413,21 @@ def _encode(row: dict[str, Any]) -> bytes:
         early and never fails to encode.
     """
     return json.dumps(row).encode("ascii") + b"\n"
+
+
+def _parses(line: bytes) -> bool:
+    """Tell whether a line of the file is JSON, whatever its shape.
+
+    Args:
+        line: The line, without a newline.
+
+    Returns:
+        Whether the line parses as JSON. A line :func:`_encode` wrote never
+        does once it is cut short of its closing brace: no strict prefix of
+        a JSON object parses.
+    """
+    try:
+        json.loads(line)
+    except ValueError:
+        return False
+    return True
