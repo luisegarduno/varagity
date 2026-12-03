@@ -47,6 +47,8 @@ write the same words. They are written once and kept, in a
 own :func:`~varagity.context.contextual.fit_document_preamble` and
 :func:`~varagity.context.contextual.situate_context`, and each blurb is on
 disk as soon as it exists, so an interrupted fill resumes where it stopped.
+The fit refuses the byte cut it falls back to when the server cannot count
+a document's tokens, so no blurb is kept that was written against one.
 A run whose cache is full calls no LLM and measures the blurbs the run
 before it measured. :func:`check_served_model` makes sure the server has
 loaded the model the file is named for: before anything is generated, and
@@ -519,6 +521,15 @@ def fill_document_blurbs(
     appended before the next one is asked for. The chunks share the one
     preamble, so llama.cpp reuses its prompt cache from the second call on.
 
+    The fit is made with ``require_served_count``. A document too long to
+    fit without a count needs the served model's own (llama.cpp's
+    ``/tokenize``), and when that does not answer, an ingest falls back to
+    a byte cut that can keep a fifth of what a counted cut keeps. The fill
+    raises instead, before anything is generated: every later run would
+    reuse blurbs written against that cut, and the cache file would not
+    say so. The eval flow's task retries the document, as it does a failed
+    generation.
+
     Between each generation and its append, the server is asked which
     model it has loaded (:func:`check_served_model`). llama.cpp answers
     with whatever it has loaded, so a server restarted with another model
@@ -552,17 +563,19 @@ def fill_document_blurbs(
     Raises:
         ValueError: If ``verbose`` is invalid, or the cache file was not
             written under this run's settings.
-        RuntimeError: If, once a blurb is generated, the server serves
-            another model than the one the cache is named for. That blurb
-            is not appended, and the ones appended before it stay in the
-            cache. The message gives the served ids.
+        RuntimeError: If the document needs a served token count and the
+            server cannot give one (llama.cpp's ``/tokenize``); nothing is
+            generated then. Or if, once a blurb is generated, the server
+            serves another model than the one the cache is named for. That
+            blurb is not appended, and the ones appended before it stay in
+            the cache. The message gives the served ids.
         openai.APIError: If a generation, or the question of which model
             the server has loaded, still fails after the client's retries.
     """
     missing = _missing_chunks(document, cache)
     if not missing:
         return 0
-    preamble = fit_document_preamble(document.content, llm=llm)
+    preamble = fit_document_preamble(document.content, llm=llm, require_served_count=True)
     for chunk in missing:
         blurb = situate_context(preamble, chunk.content, llm=llm, verbose=verbose)
         # After the generation, before the append. A check before it could
@@ -630,8 +643,10 @@ def fill_blurb_cache(
         RuntimeError: If the server has another model loaded: before the
             first generation (nothing is generated), or after a later one
             (that blurb is not written, and the ones written before it stay
-            in the cache). Also if ``fill_document`` returned with a chunk
-            of its document still without a blurb.
+            in the cache). Also if a document needs a served token count
+            that the server cannot give (the blurbs written before it
+            stay), or ``fill_document`` returned with a chunk of its
+            document still without a blurb.
         openai.APIError: If the server cannot be asked for its model, or a
             generation still fails after the client's retries. The blurbs
             written so far stay in the cache.
@@ -1023,8 +1038,9 @@ def run_cookbook_eval(
         RuntimeError: If the reranker does not answer within its timeout,
             or blurbs are missing and the LLM server has another model
             loaded than ``BASE_MODEL``, from the start or since a restart
-            during the fill (the blurbs written before it stay in the
-            cache).
+            during the fill, or gives no served token count for a document
+            whose fit needs one (the blurbs written before either stay in
+            the cache).
         httpx.HTTPError: If the reranker is still unreachable, or still
             answering with a server error, after the client's retries.
         openai.APIError: If a blurb generation still fails after the

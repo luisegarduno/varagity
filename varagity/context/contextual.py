@@ -104,7 +104,9 @@ def _utf8_head(text: str, max_bytes: int) -> str:
     return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def fit_document_preamble(document_text: str, *, llm: LLMClient | None = None) -> str:
+def fit_document_preamble(
+    document_text: str, *, llm: LLMClient | None = None, require_served_count: bool = False
+) -> str:
     """Fit one document into the situating prompt's budget — once per document.
 
     The :func:`doc_token_budget` is held in the **served model's** tokens.
@@ -129,6 +131,17 @@ def fit_document_preamble(document_text: str, *, llm: LLMClient | None = None) -
        any-tokenizer bound, so the fit holds regardless. That costs a
        shorter preamble, never a failed file.
 
+    ``require_served_count`` turns the first of those fallbacks into an
+    error, for a caller that keeps what it generates from the preamble (the
+    eval's blurb cache). The byte cut can keep far less of a document than
+    a counted cut: a fifth of the cookbook dataset's longest file, against
+    nearly all of it. And whether a fit gets a count depends on whether the
+    server answered that time, so blurbs kept from a byte cut would differ
+    from a counted fill's, with nothing on record to say so. The other
+    fallback stays: it follows from the served counts alone, which the same
+    document and tokenizer always repeat, so every run gets the same
+    preamble.
+
     Pass the result to every :func:`situate_context` call for the
     document's chunks: the preamble is then byte-identical across them
     (llama.cpp's prompt cache), and the served count is paid per document,
@@ -138,10 +151,20 @@ def fit_document_preamble(document_text: str, *, llm: LLMClient | None = None) -
         document_text: The parent document's full extracted text.
         llm: Chat client whose server does the counting; resolved via the
             model registry when omitted, and only once a count is needed.
+        require_served_count: Raise instead of cutting by bytes when the
+            server cannot count (llama.cpp's ``/tokenize`` did not answer
+            after the client's retries, or the server is not llama.cpp).
+            Off by default, so an ingest situates the document in the
+            shorter head rather than fail the file. A document that fits
+            without a count (step 1) never needs one.
 
     Returns:
         The document preamble: the whole document when it fits, otherwise
         its head; ``""`` when the configured window leaves no room for one.
+
+    Raises:
+        RuntimeError: If ``require_served_count`` is set, the document
+            needs a served count, and the server cannot give one.
     """
     settings = get_settings()
     budget = doc_token_budget(settings)
@@ -184,6 +207,12 @@ def fit_document_preamble(document_text: str, *, llm: LLMClient | None = None) -
         n_served = client.count_served_tokens(preamble)
         recuts += 1
     if n_served is None:
+        if require_served_count:
+            raise RuntimeError(
+                "no served token count for the document preamble: llama.cpp's /tokenize did "
+                "not answer, or the server is not llama.cpp. The blurb fill needs that count, "
+                "and won't cache blurbs written against a byte-cut preamble"
+            )
         logger.warning(
             "no served token count — cutting the document preamble to its first %d bytes, "
             "which fits under any tokenizer",

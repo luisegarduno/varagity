@@ -669,11 +669,27 @@ Each blurb is appended to the file as soon as it is generated.
   stay, and the run resumes from them once `BASE_MODEL` is loaded again.
   Load that model, or set `BASE_MODEL` to the one the server has, which
   starts a new file.
+- **The fill needs llama.cpp's `/tokenize`.** Eight of the files are too
+  long to fit their prompt without the served model's own token count.
+  When `/tokenize` does not answer, an ingest cuts such a file to its
+  first bytes, which can leave most of its chunks outside the cut. The fill
+  never writes blurbs against that cut: it stops on the file with
+  `no served token count for the document preamble` instead.
+- **A llama.cpp restart costs a pause.** Each document's fill is retried
+  three times, 15, 30 and 60 s after a failure, which outlasts a model
+  load (about 30 s). If the run still stops, run it again once the server
+  answers: it resumes where it stopped.
 - **Other generation settings are refused.** The file's first line records
   `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` and `CONTEXTUALIZE_MAX_TOKENS`. A
   run under other values stops before any LLM call with
   `this blurb cache was not written under this run's settings`, naming the
   file and what differs. Set the value back, or delete the file.
+- **Changes to the fit are not noticed.** The first line does not record
+  how a document is fitted into its prompt, neither the budget's fixed
+  reserves (`_PROMPT_OVERHEAD_TOKENS` and `_CHUNK_ALLOWANCE_TOKENS` in
+  `varagity/context/contextual.py`) nor `fit_document_preamble` itself.
+  Changing either starts no new file: delete the file to regenerate its
+  blurbs, or the next run reuses the ones written under the old fit.
 
 **To regenerate the blurbs**, delete the file. The next run generates all
 737 again:
@@ -1295,6 +1311,7 @@ context):
 | Logs warn `reranker tokenizer for … did not load` | The reranker's `tokenizer.json` didn't load, so the rerank length caps (each document's and the question's) count characters and trim more than they need to. The warning names the error and when the next attempt is (30 s after the first failure, doubling up to 5 min). Restore network access, or write access to the Hugging Face cache, and the next attempt recovers without a restart: an INFO line `… the rerank length cap counts tokens again` confirms it. If every attempt fails with the network fine, check that `RERANK_MODEL` (the served name, `INFINITY_SERVED_MODEL_NAME` in compose) is the reranker's Hugging Face repo id: a renamed alias never loads ([above](#first-run-model-downloads)) |
 | `eval cookbook` stops with `this blurb cache was not written under this run's settings` | `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` or `CONTEXTUALIZE_MAX_TOKENS` is not what the cache file was written under (the error names which) — set it back, or delete the file to regenerate its blurbs ([above](#the-blurb-cache)) |
 | `eval cookbook` stops with `the LLM server serves […], not BASE_MODEL` | Blurbs are missing and llama.cpp has another model loaded, from the start or since a restart mid-fill (the blurbs written before the restart stay in the file) — load `BASE_MODEL`, or set it to the model the server has ([above](#the-blurb-cache)) |
+| `eval cookbook` stops with `no served token count for the document preamble` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer through the fill's retries, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The fill won't write blurbs against the byte-cut preamble an ingest falls back to. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'`, then run again: it resumes where it stopped ([above](#the-blurb-cache)) |
 | Config change didn't take effect on ingest | Content hashes unchanged — run `ingest --reingest` (or the GUI's stale-banner action) |
 | Ingest warns `no served token count — cutting the document preamble…` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The file still ingests, situated in a shorter byte-safe head. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'` |
 | A file fails contextualization with `exceed_context_size_error` (HTTP 400) | The prompt alone overflows `LLM_CONTEXT_TOKENS`. The document preamble is fitted with the served tokenizer, so this means a chunk far past its 2048-token allowance — a token-based `CHUNK_SIZE` set very high; lower it |
