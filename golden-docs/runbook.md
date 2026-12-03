@@ -683,8 +683,11 @@ rm data/eval/cookbook/blurbs/<file>.jsonl
 ```
 
 To regenerate one chunk's blurb (an empty one, say), delete its line. The
-next run generates that blurb alone and appends it. Don't edit a blurb by
-hand: the results would then report blurbs that no model wrote.
+next run generates that blurb alone and appends it. The last line is no
+exception: an editor that also deletes the newline before it leaves a whole
+line last, which is kept, and the new blurb starts on a line of its own.
+Don't edit a blurb by hand: the results would then report blurbs that no
+model wrote.
 
 Blurbs are sampled, so a regenerated file holds other words and builds
 another contextual index. Two runs compare like for like only when both
