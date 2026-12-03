@@ -378,8 +378,12 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
         "content_only_better": 0,
         "tied": len(QUESTIONS),
     }
-    # The eval's pinned cap, in characters: no test loads the reranker's tokenizer.
-    assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (768, "chars")
+    # The eval's pinned caps, in characters: no test loads the reranker's tokenizer.
+    assert (
+        document["rerank_max_doc_tokens"],
+        document["rerank_max_query_tokens"],
+        document["rerank_cap_counted_in"],
+    ) == (768, 256, "chars")
     assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
 
     # ── the file is written, as the document that was returned ──

@@ -12,9 +12,16 @@ chunk belongs to) that a query may name and the bare chunk lacks — the same
 reason it is in the embedded and BM25-indexed text.
 
 Every document is held to ``RERANK_MAX_DOC_TOKENS`` of the reranker's own
-tokens, the blurb trimmed before the chunk. A pair longer than the ones
-infinity proves at startup can exhaust the reranker's GPU memory, after
-which it stops answering (:mod:`varagity.models.rerank`).
+tokens, the blurb trimmed before the chunk, and the question to
+``RERANK_MAX_QUERY_TOKENS``. With the defaults, 768 + 256 + the pair's 4
+special tokens is the 1,028 that infinity proves at startup, so no pair is
+longer. A longer pair can exhaust the reranker's GPU memory, after which it
+stops answering (:mod:`varagity.models.rerank`).
+
+Only the cross-encoder sees the question cut, and the cut keeps its head.
+The base retriever (HyDE included) gets the whole question, so when a
+question follows a long paste (a traceback, a log), the cross-encoder may
+not see the question's end, though retrieval used all of it.
 
 ``RERANK_ENABLED`` is a kill switch orthogonal to method selection: when
 ``false`` the retriever degrades to its base method's ranking (logged), so
@@ -205,9 +212,17 @@ class RerankedRetriever:
         off, the base ranking passes through the same cut, logged as a
         degradation.
 
+        The cross-encoder judges each candidate's :func:`rerank_document`,
+        held to ``RERANK_MAX_DOC_TOKENS``, against the head of the query,
+        held to ``RERANK_MAX_QUERY_TOKENS``. A query over that cap is
+        logged at INFO when it is cut. The base retriever always gets the
+        whole query.
+
         Args:
-            query: The user's query; the base retriever owns its encoding,
-                the cross-encoder scores the raw pair.
+            query: The user's query. The base retriever gets all of it and
+                owns its encoding; the cross-encoder judges it unformatted,
+                cut to ``RERANK_MAX_QUERY_TOKENS`` of the reranker's tokens
+                when it is longer (the head is kept).
             k: Number of chunks the caller wants (bounds the ``top_n`` cut).
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
@@ -245,6 +260,16 @@ class RerankedRetriever:
         else:
             client = self._rerank if self._rerank is not None else get_model("rerank")
             rerank_started = time.perf_counter()
+            # The cross-encoder's copy only: the base retriever had the whole query.
+            rerank_query = truncate_rerank_tokens(query, settings.RERANK_MAX_QUERY_TOKENS)
+            if rerank_query != query:
+                logger.info(
+                    "the question is over RERANK_MAX_QUERY_TOKENS (%d), so the cross-encoder "
+                    "judges its first %d of %d characters; retrieval used all of it",
+                    settings.RERANK_MAX_QUERY_TOKENS,
+                    len(rerank_query),
+                    len(query),
+                )
             documents = [
                 rerank_document(
                     chunk,
@@ -253,7 +278,7 @@ class RerankedRetriever:
                 )
                 for chunk in candidates
             ]
-            scored = client.rerank(query, documents, verbose=0)
+            scored = client.rerank(rerank_query, documents, verbose=0)
             chunks = apply_rerank(candidates, scored)[:top_n]
             # The rerank sub-stage's share of retrieval (spec_v2 §6.2 —
             # "is it earning its latency?"); the flow's `retrieve`

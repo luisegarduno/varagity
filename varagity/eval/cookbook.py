@@ -957,11 +957,12 @@ def run_cookbook_eval(
     2. Ask the reranker one tiny question.
     3. Fill the blurb cache (:func:`fill_blurb_cache`). This is the only
        step that calls the LLM, and it calls none when the cache is full.
-    4. Read the cap the rerank rows will be measured under, and what it
-       counts in (:meth:`RerankCapWatch.start
+    4. Read the caps the rerank rows will be measured under, and what they
+       count in (:meth:`RerankCapWatch.start
        <varagity.eval.evaluate.RerankCapWatch.start>`): the pinned
-       ``RERANK_MAX_DOC_TOKENS``, whatever the host env sets. Then count
-       the rerank documents over it (:func:`count_rerank_docs_over_cap`).
+       ``RERANK_MAX_DOC_TOKENS`` and ``RERANK_MAX_QUERY_TOKENS``, whatever
+       the host env sets. Then count the rerank documents over the document
+       cap (:func:`count_rerank_docs_over_cap`).
     5. Start the ephemeral stores and hand
        :func:`~varagity.eval.evaluate.measure_strategies` both indexes and
        the rows that call no LLM per question. Each index is one
@@ -1004,10 +1005,11 @@ def run_cookbook_eval(
         contextual index it also holds ``chat_model`` (the LLM that wrote
         the blurbs) and ``blurbs`` (the cache file and the fill's counts,
         a :class:`BlurbFill`). For the rerank rows it holds
-        ``rerank_max_doc_tokens`` (the cap they and the over-cap count
+        ``rerank_max_doc_tokens`` (the document cap they and the over-cap
+        count used), ``rerank_max_query_tokens`` (the question cap they
         used), ``rerank_cap_counted_in`` (``"tokens"``; ``"chars"`` when the
         reranker's tokenizer could not be loaded; ``"mixed"`` when it loaded
-        partway through the run — the matrix's two fields, from
+        partway through the run — the matrix's three fields, from
         :class:`~varagity.eval.evaluate.RerankCapWatch`),
         ``rerank_docs_over_cap`` and ``rerank_input``, the
         question-by-question comparison.
@@ -1053,8 +1055,8 @@ def run_cookbook_eval(
     )
     fill = fill_blurb_cache(corpus, cache, llm, fill_document=fill_document, verbose=verbose)
     blurbs = cache.blurbs()
-    # The cap the rerank rows will be measured under (the pinned one, not
-    # the host's), and the unit it counts in from here: the over-cap count
+    # The caps the rerank rows will be measured under (the pinned ones, not
+    # the host's), and the unit they count in from here: the over-cap count
     # is the first thing that unit labels. Read again after the last row.
     rerank_cap = RerankCapWatch.start()
     over_cap = count_rerank_docs_over_cap(corpus, blurbs, max_tokens=rerank_cap.max_doc_tokens)

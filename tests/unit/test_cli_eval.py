@@ -105,6 +105,7 @@ def matrix_doc(*, with_sweep: bool = True) -> dict[str, Any]:
         "indexes": [{"key": index.key, "label": index.label} for index in INDEXES],
         "configs": _table_configs(STRATEGIES, INDEXES, _N_QUERIES),
         "rerank_max_doc_tokens": 768,
+        "rerank_max_query_tokens": 256,
         "rerank_cap_counted_in": "tokens",
         "results_path": "/data/eval/results/20260721-matrix.json",
     }
@@ -455,9 +456,9 @@ _COOKBOOK_ROWS = {
     index.key: [s for s in NO_LLM_PER_QUERY if index.key in s.indexes] for index in INDEXES
 }
 
-# The rerank cap a run measured under and the unit it counted in, which the
-# matrix and chat documents record too: a file from before them has neither.
-_RERANK_CAP_KEYS = ("rerank_max_doc_tokens", "rerank_cap_counted_in")
+# The rerank caps a run measured under and the unit they counted in, which the
+# matrix and chat documents record too: a file from before them has none.
+_RERANK_CAP_KEYS = ("rerank_max_doc_tokens", "rerank_max_query_tokens", "rerank_cap_counted_in")
 
 # The keys the contextual index brought: a file from before it has none of them.
 _CONTEXTUAL_KEYS = (
@@ -495,6 +496,7 @@ def cookbook_doc() -> dict[str, Any]:
             "generate_seconds": 412.5,
         },
         "rerank_max_doc_tokens": 768,
+        "rerank_max_query_tokens": 256,
         "rerank_cap_counted_in": "tokens",
         "rerank_docs_over_cap": {"content_only": 1, "content_and_blurb": 23},
         "rerank_input": {
@@ -741,6 +743,7 @@ def chat_doc() -> dict[str, Any]:
             },
         },
         "rerank_max_doc_tokens": 768,
+        "rerank_max_query_tokens": 256,
         "rerank_cap_counted_in": "tokens",
         "results_path": "/data/eval/results/20260721-chat.json",
     }
