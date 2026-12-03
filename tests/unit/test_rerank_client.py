@@ -22,7 +22,12 @@ from tenacity import wait_none
 from tokenizers import Tokenizer, normalizers
 
 from varagity.models import rerank as rerank_module
-from varagity.models.rerank import RerankClient, RerankResult, truncate_rerank_tokens
+from varagity.models.rerank import (
+    RerankClient,
+    RerankResult,
+    rerank_cap_unit,
+    truncate_rerank_tokens,
+)
 
 BASE_URL = "http://fake-infinity/v1"
 ENDPOINT = f"{BASE_URL}/rerank"
@@ -279,6 +284,17 @@ class TestTruncateRerankTokens:
         """The first character alone is already over the budget."""
         word_tokenizer.normalizer = normalizers.Replace("&", "and also too")
         assert truncate_rerank_tokens("& x", 2) == ""
+
+
+class TestRerankCapUnit:
+    """What the cap counted in, for a caller that reports how much it cut."""
+
+    def test_tokens_when_the_tokenizer_is_loaded(self, word_tokenizer: Tokenizer) -> None:
+        assert rerank_cap_unit() == "tokens"
+
+    def test_chars_when_it_could_not_be(self) -> None:
+        """The conftest guard: no tokenizer loads, as on a machine that is offline."""
+        assert rerank_cap_unit() == "chars"
 
 
 class _Hub:

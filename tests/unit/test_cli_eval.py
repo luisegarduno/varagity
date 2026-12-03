@@ -444,18 +444,32 @@ class TestShowMatrixResults:
 # ── cookbook retrieval eval ──────────────────────────────────────────────
 
 _COOKBOOK_QUERIES = 248
+_CHAT_MODEL = "Qwythos-9B-Claude-Mythos-5-1M-Q8_0.gguf"
+_COOKBOOK_PATH = "/data/eval/results/20261202-cookbook.json"
 
-# What `run_cookbook_eval` measures: the rows that call no LLM per question,
-# on the one index it builds.
-_COOKBOOK_ROWS = [s for s in NO_LLM_PER_QUERY if NONCONTEXTUAL_INDEX.key in s.indexes]
+# What `run_cookbook_eval` measures on each index: the rows that list it and
+# call no LLM per question.
+_COOKBOOK_ROWS = {
+    index.key: [s for s in NO_LLM_PER_QUERY if index.key in s.indexes] for index in INDEXES
+}
+
+# The keys the contextual index brought: a file from before it has none of them.
+_CONTEXTUAL_KEYS = (
+    "chat_model",
+    "blurbs",
+    "rerank_max_doc_tokens",
+    "rerank_cap_counted_in",
+    "rerank_docs_over_cap",
+    "rerank_input",
+)
 
 
 def cookbook_doc() -> dict[str, Any]:
     """A cookbook document, as ``run_cookbook_eval`` writes it.
 
-    One index and the rows without an LLM call on it. Config ``n`` (from 1,
-    in table order) scores ``0.35 + n / 20`` and took ``n`` seconds per
-    question.
+    Both indexes and the rows without an LLM call on each. Config ``n``
+    (from 1, in table order) scores ``0.35 + n / 20`` and took ``n`` seconds
+    per question. The run reused most of its blurbs and generated the rest.
     """
     return {
         "kind": "cookbook_retrieval",
@@ -467,11 +481,28 @@ def cookbook_doc() -> dict[str, Any]:
         },
         "n_queries": _COOKBOOK_QUERIES,
         "k_values": [5],
+        "chat_model": _CHAT_MODEL,
+        "blurbs": {
+            "cache": f"data/eval/cookbook/blurbs/{_CHAT_MODEL}.0a1b2c3d.jsonl",
+            "reused": 700,
+            "generated": 37,
+            "empty": 1,
+            "generate_seconds": 412.5,
+        },
+        "rerank_max_doc_tokens": 768,
+        "rerank_cap_counted_in": "tokens",
+        "rerank_docs_over_cap": {"content_only": 1, "content_and_blurb": 23},
+        "rerank_input": {
+            "k": 10,
+            "content_and_blurb_better": 14,
+            "content_only_better": 9,
+            "tied": 225,
+        },
         "ambiguous_golden": ["doc_33_chunk_0", "doc_81_chunk_0"],
         "chunks_ingested": 737,
-        "indexes": [{"key": NONCONTEXTUAL_INDEX.key, "label": NONCONTEXTUAL_INDEX.label}],
-        "configs": _table_configs(NO_LLM_PER_QUERY, [NONCONTEXTUAL_INDEX], _COOKBOOK_QUERIES),
-        "results_path": "/data/eval/results/20261202-cookbook.json",
+        "indexes": [{"key": index.key, "label": index.label} for index in INDEXES],
+        "configs": _table_configs(NO_LLM_PER_QUERY, INDEXES, _COOKBOOK_QUERIES),
+        "results_path": _COOKBOOK_PATH,
     }
 
 
@@ -479,6 +510,13 @@ def _cookbook_output(doc: dict[str, Any]) -> str:
     with console.capture() as capture:
         cli_app._show_cookbook_results(doc)
     return capture.get()
+
+
+def _after_the_table(out: str) -> list[str]:
+    """The lines printed under the one table."""
+    lines = out.rstrip().splitlines()
+    (end,) = [position for position, line in enumerate(lines) if line.startswith("└")]
+    return lines[end + 1 :]
 
 
 class TestShowCookbookResults:
@@ -489,34 +527,87 @@ class TestShowCookbookResults:
         assert "248 queries" in out
         assert "737 chunks" in out
 
-    def test_the_rows_sit_under_the_one_index_the_run_built(self) -> None:
+    def test_the_rows_sit_under_the_index_they_were_measured_on(self) -> None:
         rows = _body_rows(_cookbook_output(cookbook_doc()), "Cookbook retrieval")
 
-        assert [row[0] for row in rows] == [
-            NONCONTEXTUAL_INDEX.label,
-            *(f"  {strategy.label}" for strategy in _COOKBOOK_ROWS),
-        ]
-        # The heading is a row of its own, with no numbers.
-        assert rows[0][1:] == ["", "", ""]
+        expected: list[str] = []
+        for index in INDEXES:
+            expected.append(index.label)
+            expected += [f"  {strategy.label}" for strategy in _COOKBOOK_ROWS[index.key]]
+        assert [row[0] for row in rows] == expected
+        # Today: three rows on the bare chunks, five on the chunks with blurbs.
+        assert [len(_COOKBOOK_ROWS[index.key]) for index in INDEXES] == [3, 5]
+        # A heading is a row of its own, with no numbers.
+        assert [row[1:] for row in rows if not row[0].startswith(" ")] == [["", "", ""]] * 2
 
     def test_each_row_shows_its_scores_and_seconds_per_question(self) -> None:
         rows = _body_rows(_cookbook_output(cookbook_doc()), "Cookbook retrieval")
 
         # Config n scores 0.35 + n / 20 and took n × n_queries seconds.
-        assert [row[1:] for row in rows[1:]] == [
+        assert [row[1:] for row in rows if row[0].startswith(" ")] == [
             [f"{0.35 + n / 20:.3f}", f"{0.355 + n / 20:.3f}", f"{n:.2f}"]
-            for n in range(1, len(_COOKBOOK_ROWS) + 1)
+            for n in range(1, len(cookbook_doc()["configs"]) + 1)
         ]
 
-    def test_the_table_and_the_results_path_are_all_that_prints(self) -> None:
+    def test_three_notes_follow_the_table_and_the_path_comes_last(self) -> None:
         out = _cookbook_output(cookbook_doc())
 
         assert "Chunker sweep" not in out
-        # One table, and nothing between its last line and the path.
-        lines = out.rstrip().splitlines()
-        assert len([line for line in lines if line.startswith("└")]) == 1
-        assert lines[-2].startswith("└")
-        assert lines[-1] == "Results written to /data/eval/results/20261202-cookbook.json"
+        assert _after_the_table(out) == [
+            f" Blurbs: {_CHAT_MODEL} · 700 cached, 37 generated",
+            " Rerank input, contextual hybrid + rerank, recall@10 per question:",
+            "   content + blurb better on 14 · content only better on 9 · the rest tied",
+            " Rerank documents over the 768-token cap: "
+            "content + blurb 23 of 737 · content only 1 of 737",
+            f"Results written to {_COOKBOOK_PATH}",
+        ]
+
+    def test_a_run_that_generated_nothing_says_so(self) -> None:
+        doc = cookbook_doc()
+        doc["blurbs"].update(reused=737, generated=0, generate_seconds=0.0)
+
+        notes = _after_the_table(_cookbook_output(doc))
+
+        assert notes[0] == f" Blurbs: {_CHAT_MODEL} · 737 cached, 0 generated"
+
+    def test_a_cap_counted_in_characters_is_named_as_one(self) -> None:
+        """The reranker's tokenizer could not be loaded, so the cap counted characters."""
+        doc = cookbook_doc()
+        doc["rerank_cap_counted_in"] = "chars"
+        doc["rerank_docs_over_cap"] = {"content_only": 512, "content_and_blurb": 640}
+
+        notes = _after_the_table(_cookbook_output(doc))
+
+        assert notes[3] == (
+            " Rerank documents over the 768-character cap: "
+            "content + blurb 640 of 737 · content only 512 of 737"
+        )
+
+    def test_a_model_name_prints_as_it_is_spelled(self) -> None:
+        """Square brackets are console markup, and a file name may hold them."""
+        doc = cookbook_doc()
+        doc["chat_model"] = "qwen[q8]:rocket:.gguf"
+
+        notes = _after_the_table(_cookbook_output(doc))
+
+        assert notes[0] == " Blurbs: qwen[q8]:rocket:.gguf · 700 cached, 37 generated"
+
+    def test_a_file_from_before_the_contextual_index_renders_its_table_and_path(self) -> None:
+        doc = cookbook_doc()
+        for key in _CONTEXTUAL_KEYS:
+            del doc[key]
+        doc["indexes"] = doc["indexes"][:1]
+        doc["configs"] = _table_configs(NO_LLM_PER_QUERY, INDEXES[:1], _COOKBOOK_QUERIES)
+
+        out = _cookbook_output(doc)
+
+        rows = _body_rows(out, "Cookbook retrieval")
+        assert [row[0] for row in rows] == [
+            NONCONTEXTUAL_INDEX.label,
+            *(f"  {strategy.label}" for strategy in _COOKBOOK_ROWS[NONCONTEXTUAL_INDEX.key]),
+        ]
+        # Nothing between the table's last line and the path.
+        assert _after_the_table(out) == [f"Results written to {_COOKBOOK_PATH}"]
 
 
 # ── chat-engine eval ─────────────────────────────────────────────────────

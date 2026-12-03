@@ -5,14 +5,19 @@ The loader and the answer key run over small JSON and JSONL files in
 The vendored dataset is then pinned as shipped: its checksums, its counts,
 and the properties the identity mapping leans on. ``ingest_prechunked`` runs
 over the loader's store fakes, on one shared timeline so the order of its
-writes is exact. Last, ``run_cookbook_eval`` runs end to end over faked
-stores and model clients: the live run needs Docker and the GPU services,
-and ``tests/integration/test_cookbook_eval.py`` covers the real stores.
+writes is exact. The blurb fill runs against real cache files in
+``tmp_path`` and a stub LLM that counts its calls, which is how the resume
+cases are told apart: what a fill generated is what the stub was asked.
+Last, ``run_cookbook_eval`` runs end to end over faked stores and model
+clients: the live run needs Docker and the GPU services, and
+``tests/integration/test_cookbook_eval.py`` covers the real stores.
 """
 
 import hashlib
 import json
-from collections.abc import Callable, Iterator
+import logging
+import re
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,17 +25,30 @@ from typing import Any
 
 import pytest
 
+from tests.unit.test_contextual import RecordingLLM
 from tests.unit.test_hyde import FakeEmbeddings as BothModesEmbeddings
 from tests.unit.test_loader import FakeBM25, FakeEmbeddings, FakeStore
+from varagity.config import get_settings
+from varagity.context.contextual import CONTEXTUAL_PROMPT
 from varagity.eval import cookbook
+from varagity.eval.blurbs import BlurbCache
 from varagity.eval.containers import EphemeralStores
 from varagity.eval.cookbook import (
     COOKBOOK_DIR,
     CORPUS_FILE,
     GOLDEN_FILE,
+    RERANK_CONTENT_ONLY_CONFIG,
+    RERANK_WITH_BLURB_CONFIG,
+    BlurbFill,
     CookbookChunk,
     CookbookCorpus,
+    CookbookDocument,
     ambiguous_golden,
+    check_served_model,
+    compare_rerank_inputs,
+    count_rerank_docs_over_cap,
+    fill_blurb_cache,
+    fill_document_blurbs,
     ingest_prechunked,
     load_cookbook_corpus,
     load_cookbook_golden,
@@ -38,7 +56,7 @@ from varagity.eval.cookbook import (
 )
 from varagity.eval.datasets import ResolvedGoldenEntry
 from varagity.eval.evaluate import K_VALUES, PINNED_EVAL_SETTINGS
-from varagity.eval.strategies import NO_LLM_PER_QUERY, NONCONTEXTUAL_INDEX, config_key
+from varagity.eval.strategies import INDEXES, NO_LLM_PER_QUERY, STRATEGIES, config_key
 from varagity.ingest.loader import IngestStages, embed_chunks, store_chunks
 from varagity.models.rerank import RerankResult
 from varagity.stores.bm25_store import BM25Hit
@@ -867,6 +885,624 @@ class TestIngestPrechunked:
         assert fakes.store.documents == {}
 
 
+# ── the blurb fill ───────────────────────────────────────────────────────
+
+BASE_MODEL = "test-llm.gguf"
+
+# The three documents' chunks by the dataset's labels, in fill order.
+ALL_CHUNKS = ["doc_1_chunk_0", "doc_1_chunk_1", "doc_2_chunk_0", "doc_2_chunk_1", "doc_3_chunk_0"]
+
+
+@pytest.fixture
+def blurb_settings(model_names: None, settings_env: Callable[..., None]) -> None:
+    """Pin what a cache file's header records, and the window a prompt is fitted to."""
+    settings_env(
+        BASE_MODEL=BASE_MODEL,
+        LLM_TEMPERATURE=0.6,
+        LLM_CONTEXT_TOKENS=16384,
+        CONTEXTUALIZE_MAX_TOKENS=2048,
+        RERANK_MAX_DOC_TOKENS=768,
+    )
+
+
+class SituatingLLM(RecordingLLM):
+    """``test_contextual``'s stub LLM, answering for a cookbook corpus.
+
+    Each chunk gets the blurb :func:`blurbs_for` gives it, unless ``answers``
+    scripts another raw response for its label. ``asked`` lists the chunks a
+    blurb was generated for, in order, and the inherited ``prompts`` counts
+    the generations. The stub also says which models it serves, and can fail
+    from its Nth generation on, as a server that went away.
+    """
+
+    def __init__(
+        self,
+        corpus: CookbookCorpus,
+        *,
+        models: Sequence[str] = (f"/models/{BASE_MODEL}",),
+        fail_after: int | None = None,
+        answers: Mapping[str, str] | None = None,
+        timeline: list[str] | None = None,
+    ) -> None:
+        super().__init__("")
+        self.models = list(models)
+        self.fail_after = fail_after
+        self.answers = dict(answers or {})
+        self.timeline: list[str] = [] if timeline is None else timeline
+        self.asked: list[str] = []
+        self.models_asked = 0
+        # A document this small is its own preamble, so its prompt names the chunk.
+        self._chunk_of = {
+            CONTEXTUAL_PROMPT.format(doc_content=document.content, chunk_content=chunk.content): (
+                document.label,
+                chunk.index,
+            )
+            for document in corpus.documents
+            for chunk in document.chunks
+        }
+
+    def generate(
+        self,
+        messages: Sequence[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        verbose: int | None = None,
+    ) -> str:
+        if self.fail_after is not None and len(self.asked) >= self.fail_after:
+            raise RuntimeError("llama.cpp went away")
+        super().generate(messages, max_tokens=max_tokens, temperature=temperature, verbose=verbose)
+        label, index = self._chunk_of[messages[0]["content"]]
+        chunk = f"{label}_chunk_{index}"
+        self.asked.append(chunk)
+        self.timeline.append(f"blurb {chunk}")
+        return self.answers.get(chunk, f"Chunk {index} of {label}.")
+
+    def served_models(self) -> list[str]:
+        self.models_asked += 1
+        self.timeline.append("served models")
+        return list(self.models)
+
+
+def blurb_cache(directory: Path) -> BlurbCache:
+    """The cache ``run_cookbook_eval`` opens in ``directory``, under the current settings."""
+    return BlurbCache(
+        directory,
+        llm=BASE_MODEL,
+        prompt=CONTEXTUAL_PROMPT,
+        dataset_commit=cookbook.DATASET_COMMIT,
+        settings=get_settings(),
+    )
+
+
+def fill(
+    corpus: CookbookCorpus, cache: BlurbCache, llm: SituatingLLM, **keywords: Any
+) -> BlurbFill:
+    return fill_blurb_cache(corpus, cache, llm, **keywords)  # type: ignore[arg-type]
+
+
+def fill_one(document: CookbookDocument, cache: BlurbCache, llm: SituatingLLM) -> int:
+    return fill_document_blurbs(document, cache, llm, verbose=0)  # type: ignore[arg-type]
+
+
+def chunk_sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+@pytest.mark.usefixtures("blurb_settings")
+class TestFillBlurbCache:
+    def test_a_first_fill_generates_every_blurb_in_order(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+
+        done = fill(corpus, cache, llm)
+
+        assert llm.asked == ALL_CHUNKS
+        assert cache.blurbs() == blurbs_for(corpus)
+        assert (done.reused, done.generated, done.empty) == (0, 5, 0)
+        # Each is kept under the hash of the chunk text it was written for…
+        assert cache.lookup(UUID_C, 0, chunk_sha(SOLVE)) == "Chunk 0 of doc_3."
+        # …and was generated under the blurb cap, not the chat one.
+        assert set(llm.max_tokens_seen) == {2048}
+
+    def test_a_second_fill_makes_no_llm_call(self, tmp_path: Path, corpus: CookbookCorpus) -> None:
+        fill(corpus, blurb_cache(tmp_path), SituatingLLM(corpus))
+        # A later run: another cache object on the same file, and a server
+        # that has loaded another model since.
+        llm = SituatingLLM(corpus, models=["/models/another.gguf"])
+
+        done = fill(corpus, blurb_cache(tmp_path), llm)
+
+        assert done == BlurbFill(reused=5, generated=0, empty=0, generate_seconds=0.0)
+        assert llm.prompts == []
+        assert llm.counted == []
+        assert llm.models_asked == 0
+
+    def test_a_fill_that_fails_partway_resumes_with_exactly_the_missing_blurbs(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        with pytest.raises(RuntimeError, match="llama.cpp went away"):
+            fill(corpus, blurb_cache(tmp_path), SituatingLLM(corpus, fail_after=3))
+        # What was generated before the failure is on disk.
+        assert list(blurb_cache(tmp_path).load()) == [(UUID_A, 0), (UUID_A, 1), (UUID_B, 0)]
+
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+        done = fill(corpus, cache, llm)
+
+        assert llm.asked == ALL_CHUNKS[3:]
+        assert (done.reused, done.generated) == (3, 2)
+        assert cache.blurbs() == blurbs_for(corpus)
+
+    def test_a_torn_last_line_is_generated_again(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        first = blurb_cache(tmp_path)
+        fill(corpus, first, SituatingLLM(corpus))
+        first.path.write_bytes(first.path.read_bytes()[:-25])  # the last write, cut short
+
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+        done = fill(corpus, cache, llm)
+
+        assert llm.asked == ["doc_3_chunk_0"]
+        assert (done.reused, done.generated) == (4, 1)
+        assert cache.blurbs() == blurbs_for(corpus)
+        # The new line did not land on the torn one: the file reads back whole.
+        assert blurb_cache(tmp_path).load() == blurbs_for(corpus)
+
+    def test_a_chunk_whose_text_changed_is_generated_again(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        fill(corpus, blurb_cache(tmp_path), SituatingLLM(corpus))
+        rewritten = DECODE.replace("todo!()", "base64::decode(input)")
+        changed = load_cookbook_corpus(
+            write_corpus(
+                tmp_path,
+                [raw_document("doc_1", UUID_A, HEADER, rewritten), *three_documents()[1:]],
+            )
+        )
+
+        llm = SituatingLLM(changed, answers={"doc_1_chunk_1": "Decodes base64 input."})
+        cache = blurb_cache(tmp_path)
+        done = fill(changed, cache, llm)
+
+        # Only the chunk whose own text changed: the header beside it is reused.
+        assert llm.asked == ["doc_1_chunk_1"]
+        assert f"<chunk>\n{rewritten}\n</chunk>" in llm.prompts[0]
+        assert (done.reused, done.generated) == (4, 1)
+        assert cache.lookup(UUID_A, 1, chunk_sha(rewritten)) == "Decodes base64 input."
+        assert cache.lookup(UUID_A, 1, chunk_sha(DECODE)) is None
+        assert cache.blurbs()[(UUID_A, 1)] == "Decodes base64 input."
+
+    def test_an_empty_blurb_is_cached_and_counted_and_never_asked_for_again(
+        self, tmp_path: Path, corpus: CookbookCorpus, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Reasoning that ran into the token cap cleans to nothing.
+        thinking = SituatingLLM(corpus, answers={"doc_2_chunk_1": "<think>this chunk encodes, so"})
+        cache = blurb_cache(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="varagity.eval.cookbook"):
+            done = fill(corpus, cache, thinking)
+
+        assert (done.reused, done.generated, done.empty) == (0, 5, 1)
+        assert cache.blurbs()[(UUID_B, 1)] == ""
+        # The one warning that says which chunk it was, and where its line is.
+        named = [
+            record.getMessage() for record in caplog.records if record.name == cookbook.__name__
+        ]
+        assert len(named) == 1
+        assert named[0].startswith("doc_2_chunk_1 got an empty blurb")
+        assert str(cache.path) in named[0]
+
+        caplog.clear()
+        llm = SituatingLLM(corpus)
+        with caplog.at_level(logging.WARNING, logger="varagity.eval.cookbook"):
+            again = fill(corpus, blurb_cache(tmp_path), llm)
+
+        assert llm.prompts == []
+        # Still counted, by a run that generated nothing (and so warns of nothing).
+        assert again == BlurbFill(reused=5, generated=0, empty=1, generate_seconds=0.0)
+        assert [record for record in caplog.records if record.name == cookbook.__name__] == []
+
+    def test_deleting_a_chunks_line_has_that_blurb_alone_generated_again(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        # What the empty-blurb warning says to do, on a line in the middle of the file.
+        thinking = SituatingLLM(corpus, answers={"doc_2_chunk_0": "<think>this chunk encodes, so"})
+        first = blurb_cache(tmp_path)
+        fill(corpus, first, thinking)
+        lines = first.path.read_bytes().splitlines(keepends=True)
+        [emptied] = [line for line in lines if b'"blurb": ""' in line]
+        first.path.write_bytes(b"".join(line for line in lines if line is not emptied))
+
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+        done = fill(corpus, cache, llm)
+
+        assert llm.asked == ["doc_2_chunk_0"]
+        assert (done.reused, done.generated, done.empty) == (4, 1, 0)
+        assert cache.blurbs() == blurbs_for(corpus)
+        # The new blurb is the file's last line, and the file reads back whole.
+        rewritten = first.path.read_bytes().splitlines()
+        assert len(rewritten) == len(lines)
+        assert json.loads(rewritten[-1])["blurb"] == "Chunk 0 of doc_2."
+        assert blurb_cache(tmp_path).load() == blurbs_for(corpus)
+
+    def test_a_cache_written_under_other_settings_is_refused_before_any_llm_call(
+        self, tmp_path: Path, corpus: CookbookCorpus, settings_env: Callable[..., None]
+    ) -> None:
+        written = blurb_cache(tmp_path)
+        fill(corpus, written, SituatingLLM(corpus))
+        before = written.path.read_bytes()
+        settings_env(LLM_TEMPERATURE=0.2)
+        llm = SituatingLLM(corpus)
+
+        with pytest.raises(
+            ValueError, match=f"delete {re.escape(str(written.path))} to regenerate"
+        ) as refused:
+            fill(corpus, blurb_cache(tmp_path), llm)
+
+        assert "temperature: 0.6 in the file, 0.2 for this run" in str(refused.value)
+        assert llm.prompts == []
+        assert llm.models_asked == 0
+        assert written.path.read_bytes() == before
+
+    def test_the_server_is_asked_for_its_model_once_before_the_first_generation(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        llm = SituatingLLM(corpus)
+
+        fill(corpus, blurb_cache(tmp_path), llm)
+
+        assert llm.timeline[:2] == ["served models", "blurb doc_1_chunk_0"]
+        assert llm.models_asked == 1
+
+    def test_another_served_model_refuses_the_fill_before_any_blurb_is_written(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        llm = SituatingLLM(corpus, models=["/models/another.gguf"])
+        cache = blurb_cache(tmp_path)
+
+        with pytest.raises(RuntimeError, match=r"another\.gguf.*BASE_MODEL 'test-llm\.gguf'"):
+            fill(corpus, cache, llm)
+
+        assert llm.prompts == []
+        assert not cache.path.exists()
+
+    def test_each_document_with_a_missing_blurb_goes_through_the_seam(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+        fill_one(corpus.documents[1], cache, llm)  # doc_2 has its blurbs already
+        seen: list[tuple[str, dict[str, Any]]] = []
+
+        def recording(document: CookbookDocument, *arguments: Any, **keywords: Any) -> int:
+            assert arguments == (cache, llm)
+            seen.append((document.label, keywords))
+            return fill_document_blurbs(document, *arguments, **keywords)
+
+        done = fill(corpus, cache, llm, fill_document=recording, verbose=0)
+
+        # Called the way the Prefect task behind the eval flow is declared.
+        assert seen == [("doc_1", {"verbose": 0}), ("doc_3", {"verbose": 0})]
+        assert (done.reused, done.generated) == (2, 3)
+        assert cache.blurbs() == blurbs_for(corpus)
+
+    def test_generated_counts_what_was_missing_whatever_the_seam_returns(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        """A retried task returns only what its last attempt generated."""
+
+        def returning_nothing(*arguments: Any, **keywords: Any) -> int:
+            fill_document_blurbs(*arguments, **keywords)
+            return 0
+
+        done = fill(
+            corpus, blurb_cache(tmp_path), SituatingLLM(corpus), fill_document=returning_nothing
+        )
+
+        assert (done.reused, done.generated) == (0, 5)
+
+    def test_a_seam_that_leaves_a_chunk_without_a_blurb_fails_the_fill(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        with pytest.raises(
+            RuntimeError,
+            match=r"doc_1: 2 chunk\(s\) still have no blurb in .* \(chunk 0 is the first\)",
+        ):
+            fill(
+                corpus,
+                blurb_cache(tmp_path),
+                SituatingLLM(corpus),
+                fill_document=lambda *arguments, **keywords: 0,
+            )
+
+    def test_generate_seconds_is_the_clock_around_the_generating(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        ticks = iter([100.0, 163.456])
+
+        done = fill(corpus, blurb_cache(tmp_path), SituatingLLM(corpus), clock=lambda: next(ticks))
+
+        assert done.generate_seconds == 63.46
+
+        def unread() -> float:
+            raise AssertionError("nothing is generated, so nothing is timed")
+
+        again = fill(corpus, blurb_cache(tmp_path), SituatingLLM(corpus), clock=unread)
+        assert again.generate_seconds == 0.0
+
+
+@pytest.mark.usefixtures("blurb_settings")
+class TestFillDocumentBlurbs:
+    def test_it_situates_each_chunk_in_its_document_and_says_how_many(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+
+        assert fill_one(corpus.documents[0], cache, llm) == 2
+
+        assert cache.blurbs() == {
+            (UUID_A, 0): "Chunk 0 of doc_1.",
+            (UUID_A, 1): "Chunk 1 of doc_1.",
+        }
+        assert llm.prompts == [
+            CONTEXTUAL_PROMPT.format(doc_content=HEADER + DECODE, chunk_content=chunk)
+            for chunk in (HEADER, DECODE)
+        ]
+
+    def test_a_document_that_has_its_blurbs_costs_nothing(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+        fill_one(corpus.documents[0], cache, llm)
+
+        assert fill_one(corpus.documents[0], cache, llm) == 0
+        assert fill_one(corpus.documents[0], blurb_cache(tmp_path), llm) == 0  # nor on a later run
+
+        assert len(llm.prompts) == 2
+
+    def test_a_call_after_a_failed_one_starts_at_the_first_chunk_still_missing(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        """What a retry of the eval flow's task does."""
+        llm = SituatingLLM(corpus, fail_after=1)
+        cache = blurb_cache(tmp_path)
+        with pytest.raises(RuntimeError, match="llama.cpp went away"):
+            fill_one(corpus.documents[0], cache, llm)
+        llm.fail_after = None  # the server is back
+
+        assert fill_one(corpus.documents[0], cache, llm) == 1
+
+        # Chunk 0 was generated once, by the attempt that failed after it.
+        assert llm.asked == ["doc_1_chunk_0", "doc_1_chunk_1"]
+        assert cache.blurbs() == {
+            (UUID_A, 0): "Chunk 0 of doc_1.",
+            (UUID_A, 1): "Chunk 1 of doc_1.",
+        }
+
+    def test_a_long_document_is_fitted_once_for_all_of_its_chunks(self, tmp_path: Path) -> None:
+        sections = [f"section {n}\n" + "alpha beta gamma delta\n" * 190 for n in range(3)]
+        long = load_cookbook_corpus(
+            write_corpus(tmp_path, [raw_document("doc_1", UUID_A, *sections)])
+        )
+        (document,) = long.documents
+        # Over the bound that needs no count (one byte per token of the
+        # 11,648-token budget), so the fit asks the server.
+        assert len(document.content.encode()) > 11_648
+        llm = SituatingLLM(long)
+        cache = blurb_cache(tmp_path)
+
+        assert fill_one(document, cache, llm) == 3
+
+        assert llm.counted == [document.content]  # one served count, three blurbs
+        assert all(
+            prompt.startswith(f"<document>\n{document.content}\n</document>")
+            for prompt in llm.prompts
+        )
+        # With nothing left to write, the document is not fitted again.
+        assert fill_one(document, cache, llm) == 0
+        assert len(llm.counted) == 1
+
+
+class ServingOnly:
+    """A server that only says which models it serves."""
+
+    def __init__(self, models: Sequence[str]) -> None:
+        self.models = list(models)
+
+    def served_models(self) -> list[str]:
+        return list(self.models)
+
+
+def check_served(models: Sequence[str], base_model: str = BASE_MODEL) -> None:
+    check_served_model(ServingOnly(models), base_model)  # type: ignore[arg-type]
+
+
+class TestCheckServedModel:
+    @pytest.mark.parametrize(
+        "models",
+        [
+            [f"/models/{BASE_MODEL}"],
+            [BASE_MODEL],
+            [f"models/{BASE_MODEL}"],
+            ["/models/another.gguf", f"/srv/gguf/{BASE_MODEL}"],
+        ],
+        ids=["the path compose starts it with", "the bare name", "a relative path", "one of two"],
+    )
+    def test_an_id_whose_file_name_is_the_base_model_passes(self, models: list[str]) -> None:
+        check_served(models)
+
+    @pytest.mark.parametrize(
+        "models",
+        [
+            ["/models/another.gguf"],
+            [f"/models/{BASE_MODEL}.part"],
+            [f"/models/big-{BASE_MODEL}"],
+            [f"/models/{BASE_MODEL.upper()}"],
+            [f"/models/{BASE_MODEL}/weights.bin"],
+            [],
+        ],
+        ids=[
+            "another file",
+            "a longer name",
+            "a name ending in it",
+            "other case",
+            "a folder",
+            "none",
+        ],
+    )
+    def test_any_other_file_name_is_refused_naming_both(self, models: list[str]) -> None:
+        with pytest.raises(RuntimeError) as refused:
+            check_served(models)
+
+        assert f"serves {models}, not BASE_MODEL '{BASE_MODEL}'" in str(refused.value)
+
+    def test_a_base_model_in_a_subfolder_has_to_match_the_ids_last_components(self) -> None:
+        check_served(["/models/qwen/q8.gguf"], "qwen/q8.gguf")
+
+        for models in (["/models/other/q8.gguf"], ["q8.gguf"], ["/models/qwen/q8.gguf.part"]):
+            with pytest.raises(RuntimeError, match="BASE_MODEL 'qwen/q8.gguf'"):
+                check_served(models, "qwen/q8.gguf")
+
+    def test_an_empty_base_model_matches_nothing(self) -> None:
+        with pytest.raises(RuntimeError, match="BASE_MODEL ''"):
+            check_served(["/models/any.gguf"], "")
+
+
+# ── the rerank reports ───────────────────────────────────────────────────
+
+
+@pytest.mark.usefixtures("word_tokenizer")
+class TestCountRerankDocsOverCap:
+    """Counted in words: one token each under ``word_tokenizer``.
+
+    ``HEADER``, ``DECODE`` and ``ENCODE`` are 8 words and ``SOLVE`` is 4. A
+    blurb from :func:`blurbs_for` is 4 more and the ``Context:`` label 1, so
+    a rerank document with its blurb is 13 words, or 9 for ``SOLVE``.
+    """
+
+    @pytest.mark.parametrize(
+        ("cap", "content_only", "content_and_blurb"),
+        [(13, 0, 0), (12, 0, 4), (9, 0, 4), (8, 0, 5), (7, 4, 5), (3, 5, 5)],
+    )
+    def test_a_document_is_over_when_the_cap_cuts_it(
+        self, corpus: CookbookCorpus, cap: int, content_only: int, content_and_blurb: int
+    ) -> None:
+        counted = count_rerank_docs_over_cap(corpus, blurbs_for(corpus), max_tokens=cap)
+
+        assert counted == {"content_only": content_only, "content_and_blurb": content_and_blurb}
+
+    def test_an_empty_blurb_is_no_blurb_as_in_the_index(self, corpus: CookbookCorpus) -> None:
+        blurbs = blurbs_for(corpus)
+        blurbs[(UUID_A, 1)] = ""
+
+        counted = count_rerank_docs_over_cap(corpus, blurbs, max_tokens=12)
+
+        # doc_1's second chunk is judged on its 8 words alone.
+        assert counted == {"content_only": 0, "content_and_blurb": 3}
+
+    def test_a_chunk_without_a_blurb_fails_the_count(self, corpus: CookbookCorpus) -> None:
+        blurbs = blurbs_for(corpus)
+        del blurbs[(UUID_C, 0)]
+
+        with pytest.raises(KeyError):
+            count_rerank_docs_over_cap(corpus, blurbs, max_tokens=12)
+
+
+class TestCountRerankDocsOverCapInCharacters:
+    """Without the reranker's tokenizer the cap counts characters, and so does this."""
+
+    def test_the_count_is_in_characters(self, corpus: CookbookCorpus) -> None:
+        assert len(HEADER) > len(DECODE) == len(ENCODE) > len(SOLVE)
+
+        counted = count_rerank_docs_over_cap(corpus, blurbs_for(corpus), max_tokens=len(HEADER) - 1)
+
+        # The header sits in two documents; every blurb pushes its document over.
+        assert counted == {"content_only": 2, "content_and_blurb": 5}
+
+    def test_nothing_this_small_is_over_the_shipped_cap(self, corpus: CookbookCorpus) -> None:
+        counted = count_rerank_docs_over_cap(corpus, blurbs_for(corpus), max_tokens=768)
+
+        assert counted == {"content_only": 0, "content_and_blurb": 0}
+
+
+class TestCompareRerankInputs:
+    def test_each_question_goes_to_the_row_with_more_golden_chunks_in_its_top_ten(self) -> None:
+        ranks = {
+            RERANK_WITH_BLURB_CONFIG: [
+                {"a": 1},  # found only with the blurb
+                {"a": 11},  # found only without it
+                {"a": 3, "b": 12},  # one of two, against both
+                {"a": None},  # found by neither
+                {"a": 10},  # found by both: where in the top ten is no difference
+                {"a": 2, "b": None},  # one of two each, though not the same one
+            ],
+            RERANK_CONTENT_ONLY_CONFIG: [
+                {"a": 11},
+                {"a": 2},
+                {"a": 4, "b": 9},
+                {"a": None},
+                {"a": 1},
+                {"a": 20, "b": 5},
+            ],
+            "semantic_contextual": [{"a": 1}] * 6,  # other configs are not read
+        }
+
+        assert compare_rerank_inputs(ranks) == {
+            "k": 10,
+            "content_and_blurb_better": 1,
+            "content_only_better": 2,
+            "tied": 3,
+        }
+
+    def test_the_depth_is_inclusive_and_can_be_another(self) -> None:
+        ranks = {RERANK_WITH_BLURB_CONFIG: [{"a": 5}], RERANK_CONTENT_ONLY_CONFIG: [{"a": 6}]}
+
+        assert compare_rerank_inputs(ranks, k=6)["tied"] == 1
+        assert compare_rerank_inputs(ranks, k=5) == {
+            "k": 5,
+            "content_and_blurb_better": 1,
+            "content_only_better": 0,
+            "tied": 0,
+        }
+
+    def test_both_configs_have_to_be_there(self) -> None:
+        with pytest.raises(KeyError, match=RERANK_CONTENT_ONLY_CONFIG):
+            compare_rerank_inputs({RERANK_WITH_BLURB_CONFIG: [{"a": 1}]})
+
+    def test_the_configs_have_to_cover_the_same_questions(self) -> None:
+        with pytest.raises(ValueError):
+            compare_rerank_inputs(
+                {
+                    RERANK_WITH_BLURB_CONFIG: [{"a": 1}, {"a": 1}],
+                    RERANK_CONTENT_ONLY_CONFIG: [{"a": 1}],
+                }
+            )
+
+    def test_the_two_configs_are_the_strategy_tables_rerank_rows_on_the_contextual_index(
+        self,
+    ) -> None:
+        """The keys are spelled out in ``cookbook.py``; this holds them to the table."""
+        rows = {row.key: row for row in STRATEGIES}
+        contextual = INDEXES[1]
+        assert contextual.contextualize
+        with_blurb, content_only = rows["hybrid_rerank"], rows["hybrid_rerank_content_only"]
+
+        assert config_key(with_blurb, contextual) == RERANK_WITH_BLURB_CONFIG
+        assert config_key(content_only, contextual) == RERANK_CONTENT_ONLY_CONFIG
+        # Both are rows this eval measures, on that index.
+        for row in (with_blurb, content_only):
+            assert row in NO_LLM_PER_QUERY
+            assert contextual.key in row.indexes
+
+
 # ── run_cookbook_eval, over fakes ────────────────────────────────────────
 
 # (the question, its golden pairs)
@@ -914,28 +1550,39 @@ class Harness:
     Every search returns all five chunks, so every strategy finds every
     golden chunk at every depth: what the tests read is the shape of the
     run, not its scores.
+
+    A second harness on the same ``tmp_path`` is a later run: new stores and
+    new model clients over the same dataset folder, and so over the blurb
+    cache the first one left there.
     """
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, hung_reranker: bool = False
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        hung_reranker: bool = False,
+        **llm_options: Any,
     ) -> None:
         self.cookbook_dir = tmp_path / "cookbook"
-        self.cookbook_dir.mkdir()
+        self.cookbook_dir.mkdir(exist_ok=True)
         self.results_dir = tmp_path / "results"
-        write_corpus(self.cookbook_dir, three_documents())
+        corpus_path = write_corpus(self.cookbook_dir, three_documents())
         write_golden(self.cookbook_dir, *(golden_row(query, *pairs) for query, pairs in QUESTIONS))
+        self.corpus = load_cookbook_corpus(corpus_path)
 
         self.timeline: list[str] = []
         self.store = TimelineStore(self.timeline)
         self.bm25 = TimelineBM25(self.timeline)
         self.embeddings = BothModesEmbeddings()
         self.rerank = InOrderRerank(self.timeline, hung=hung_reranker)
+        self.llm = SituatingLLM(self.corpus, timeline=self.timeline, **llm_options)
         self.requested: list[str] = []
-        models = {"embedding": self.embeddings, "rerank": self.rerank}
+        models = {"embedding": self.embeddings, "rerank": self.rerank, "default": self.llm}
 
         def fake_get_model(model_type: str) -> Any:
             self.requested.append(model_type)
-            return models[model_type]  # a KeyError for "default": this run has no LLM
+            return models[model_type]
 
         @contextmanager
         def fake_ephemeral_stores() -> Iterator[EphemeralStores]:
@@ -951,6 +1598,12 @@ class Harness:
         monkeypatch.setattr(cookbook, "ephemeral_stores", fake_ephemeral_stores)
         monkeypatch.setattr(cookbook, "get_model", fake_get_model)
 
+    @property
+    def cache_path(self) -> Path:
+        """Where the run keeps its blurbs: named for the LLM and the prompt."""
+        prompt_sha256 = hashlib.sha256(CONTEXTUAL_PROMPT.encode()).hexdigest()
+        return self.cookbook_dir / "blurbs" / f"{BASE_MODEL}.{prompt_sha256[:8]}.jsonl"
+
     def run(self, **overrides: Any) -> dict[str, Any]:
         return run_cookbook_eval(
             cookbook_dir=self.cookbook_dir, results_dir=self.results_dir, verbose=0, **overrides
@@ -958,10 +1611,25 @@ class Harness:
 
 
 @pytest.fixture
-def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_names: None) -> Harness:
+def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blurb_settings: None) -> Harness:
     return Harness(tmp_path, monkeypatch)
 
 
+# The eight configs of a run, in report order: the six, then BM25 and the
+# content-only rerank on the contextual index.
+CONFIGS = [
+    "semantic_noncontextual",
+    "hybrid_noncontextual",
+    "hybrid_rerank_noncontextual",
+    "semantic_contextual",
+    "bm25_contextual",
+    "hybrid_contextual",
+    "hybrid_rerank_contextual",
+    "hybrid_rerank_content_only_contextual",
+]
+
+
+@pytest.mark.usefixtures("blurb_settings")
 class TestRunCookbookEval:
     def test_the_document_describes_the_dataset_and_the_run(self, harness: Harness) -> None:
         document = harness.run()
@@ -979,35 +1647,47 @@ class TestRunCookbookEval:
         assert document["k_values"] == list(K_VALUES)
         assert document["embedding_model"] == "test-embedder"
         assert document["rerank_model"] == "test-reranker"
+        assert document["chat_model"] == BASE_MODEL
         assert document["pinned_settings"] == PINNED_EVAL_SETTINGS
         assert document["chunks_ingested"] == 5
-        assert list(document["ingest_seconds"]) == ["noncontextual"]
+        assert list(document["ingest_seconds"]) == ["noncontextual", "contextual"]
 
-    def test_it_measures_the_rows_without_an_llm_on_the_non_contextual_index(
-        self, harness: Harness
-    ) -> None:
+    def test_it_measures_the_rows_without_an_llm_on_both_indexes(self, harness: Harness) -> None:
         document = harness.run()
 
-        assert document["indexes"] == [{"key": "noncontextual", "label": "non-contextual index"}]
-        rows = [row for row in NO_LLM_PER_QUERY if NONCONTEXTUAL_INDEX.key in row.indexes]
-        assert list(document["configs"]) == [config_key(row, NONCONTEXTUAL_INDEX) for row in rows]
-        # Today those are the three of the six that need no blurbs.
-        assert list(document["configs"]) == [
+        assert document["indexes"] == [
+            {"key": "noncontextual", "label": "non-contextual index"},
+            {"key": "contextual", "label": "contextual index"},
+        ]
+        measured = [
+            (row, index)
+            for index in INDEXES
+            for row in NO_LLM_PER_QUERY
+            if index.key in row.indexes
+        ]
+        assert list(document["configs"]) == [config_key(row, index) for row, index in measured]
+        assert list(document["configs"]) == CONFIGS
+        found = {str(k): 1.0 for k in K_VALUES}
+        for row, index in measured:
+            key = config_key(row, index)
+            config = document["configs"][key]
+            assert (config["label"], config["index"], config["six"]) == (
+                row.label,
+                index.key,
+                row.six,
+            ), key
+            assert isinstance(config["seconds"], float) and config["seconds"] >= 0, key
+            # The real retrievers ran over the ingested chunks and found the golden ones.
+            assert config["recall"] == config["pass"] == found, key
+        # The six Contextual Retrieval strategies, and the two rows beside them.
+        assert [key for key in CONFIGS if document["configs"][key]["six"]] == [
             "semantic_noncontextual",
             "hybrid_noncontextual",
             "hybrid_rerank_noncontextual",
+            "semantic_contextual",
+            "hybrid_contextual",
+            "hybrid_rerank_contextual",
         ]
-        found = {str(k): 1.0 for k in K_VALUES}
-        for row in rows:
-            config = document["configs"][config_key(row, NONCONTEXTUAL_INDEX)]
-            assert (config["label"], config["index"], config["six"]) == (
-                row.label,
-                "noncontextual",
-                row.six,
-            ), row.key
-            assert isinstance(config["seconds"], float) and config["seconds"] >= 0, row.key
-            # The real retrievers ran over the ingested chunks and found the golden ones.
-            assert config["recall"] == config["pass"] == found, row.key
 
     def test_each_question_pairs_its_golden_ids_with_the_datasets_labels(
         self, harness: Harness
@@ -1039,15 +1719,25 @@ class TestRunCookbookEval:
         # doc_2 opens with the same header; a hit on its copy scores as a miss.
         assert document["ambiguous_golden"] == ["doc_1_chunk_0"]
 
-    def test_the_reranker_is_asked_once_before_the_stores_open(self, harness: Harness) -> None:
+    def test_the_reranker_is_asked_then_the_blurbs_are_filled_before_the_stores_open(
+        self, harness: Harness
+    ) -> None:
         harness.run()
 
-        assert harness.timeline[:3] == ["rerank", "stores open", "create index"]
+        assert harness.timeline[:9] == [
+            "rerank",
+            "served models",
+            *(f"blurb {chunk}" for chunk in ALL_CHUNKS),
+            "stores open",
+            "create index",
+        ]
         assert harness.rerank.calls[0] == ("ping", ["pong"])
         assert harness.timeline[-1] == "stores closed"
+        # Every blurb was written before the stores opened, and none after.
+        assert len(harness.llm.prompts) == 5
 
-    def test_a_reranker_that_stopped_answering_fails_the_run_before_any_store_opens(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_names: None
+    def test_a_reranker_that_stopped_answering_fails_the_run_before_any_blurb_or_store(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         hung = Harness(tmp_path, monkeypatch, hung_reranker=True)
 
@@ -1056,7 +1746,89 @@ class TestRunCookbookEval:
 
         assert hung.timeline == ["rerank"]
         assert hung.rerank.calls == [("ping", ["pong"])]
+        assert hung.llm.prompts == []
+        assert not hung.cache_path.exists()
         assert not hung.results_dir.exists()
+
+    def test_another_served_model_fails_the_run_before_any_blurb_or_store(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = Harness(tmp_path, monkeypatch, models=["/models/another.gguf"])
+
+        with pytest.raises(RuntimeError, match=r"another\.gguf.*BASE_MODEL 'test-llm\.gguf'"):
+            other.run()
+
+        assert other.timeline == ["rerank", "served models"]
+        assert not other.cache_path.exists()
+        assert not other.results_dir.exists()
+
+    def test_the_document_reports_the_fill(self, harness: Harness) -> None:
+        document = harness.run()
+
+        blurbs = document["blurbs"]
+        assert list(blurbs) == ["cache", "reused", "generated", "empty", "generate_seconds"]
+        assert blurbs["cache"] == str(harness.cache_path)
+        assert (blurbs["reused"], blurbs["generated"], blurbs["empty"]) == (0, 5, 0)
+        assert isinstance(blurbs["generate_seconds"], float) and blurbs["generate_seconds"] >= 0
+        # The file it names holds the header and a line per chunk.
+        assert len(harness.cache_path.read_bytes().splitlines()) == 6
+
+    def test_a_second_run_reuses_the_blurbs_and_calls_no_llm(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: Harness
+    ) -> None:
+        first = harness.run()
+        # A later run, against a server that has loaded another model since.
+        later = Harness(tmp_path, monkeypatch, models=["/models/another.gguf"])
+
+        second = later.run()
+
+        assert later.llm.prompts == []
+        assert later.llm.models_asked == 0
+        assert later.timeline[:2] == ["rerank", "stores open"]
+        assert second["blurbs"] == {
+            "cache": str(harness.cache_path),
+            "reused": 5,
+            "generated": 0,
+            "empty": 0,
+            "generate_seconds": 0.0,
+        }
+        # The same blurbs go into the contextual index, so the same texts are embedded.
+        assert later.embeddings.passages == harness.embeddings.passages
+        assert [record.context for record in later.store.records] == list(
+            blurbs_for(harness.corpus).values()
+        )
+        assert second["configs"].keys() == first["configs"].keys()
+
+    def test_a_cache_written_under_other_settings_fails_the_run_before_the_stores_open(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        harness: Harness,
+        settings_env: Callable[..., None],
+    ) -> None:
+        harness.run()
+        settings_env(CONTEXTUALIZE_MAX_TOKENS=1024)
+        later = Harness(tmp_path, monkeypatch)
+
+        with pytest.raises(ValueError, match="to regenerate") as refused:
+            later.run()
+
+        assert "contextualize_max_tokens: 2048 in the file, 1024 for this run" in str(refused.value)
+        assert later.timeline == ["rerank"]
+        assert later.llm.prompts == []
+
+    def test_an_empty_blurb_is_reported_and_its_chunk_goes_in_bare(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        thinking = Harness(tmp_path, monkeypatch, answers={"doc_3_chunk_0": "<think>it reverses"})
+
+        document = thinking.run()
+
+        assert document["blurbs"]["empty"] == 1
+        assert document["blurbs"]["generated"] == 5
+        solve = thinking.store.records[-1]
+        assert (solve.content, solve.context, solve.contextualized_content) == (SOLVE, None, SOLVE)
+        assert all(record.context for record in thinking.store.records[:-1])
 
     def test_a_malformed_answer_key_fails_before_the_reranker_is_asked(
         self, harness: Harness
@@ -1069,19 +1841,42 @@ class TestRunCookbookEval:
         assert harness.timeline == []
         assert harness.requested == []
 
-    def test_one_bare_ingest_and_no_llm(self, harness: Harness) -> None:
+    def test_the_bare_index_is_built_first_then_replaced_by_the_one_with_blurbs(
+        self, harness: Harness
+    ) -> None:
         harness.run()
 
-        # One index: nothing is deleted, and nothing is written twice.
-        assert not [event for event in harness.timeline if "delete" in event]
-        assert len([event for event in harness.timeline if "postgres store" in event]) == 3
-        assert len(harness.store.records) == 5
-        assert all(record.context is None for record in harness.store.records)
-        assert harness.embeddings.passages == [[HEADER, DECODE], [HEADER, ENCODE], [SOLVE]]
-        # Only the embeddings service and the reranker are resolved.
-        assert harness.requested == ["embedding", "rerank"]
+        doc_ids = [document.doc_id for document in harness.corpus.documents]
+        writes = [event for event in harness.timeline if "delete" in event or "store " in event]
+        # The first index only writes. The second deletes each document, from
+        # BM25 then Postgres, before writing it again.
+        assert writes == [
+            *(f"postgres store {doc_id}" for doc_id in doc_ids),
+            *(
+                event
+                for doc_id in doc_ids
+                for event in (
+                    f"bm25 delete {doc_id}",
+                    f"postgres delete {doc_id}",
+                    f"postgres store {doc_id}",
+                )
+            ),
+        ]
+        # What the stores hold at the end is the contextual index, each chunk once.
+        blurbs = blurbs_for(harness.corpus)
+        assert [record.context for record in harness.store.records] == list(blurbs.values())
+        assert harness.bm25.indexed == harness.store.records
+        assert harness.embeddings.passages == [
+            [HEADER, DECODE],
+            [HEADER, ENCODE],
+            [SOLVE],
+            [f"Chunk 0 of doc_1.\n\n{HEADER}", f"Chunk 1 of doc_1.\n\n{DECODE}"],
+            [f"Chunk 0 of doc_2.\n\n{HEADER}", f"Chunk 1 of doc_2.\n\n{ENCODE}"],
+            [f"Chunk 0 of doc_3.\n\n{SOLVE}"],
+        ]
+        assert harness.requested == ["embedding", "rerank", "default"]
 
-    def test_the_stage_seam_reaches_the_ingest(self, harness: Harness) -> None:
+    def test_the_stage_seam_reaches_both_ingests(self, harness: Harness) -> None:
         staged: list[str] = []
 
         def embed(texts: list[str], **keywords: Any) -> list[list[float]]:
@@ -1094,7 +1889,19 @@ class TestRunCookbookEval:
 
         harness.run(stages=IngestStages(embed=embed, store=store))
 
-        assert staged == ["embed", "store"] * 3
+        assert staged == ["embed", "store"] * 6
+
+    def test_the_fill_seam_reaches_the_fill(self, harness: Harness) -> None:
+        filled: list[tuple[str, dict[str, Any]]] = []
+
+        def fill_document(document: CookbookDocument, *arguments: Any, **keywords: Any) -> int:
+            filled.append((document.label, keywords))
+            return fill_document_blurbs(document, *arguments, **keywords)
+
+        document = harness.run(fill_document=fill_document)
+
+        assert filled == [(label, {"verbose": 0}) for label in ("doc_1", "doc_2", "doc_3")]
+        assert document["blurbs"]["generated"] == 5
 
     def test_an_ingest_that_lost_a_golden_chunk_fails_the_answer_key_check(
         self, harness: Harness
@@ -1117,19 +1924,64 @@ class TestRunCookbookEval:
         assert harness.rerank.calls == [("ping", ["pong"])]
         assert not harness.results_dir.exists()
 
-    def test_the_questions_are_asked_once_per_strategy(self, harness: Harness) -> None:
+    def test_the_questions_are_asked_once_per_config(self, harness: Harness) -> None:
         harness.run()
 
         questions = [query for query, _ in QUESTIONS]
-        # One query encoding per question for each of the three strategies…
-        assert harness.embeddings.queries == questions * 3
-        # …and, after the ping, one rerank per question for the rerank row,
-        # over the chunks as they are (there is no blurb to append).
-        assert [query for query, _ in harness.rerank.calls[1:]] == questions
-        assert all(
-            documents == [HEADER, DECODE, HEADER, ENCODE, SOLVE]
-            for _, documents in harness.rerank.calls[1:]
-        )
+        # One query encoding per question for each config but BM25's, which embeds nothing.
+        assert harness.embeddings.queries == questions * 7
+        # After the ping, one rerank per question for each of the three rerank configs.
+        reranks = harness.rerank.calls[1:]
+        assert [query for query, _ in reranks] == questions * 3
+        bare = [HEADER, DECODE, HEADER, ENCODE, SOLVE]
+        with_blurbs = [
+            f"{content}\n\nContext: {blurb}"
+            for content, blurb in zip(bare, blurbs_for(harness.corpus).values(), strict=True)
+        ]
+        # On the non-contextual index there is no blurb to append. On the
+        # contextual one the reranker reads content + blurb, then content alone.
+        assert [documents for _, documents in reranks] == [bare] * 3 + [with_blurbs] * 3 + [
+            bare
+        ] * 3
+
+    def test_the_two_rerank_inputs_are_compared_question_by_question(
+        self, harness: Harness
+    ) -> None:
+        document = harness.run()
+
+        # Every search finds every chunk here, so the two rows tie on every question.
+        assert document["rerank_input"] == {
+            "k": 10,
+            "content_and_blurb_better": 0,
+            "content_only_better": 0,
+            "tied": len(QUESTIONS),
+        }
+
+    def test_without_the_rerankers_tokenizer_the_cap_is_reported_in_characters(
+        self, harness: Harness
+    ) -> None:
+        document = harness.run()
+
+        assert document["rerank_max_doc_tokens"] == 768
+        assert document["rerank_cap_counted_in"] == "chars"
+        assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
+
+    @pytest.mark.usefixtures("word_tokenizer")
+    def test_the_rerank_documents_over_the_cap_are_counted_in_its_tokens(
+        self, harness: Harness, settings_env: Callable[..., None]
+    ) -> None:
+        settings_env(RERANK_MAX_DOC_TOKENS=12)  # words, under this tokenizer
+
+        document = harness.run()
+
+        assert document["rerank_max_doc_tokens"] == 12
+        assert document["rerank_cap_counted_in"] == "tokens"
+        # An 8-word chunk with its label and 4-word blurb is 13 words; doc_3's is 9.
+        assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 4}
+        # And the reranker was sent exactly those documents, cut to the cap.
+        contextual_reranks = harness.rerank.calls[1 + len(QUESTIONS) :][: len(QUESTIONS)]
+        for _, documents in contextual_reranks:
+            assert [len(text.split()) for text in documents] == [12, 12, 12, 12, 9]
 
     def test_the_document_is_written_as_it_is_returned(self, harness: Harness) -> None:
         document = harness.run()

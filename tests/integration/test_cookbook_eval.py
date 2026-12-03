@@ -1,21 +1,29 @@
 """Integration test for the cookbook retrieval eval against real stores.
 
 :func:`varagity.eval.cookbook.run_cookbook_eval` runs whole: its loaders,
-the throwaway pgvector Postgres and Elasticsearch it starts for itself (the
-:mod:`varagity.eval.containers` helpers), the pre-chunked ingest, and the
-real retrievers under ``measure_strategies``. Only the two GPU services are
-stood in for: the e2e suite's hashed bag-of-words embeddings, under which
-lexically similar texts land near each other, and a reranker that scores a
-document by the share of the question's words it holds.
+the blurb fill into a real cache file, the throwaway pgvector Postgres and
+Elasticsearch it starts for itself (the :mod:`varagity.eval.containers`
+helpers), both pre-chunked ingests, and the real retrievers under
+``measure_strategies``. Only the three GPU services are stood in for: the
+e2e suite's hashed bag-of-words embeddings, under which lexically similar
+texts land near each other, a reranker that scores a document by the share
+of the question's words it holds, and the unit suite's stub LLM, which
+counts what it is asked.
 
 The dataset is three small documents in ``tmp_path``, in the cookbook's
-shape. The runner stops its stores when it returns, so the test reads them
-back just before that: what the answer key resolved to can then be held
-against what Postgres and Elasticsearch really stored.
+shape. The runner replaces its first index with its second and stops its
+stores when it returns, so the test reads both stores twice: just before the
+second ingest, and just before the stores stop. What the answer key resolved
+to can then be held against what Postgres and Elasticsearch really stored,
+for each index.
+
+A second run over the same folder then finds the first one's blurbs: it
+asks the LLM nothing and builds the same contextual index.
 
 Select with ``pytest -m integration`` (needs Docker; no GPU).
 """
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -28,12 +36,21 @@ import pytest
 from elasticsearch import Elasticsearch
 
 from tests.e2e.test_query_pipeline import FakeEmbeddings as BagOfWordsEmbeddings
-from tests.unit.test_eval_cookbook import golden_row, raw_document, write_corpus, write_golden
+from tests.unit.test_eval_cookbook import (
+    BASE_MODEL,
+    SituatingLLM,
+    blurbs_for,
+    golden_row,
+    raw_document,
+    write_corpus,
+    write_golden,
+)
+from varagity.context.contextual import CONTEXTUAL_PROMPT
 from varagity.eval import cookbook
 from varagity.eval.containers import EphemeralStores
-from varagity.eval.cookbook import run_cookbook_eval
+from varagity.eval.cookbook import load_cookbook_corpus, run_cookbook_eval
 from varagity.eval.evaluate import K_VALUES
-from varagity.eval.strategies import NO_LLM_PER_QUERY, NONCONTEXTUAL_INDEX, config_key
+from varagity.eval.strategies import INDEXES, NO_LLM_PER_QUERY, config_key
 from varagity.models.rerank import RerankResult
 from varagity.stores.records import content_hash, derive_doc_id
 
@@ -98,6 +115,10 @@ QUESTIONS: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
     ("Under which license is the decoder's file?", ((UUID_A, 0),)),
 )
 
+# The runner's own, taken before any test stands a wrapper in their place.
+REAL_EPHEMERAL_STORES = cookbook.ephemeral_stores
+REAL_INGEST_PRECHUNKED = cookbook.ingest_prechunked
+
 
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
@@ -127,63 +148,120 @@ class WordOverlapRerank:
         return sorted(results, key=lambda result: result.relevance_score, reverse=True)
 
 
-def reading_back(
-    start: Callable[[], AbstractContextManager[EphemeralStores]], held: dict[str, Any]
+def read_stores(stores: EphemeralStores) -> dict[str, Any]:
+    """Read what Postgres and Elasticsearch hold right now, past the store clients.
+
+    Returns:
+        The ``documents`` rows; the ``chunks`` rows in corpus order; and
+        ``bm25``, each Elasticsearch document's ``(original_index,
+        contextualized_content)`` by its id.
+    """
+    with psycopg.connect(stores.pg_conninfo) as conn:
+        documents = conn.execute(
+            "SELECT doc_id, source, file_type, content_hash, n_chunks FROM documents"
+        ).fetchall()
+        chunks = conn.execute(
+            "SELECT chunk_id, doc_id, original_index, chunk_index, content, context, "
+            "contextualized_content, metadata->>'chunking_strategy' "
+            "FROM chunks ORDER BY original_index"
+        ).fetchall()
+    with Elasticsearch(stores.es_url) as raw:
+        hits = raw.search(index=stores.bm25.index_name, query={"match_all": {}}, size=100)
+    bm25 = {
+        hit["_id"]: (hit["_source"]["original_index"], hit["_source"]["contextualized_content"])
+        for hit in hits["hits"]["hits"]
+    }
+    return {"documents": documents, "chunks": chunks, "bm25": bm25}
+
+
+def reading_the_first_index(held: dict[str, Any]) -> Callable[..., int]:
+    """Wrap the runner's ingest to read the stores before the second index replaces the first.
+
+    Args:
+        held: Given ``"noncontextual"``: what both stores hold when the
+            reingest is about to start.
+    """
+
+    def ingest(corpus: Any, *, stores: EphemeralStores, reingest: bool, **keywords: Any) -> int:
+        if reingest:
+            held["noncontextual"] = read_stores(stores)
+        return REAL_INGEST_PRECHUNKED(corpus, stores=stores, reingest=reingest, **keywords)
+
+    return ingest
+
+
+def reading_the_last_index(
+    held: dict[str, Any],
 ) -> Callable[[], AbstractContextManager[EphemeralStores]]:
     """Wrap the runner's ``ephemeral_stores`` to read both stores before they stop.
 
     Args:
-        start: The real ``ephemeral_stores``.
-        held: Filled, once the run is over, with the ``documents`` and
-            ``chunks`` rows and the ids Elasticsearch holds (``bm25_ids``).
+        held: Given ``"contextual"``: what both stores hold once the run is
+            over.
     """
 
     @contextmanager
     def stores_read_back() -> Iterator[EphemeralStores]:
-        with start() as stores:
+        with REAL_EPHEMERAL_STORES() as stores:
             yield stores
-            with psycopg.connect(stores.pg_conninfo) as conn:
-                held["documents"] = conn.execute(
-                    "SELECT doc_id, source, file_type, content_hash, n_chunks FROM documents"
-                ).fetchall()
-                held["chunks"] = conn.execute(
-                    "SELECT chunk_id, doc_id, original_index, chunk_index, content, context, "
-                    "contextualized_content, metadata->>'chunking_strategy' "
-                    "FROM chunks ORDER BY original_index"
-                ).fetchall()
-            with Elasticsearch(stores.es_url) as raw:
-                hits = raw.search(
-                    index=stores.bm25.index_name,
-                    query={"match_all": {}},
-                    size=100,
-                    source=False,
-                )
-                held["bm25_ids"] = [hit["_id"] for hit in hits["hits"]["hits"]]
+            held["contextual"] = read_stores(stores)
 
     return stores_read_back
 
 
-def test_the_runner_measures_the_dataset_against_real_stores(
+def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blurbs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings_env: Callable[..., None]
 ) -> None:
-    """Loaders → real containers → pre-chunked ingest → three strategies → the file."""
+    """Loaders → blurb fill → real containers → two ingests → eight configs → the file.
+
+    Then the same again over the cache file the first run left: no LLM call,
+    the same blurbs in the stores, the same scores.
+    """
     settings_env(
-        EMBEDDING_MODEL="fake-bow-1024", EMBEDDING_DIM=1024, RERANK_MODEL="fake-word-overlap"
+        EMBEDDING_MODEL="fake-bow-1024",
+        EMBEDDING_DIM=1024,
+        RERANK_MODEL="fake-word-overlap",
+        BASE_MODEL=BASE_MODEL,
+        LLM_TEMPERATURE=0.6,
+        LLM_CONTEXT_TOKENS=16384,
+        CONTEXTUALIZE_MAX_TOKENS=2048,
+        RERANK_MAX_DOC_TOKENS=768,
     )
     cookbook_dir = tmp_path / "cookbook"
     cookbook_dir.mkdir()
-    write_corpus(cookbook_dir, DOCUMENTS)
+    dataset = load_cookbook_corpus(write_corpus(cookbook_dir, DOCUMENTS))
     write_golden(cookbook_dir, *(golden_row(query, *pairs) for query, pairs in QUESTIONS))
+    questions = [query for query, _ in QUESTIONS]
 
-    embeddings, reranker = BagOfWordsEmbeddings(), WordOverlapRerank()
-    models = {"embedding": embeddings, "rerank": reranker}
-    monkeypatch.setattr(cookbook, "get_model", models.__getitem__)  # no "default": no LLM
-    held: dict[str, Any] = {}
-    monkeypatch.setattr(cookbook, "ephemeral_stores", reading_back(cookbook.ephemeral_stores, held))
+    def run(llm: SituatingLLM) -> tuple[dict[str, Any], dict[str, Any], Any, WordOverlapRerank]:
+        """One whole run with fresh model stand-ins; also what the stores held, per index."""
+        embeddings, reranker = BagOfWordsEmbeddings(), WordOverlapRerank()
+        models = {"embedding": embeddings, "rerank": reranker, "default": llm}
+        held: dict[str, Any] = {}
+        monkeypatch.setattr(cookbook, "get_model", models.__getitem__)
+        monkeypatch.setattr(cookbook, "ephemeral_stores", reading_the_last_index(held))
+        monkeypatch.setattr(cookbook, "ingest_prechunked", reading_the_first_index(held))
+        document = run_cookbook_eval(
+            cookbook_dir=cookbook_dir, results_dir=tmp_path / "results", verbose=0
+        )
+        return document, held, embeddings, reranker
 
-    document = run_cookbook_eval(
-        cookbook_dir=cookbook_dir, results_dir=tmp_path / "results", verbose=0
-    )
+    llm = SituatingLLM(dataset)
+    document, held, embeddings, reranker = run(llm)
+
+    # ── the fill: every blurb generated once, into the file the document names ──
+    assert llm.asked == [chunk["chunk_id"] for raw in DOCUMENTS for chunk in raw["chunks"]]
+    assert llm.models_asked == 1
+    prompt_sha256 = hashlib.sha256(CONTEXTUAL_PROMPT.encode()).hexdigest()
+    cache_path = cookbook_dir / "blurbs" / f"{BASE_MODEL}.{prompt_sha256[:8]}.jsonl"
+    assert document["chat_model"] == BASE_MODEL
+    assert document["blurbs"]["cache"] == str(cache_path)
+    assert (
+        document["blurbs"]["reused"],
+        document["blurbs"]["generated"],
+        document["blurbs"]["empty"],
+    ) == (0, N_CHUNKS, 0)
+    assert len(cache_path.read_bytes().splitlines()) == 1 + N_CHUNKS  # the header, then a line each
 
     # ── identity: what the two files resolve to is what the stores held ──
     doc_ids = {
@@ -197,16 +275,9 @@ def test_the_runner_measures_the_dataset_against_real_stores(
         for raw in DOCUMENTS
         for chunk in raw["chunks"]
     ]
-    assert len(expected_chunks) == N_CHUNKS == document["chunks_ingested"]
-    # Postgres: every chunk, as it is, under the id the recipe gives.
-    assert [(row[0], row[4]) for row in held["chunks"]] == expected_chunks
-    # The corpus-global index counts on across documents; the per-document one restarts.
-    assert [row[2] for row in held["chunks"]] == list(range(N_CHUNKS))
-    assert [row[3] for row in held["chunks"]] == [0, 1, 2, 0, 1, 2, 0, 1]
-    # The non-contextual index: no blurb, so the embedded text is the chunk.
-    assert all(row[5] is None and row[6] == row[4] for row in held["chunks"])
-    assert {row[7] for row in held["chunks"]} == {"cookbook_prechunked"}
-    assert sorted(held["documents"]) == sorted(
+    blurbs = list(blurbs_for(dataset).values())  # in corpus order, as `expected_chunks`
+    assert len(expected_chunks) == N_CHUNKS == document["chunks_ingested"] == len(blurbs)
+    expected_documents = sorted(
         (
             doc_ids[raw["original_uuid"]],
             f"cookbook:{raw['original_uuid']}",
@@ -216,12 +287,29 @@ def test_the_runner_measures_the_dataset_against_real_stores(
         )
         for raw in DOCUMENTS
     )
-    # Elasticsearch: the same chunks, under the same ids.
-    assert sorted(held["bm25_ids"]) == sorted(chunk_id for chunk_id, _ in expected_chunks)
+    for index_key, first_index in (("noncontextual", 0), ("contextual", N_CHUNKS)):
+        rows = held[index_key]["chunks"]
+        # Postgres: every chunk, as it is, under the id the recipe gives.
+        assert [(row[0], row[4]) for row in rows] == expected_chunks, index_key
+        # The corpus-global index counts on across documents, and the second
+        # index counts on from the first, as a production reingest does. The
+        # per-document one restarts.
+        assert [row[2] for row in rows] == list(range(first_index, first_index + N_CHUNKS))
+        assert [row[3] for row in rows] == [0, 1, 2, 0, 1, 2, 0, 1], index_key
+        assert {row[7] for row in rows} == {"cookbook_prechunked"}, index_key
+        assert sorted(held[index_key]["documents"]) == expected_documents, index_key
+        # Elasticsearch: the same chunks under the same ids, each with the
+        # corpus index and the indexed text its Postgres row has.
+        assert held[index_key]["bm25"] == {row[0]: (row[2], row[6]) for row in rows}, index_key
+    # The non-contextual index: no blurb, so the embedded text is the chunk.
+    assert all(row[5] is None and row[6] == row[4] for row in held["noncontextual"]["chunks"])
+    # The contextual index: each chunk's blurb, leading its embedded and indexed text.
+    assert [row[5] for row in held["contextual"]["chunks"]] == blurbs
+    assert all(row[6] == f"{row[5]}\n\n{row[4]}" for row in held["contextual"]["chunks"])
 
     # ── the strict answer-key check passed: the run got past it, and every
     # golden id it scored against is one of the stored chunks ──
-    assert [query["query"] for query in document["per_query"]] == [q for q, _ in QUESTIONS]
+    assert [query["query"] for query in document["per_query"]] == questions
     assert [query["golden"] for query in document["per_query"]] == [
         [f"{doc_ids[uuid]}::{index}" for uuid, index in pairs] for _, pairs in QUESTIONS
     ]
@@ -231,7 +319,7 @@ def test_the_runner_measures_the_dataset_against_real_stores(
         ["doc_3_chunk_1"],
         ["doc_1_chunk_0"],
     ]
-    stored_ids = {row[0] for row in held["chunks"]}
+    stored_ids = {row[0] for row in held["contextual"]["chunks"]}
     assert {chunk_id for query in document["per_query"] for chunk_id in query["golden"]} <= (
         stored_ids
     )
@@ -239,15 +327,17 @@ def test_the_runner_measures_the_dataset_against_real_stores(
     assert document["ambiguous_golden"] == ["doc_1_chunk_0"]
 
     # ── every config carries its three fields beside its scores ──
-    rows = [row for row in NO_LLM_PER_QUERY if NONCONTEXTUAL_INDEX.key in row.indexes]
-    assert list(document["configs"]) == [config_key(row, NONCONTEXTUAL_INDEX) for row in rows]
-    assert len(rows) == 3
-    for row in rows:
-        key = config_key(row, NONCONTEXTUAL_INDEX)
+    measured = [
+        (row, index) for index in INDEXES for row in NO_LLM_PER_QUERY if index.key in row.indexes
+    ]
+    assert list(document["configs"]) == [config_key(row, index) for row, index in measured]
+    assert [index.key for _, index in measured] == ["noncontextual"] * 3 + ["contextual"] * 5
+    for row, index in measured:
+        key = config_key(row, index)
         config = document["configs"][key]
         assert (config["label"], config["index"], config["six"]) == (
             row.label,
-            NONCONTEXTUAL_INDEX.key,
+            index.key,
             row.six,
         ), key
         assert config["seconds"] >= 0, key
@@ -257,24 +347,41 @@ def test_the_runner_measures_the_dataset_against_real_stores(
         assert config["recall"][str(max(K_VALUES))] == 1.0, key
         assert config["pass"][str(max(K_VALUES))] == 1.0, key
         # And the real retrievers rank: a golden chunk that alone shares
-        # its question's words comes first.
+        # its question's words comes first, with or without its blurb.
         ranks = [query["golden_ranks"][key] for query in document["per_query"]]
         assert list(ranks[0].values()) == [1], key
         assert list(ranks[2].values()) == [1], key
         assert all(isinstance(rank, int) for found in ranks for rank in found.values()), key
-    assert document["indexes"] == [
-        {"key": NONCONTEXTUAL_INDEX.key, "label": NONCONTEXTUAL_INDEX.label}
-    ]
-    assert list(document["ingest_seconds"]) == [NONCONTEXTUAL_INDEX.key]
+    assert document["indexes"] == [{"key": index.key, "label": index.label} for index in INDEXES]
+    assert list(document["ingest_seconds"]) == [index.key for index in INDEXES]
 
-    # ── the model services: one ping, then the rerank row's questions ──
+    # ── the model services: one ping, then each rerank row's questions ──
     assert reranker.calls[0] == ("ping", ["pong"])
-    assert [query for query, _ in reranker.calls[1:]] == [query for query, _ in QUESTIONS]
-    # The reranker judged the chunks as they are (no blurb to append).
-    chunk_texts = {text for _, text in expected_chunks}
-    assert all(set(documents) == chunk_texts for _, documents in reranker.calls[1:])
-    # One query encoding per question for each of the three strategies.
-    assert sorted(embeddings.query_calls) == sorted(3 * [query for query, _ in QUESTIONS])
+    assert [query for query, _ in reranker.calls[1:]] == questions * 3
+    # On the non-contextual index the reranker judged the chunks as they are
+    # (no blurb to append). On the contextual one it judged each chunk with
+    # its blurb, then, for the content-only row, without it.
+    bare = {text for _, text in expected_chunks}
+    with_blurbs = {
+        f"{text}\n\nContext: {blurb}"
+        for (_, text), blurb in zip(expected_chunks, blurbs, strict=True)
+    }
+    judged = [set(documents) for _, documents in reranker.calls[1:]]
+    assert judged == [bare] * 4 + [with_blurbs] * 4 + [bare] * 4
+    # One query encoding per question for each config but BM25's.
+    assert sorted(embeddings.query_calls) == sorted(7 * questions)
+
+    # ── the rerank reports ──
+    # Eight chunks fit inside the top ten whoever orders them: all tied.
+    assert document["rerank_input"] == {
+        "k": 10,
+        "content_and_blurb_better": 0,
+        "content_only_better": 0,
+        "tied": len(QUESTIONS),
+    }
+    # No test loads the reranker's tokenizer, so the cap counted characters.
+    assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (768, "chars")
+    assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
 
     # ── the file is written, as the document that was returned ──
     assert document["kind"] == "cookbook_retrieval"
@@ -293,3 +400,33 @@ def test_the_runner_measures_the_dataset_against_real_stores(
     assert path.name.endswith("-cookbook.json")
     written = json.loads(path.read_text(encoding="utf-8"))
     assert written == {key: value for key, value in document.items() if key != "results_path"}
+
+    # ── a second run: new stores, new clients, the same cache file ──
+    cache_before = cache_path.read_bytes()
+    # The server has another model loaded by now, which a full cache never notices.
+    later_llm = SituatingLLM(dataset, models=["/models/another.gguf"])
+
+    later, later_held, _, _ = run(later_llm)
+
+    # Nothing went to the LLM server: no generation, no token count, no model list.
+    assert later_llm.prompts == []
+    assert later_llm.counted == []
+    assert later_llm.models_asked == 0
+    assert later["blurbs"] == {
+        "cache": str(cache_path),
+        "reused": N_CHUNKS,
+        "generated": 0,
+        "empty": 0,
+        "generate_seconds": 0.0,
+    }
+    assert cache_path.read_bytes() == cache_before
+    # The same blurbs went into the stores, so the same index was measured.
+    assert [row[5] for row in later_held["contextual"]["chunks"]] == blurbs
+    assert later_held["contextual"]["bm25"] == held["contextual"]["bm25"]
+    assert list(later["configs"]) == list(document["configs"])
+    for key in document["configs"]:
+        assert later["configs"][key]["recall"] == document["configs"][key]["recall"], key
+        assert later["configs"][key]["pass"] == document["configs"][key]["pass"], key
+    assert [query["golden_ranks"] for query in later["per_query"]] == [
+        query["golden_ranks"] for query in document["per_query"]
+    ]

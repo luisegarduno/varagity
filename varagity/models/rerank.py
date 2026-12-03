@@ -29,7 +29,7 @@ request: nothing ever answers, and the container stays healthy.
 
 import logging
 from functools import lru_cache
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel
@@ -128,6 +128,20 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
         if len(tokenizer.encode(head, add_special_tokens=False).ids) <= max_tokens:
             return head
     return ""
+
+
+def rerank_cap_unit() -> Literal["tokens", "chars"]:
+    """Say what :func:`truncate_rerank_tokens` counts in, for this process.
+
+    For a caller that reports how many documents the cap cut: the number
+    means something else when the tokenizer could not load. The answer
+    holds until the process ends, because the tokenizer loads once.
+
+    Returns:
+        ``"tokens"`` when the reranker's tokenizer is loaded (this loads it
+        if nothing has yet), ``"chars"`` when it could not be.
+    """
+    return "chars" if _rerank_tokenizer() is None else "tokens"
 
 
 def _is_retryable(error: BaseException) -> bool:
