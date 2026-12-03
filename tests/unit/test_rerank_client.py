@@ -8,11 +8,13 @@ cross-encoder-only rejection are asserted against actual request payloads.
 The module's token cap is tested here too. No test loads the reranker's
 real tokenizer: ``truncate_rerank_tokens`` runs over the in-memory
 ``word_tokenizer`` (``conftest.py``), and the loader tests put a stand-in
-where the ``tokenizers`` library would reach Hugging Face.
+where the ``tokenizers`` library would reach Hugging Face, and measure the
+retry cool-down on a clock they move by hand.
 """
 
 import json
 import logging
+import threading
 from collections.abc import Callable, Iterator
 
 import httpx
@@ -39,6 +41,8 @@ NOT_A_RERANKER = "the loaded model cannot fulfill 'rerank'. options are {'embed'
 # The real tokenizer loader, taken at import time: the conftest guard swaps
 # the module attribute for every test, so the loader tests call it by this name.
 load_rerank_tokenizer = rerank_module._rerank_tokenizer
+
+MODEL = "acme/some-reranker"
 
 
 def _client() -> RerankClient:
@@ -298,7 +302,10 @@ class TestRerankCapUnit:
 
 
 class _Hub:
-    """Stands in for ``tokenizers.Tokenizer``: answers ``from_pretrained`` without a network."""
+    """Stands in for ``tokenizers.Tokenizer``: answers ``from_pretrained`` without a network.
+
+    A test changes ``outcome`` to end an outage, or to start one.
+    """
 
     def __init__(self, outcome: Tokenizer | Exception) -> None:
         self.outcome = outcome
@@ -311,15 +318,58 @@ class _Hub:
         return self.outcome
 
 
+class _SlowHub(_Hub):
+    """A ``_Hub`` whose load runs until the test lets it end, like a slow download."""
+
+    def __init__(self, outcome: Tokenizer | Exception) -> None:
+        super().__init__(outcome)
+        self.loading = threading.Event()  # set once a load is under way
+        self.finish = threading.Event()  # set by the test to let the load end
+
+    def from_pretrained(self, name: str) -> Tokenizer:
+        self.loading.set()
+        # Bounded: a loader that makes a call queue behind this load then fails
+        # its test instead of hanging it.
+        self.finish.wait(timeout=5)
+        return super().from_pretrained(name)
+
+
+class _Clock:
+    """A monotonic clock that moves only when the test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 @pytest.fixture
-def fresh_tokenizer_cache() -> Iterator[None]:
-    """Clear the loader's one-per-process cache around a test."""
-    load_rerank_tokenizer.cache_clear()
-    yield
-    load_rerank_tokenizer.cache_clear()
+def clock() -> Iterator[_Clock]:
+    """Start the real loader afresh, its cool-down measured on a clock the test moves."""
+    clock = _Clock()
+    rerank_module._reset_rerank_tokenizer(clock)
+    yield clock
+    rerank_module._reset_rerank_tokenizer()
 
 
-@pytest.mark.usefixtures("fresh_tokenizer_cache")
+@pytest.fixture
+def hub(settings_env: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> _Hub:
+    """Put a ``_Hub`` where the loader reaches Hugging Face, in an outage until a test ends it."""
+    settings_env(RERANK_MODEL=MODEL)
+    hub = _Hub(OSError("offline"))
+    monkeypatch.setattr(rerank_module, "Tokenizer", hub)
+    return hub
+
+
+def _rerank_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == rerank_module.logger.name]
+
+
+@pytest.mark.usefixtures("clock")
 class TestRerankTokenizerLoader:
     """The real loader, with ``_Hub`` where the library would reach Hugging Face.
 
@@ -328,45 +378,167 @@ class TestRerankTokenizerLoader:
 
     def test_loads_the_served_model_once(
         self,
-        settings_env: Callable[..., None],
-        monkeypatch: pytest.MonkeyPatch,
+        hub: _Hub,
+        clock: _Clock,
+        caplog: pytest.LogCaptureFixture,
         word_tokenizer: Tokenizer,
     ) -> None:
-        settings_env(RERANK_MODEL="acme/some-reranker")
-        hub = _Hub(word_tokenizer)
-        monkeypatch.setattr(rerank_module, "Tokenizer", hub)
-        assert load_rerank_tokenizer() is word_tokenizer
-        assert load_rerank_tokenizer() is word_tokenizer
-        assert hub.requested == ["acme/some-reranker"]  # the second call is the cached one
+        hub.outcome = word_tokenizer
+        with caplog.at_level(logging.DEBUG, logger=rerank_module.logger.name):
+            assert load_rerank_tokenizer() is word_tokenizer
+            clock.advance(86_400)  # a success never expires
+            assert load_rerank_tokenizer() is word_tokenizer
+        assert hub.requested == [MODEL]  # the second call is the kept one
+        assert _rerank_logs(caplog) == []  # nothing failed, so nothing to say
 
     def test_switches_off_truncation_and_padding(
-        self,
-        settings_env: Callable[..., None],
-        monkeypatch: pytest.MonkeyPatch,
-        word_tokenizer: Tokenizer,
+        self, hub: _Hub, word_tokenizer: Tokenizer
     ) -> None:
         """A tokenizer file that truncates or pads would make every count wrong."""
-        settings_env(RERANK_MODEL="acme/some-reranker")
         word_tokenizer.enable_truncation(max_length=2)
         word_tokenizer.enable_padding(length=8)
-        monkeypatch.setattr(rerank_module, "Tokenizer", _Hub(word_tokenizer))
+        hub.outcome = word_tokenizer
         tokenizer = load_rerank_tokenizer()
         assert tokenizer is not None
         assert len(tokenizer.encode("one two three four").ids) == 4  # not 2, not 8
 
-    def test_load_failure_returns_none_and_warns_once(
+    def test_no_attempt_during_the_cool_down(
+        self, hub: _Hub, clock: _Clock, word_tokenizer: Tokenizer
+    ) -> None:
+        """A failed load holds off the next for 30 s, even once Hugging Face is back."""
+        assert load_rerank_tokenizer() is None
+        hub.outcome = word_tokenizer
+        clock.advance(29)
+        assert load_rerank_tokenizer() is None
+        assert load_rerank_tokenizer() is None
+        assert hub.requested == [MODEL]
+
+    def test_a_failure_is_retried_after_its_cool_down_and_the_success_kept(
+        self, hub: _Hub, clock: _Clock, word_tokenizer: Tokenizer
+    ) -> None:
+        """An outage at the first load no longer leaves the cap on characters until a restart."""
+        assert load_rerank_tokenizer() is None
+        hub.outcome = word_tokenizer  # the outage ends
+        clock.advance(30)
+        assert load_rerank_tokenizer() is word_tokenizer
+        hub.outcome = OSError("offline again")
+        clock.advance(86_400)
+        assert load_rerank_tokenizer() is word_tokenizer
+        assert hub.requested == [MODEL, MODEL]
+
+    def test_the_cool_down_doubles_with_each_failure_up_to_five_minutes(
+        self, hub: _Hub, clock: _Clock
+    ) -> None:
+        assert load_rerank_tokenizer() is None  # attempt 1
+        for cool_down in (30, 60, 120, 240, 300, 300):
+            attempts = len(hub.requested)
+            clock.advance(cool_down - 1)
+            assert load_rerank_tokenizer() is None
+            assert len(hub.requested) == attempts, f"retried inside a {cool_down} s cool-down"
+            clock.advance(1)
+            assert load_rerank_tokenizer() is None
+            assert len(hub.requested) == attempts + 1, f"no retry after a {cool_down} s cool-down"
+
+    def test_a_call_during_a_load_counts_characters_without_waiting(
         self,
         settings_env: Callable[..., None],
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
+        word_tokenizer: Tokenizer,
     ) -> None:
-        settings_env(RERANK_MODEL="acme/some-reranker")
-        hub = _Hub(OSError("offline"))
+        """A slow download holds the lock; a question arriving meanwhile doesn't queue behind it."""
+        settings_env(RERANK_MODEL=MODEL)
+        hub = _SlowHub(word_tokenizer)
         monkeypatch.setattr(rerank_module, "Tokenizer", hub)
-        with caplog.at_level(logging.WARNING):
+        monkeypatch.setattr(rerank_module, "_rerank_tokenizer", load_rerank_tokenizer)
+        loaded: list[Tokenizer | None] = []
+        loader = threading.Thread(target=lambda: loaded.append(load_rerank_tokenizer()))
+        with caplog.at_level(logging.DEBUG, logger=rerank_module.logger.name):
+            loader.start()
+            try:
+                assert hub.loading.wait(timeout=5)
+                # The load is still running: these calls answer at once, without it.
+                assert load_rerank_tokenizer() is None
+                assert truncate_rerank_tokens("one two three", 3) == "one"  # characters
+                assert rerank_cap_unit() == "chars"
+            finally:
+                hub.finish.set()
+                loader.join(timeout=5)
+        assert loaded == [word_tokenizer]
+        assert truncate_rerank_tokens("one two three", 3) == "one two three"  # tokens from now on
+        assert rerank_cap_unit() == "tokens"
+        assert hub.requested == [MODEL]  # the calls that found the load running made none
+        assert _rerank_logs(caplog) == []  # finding the load running is no failure to warn of
+
+    def test_every_failed_attempt_warns_when_the_next_is_and_why(
+        self, hub: _Hub, clock: _Clock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        hub.outcome = OSError("429 Too Many\nRequests")
+        with caplog.at_level(logging.WARNING, logger=rerank_module.logger.name):
             assert load_rerank_tokenizer() is None
+            clock.advance(10)
+            assert load_rerank_tokenizer() is None  # cooling down: no attempt, so no warning
+            clock.advance(20)
             assert load_rerank_tokenizer() is None
-        warnings = [r for r in caplog.records if "counting characters" in r.getMessage()]
-        assert len(warnings) == 1  # lru_cache makes the failure (and its warning) one-time
-        assert "acme/some-reranker" in warnings[0].getMessage()
-        assert hub.requested == ["acme/some-reranker"]
+        records = _rerank_logs(caplog)
+        assert [record.levelno for record in records] == [logging.WARNING, logging.WARNING]
+        first, second = (record.getMessage() for record in records)
+        assert first.startswith(
+            f"reranker tokenizer for {MODEL!r} did not load (attempt 1: OSError: 429 Too Many "
+            "Requests). The rerank document cap counts characters, which trims more than it "
+            "needs to, until the next attempt, made at its first use 30 s or more from now."
+        )
+        for cause in (
+            "no network",
+            "Hugging Face unreachable or rate-limiting",
+            "no write access to the Hugging Face cache",
+            "RERANK_MODEL is not a Hugging Face repo id (a renamed served alias, say)",
+        ):
+            assert cause in first
+        assert "(attempt 2: OSError: 429 Too Many Requests)" in second
+        assert "its first use 60 s or more from now" in second
+        assert second.endswith("The traceback is with attempt 1's warning")
+        # The traceback goes out once, with the first warning.
+        assert records[0].exc_info
+        assert not records[1].exc_info
+        assert caplog.text.count("Traceback (most recent call last)") == 1
+
+    def test_the_first_success_after_a_failure_says_the_cap_counts_tokens_again(
+        self,
+        hub: _Hub,
+        clock: _Clock,
+        caplog: pytest.LogCaptureFixture,
+        word_tokenizer: Tokenizer,
+    ) -> None:
+        with caplog.at_level(logging.INFO, logger=rerank_module.logger.name):
+            assert load_rerank_tokenizer() is None
+            clock.advance(30)
+            assert load_rerank_tokenizer() is None
+            hub.outcome = word_tokenizer
+            clock.advance(60)
+            assert load_rerank_tokenizer() is word_tokenizer
+            assert load_rerank_tokenizer() is word_tokenizer  # said once, not on every call
+        infos = [record for record in _rerank_logs(caplog) if record.levelno == logging.INFO]
+        assert [record.getMessage() for record in infos] == [
+            f"reranker tokenizer for {MODEL!r} loaded on attempt 3; the rerank document cap "
+            "counts tokens again"
+        ]
+
+    def test_the_cap_unit_changes_to_tokens_once_a_retry_succeeds_and_never_back(
+        self,
+        hub: _Hub,
+        clock: _Clock,
+        monkeypatch: pytest.MonkeyPatch,
+        word_tokenizer: Tokenizer,
+    ) -> None:
+        monkeypatch.setattr(rerank_module, "_rerank_tokenizer", load_rerank_tokenizer)
+        assert rerank_cap_unit() == "chars"
+        assert truncate_rerank_tokens("one two three", 3) == "one"
+        hub.outcome = word_tokenizer
+        clock.advance(30)
+        assert rerank_cap_unit() == "tokens"
+        assert truncate_rerank_tokens("one two three", 3) == "one two three"
+        hub.outcome = OSError("offline again")
+        clock.advance(86_400)
+        assert rerank_cap_unit() == "tokens"
+        assert hub.requested == [MODEL, MODEL]

@@ -321,9 +321,12 @@ rather than forking fusion:
    `rerank_delta` on each chunk's trace.
 
 The cap (default 768) counts in the reranker's own tokens, with the
-tokenizer loaded once per process (`varagity/models/rerank.py`). The blurb
-is trimmed first, and the chunk is cut only when it is over the cap by
-itself. With a question of up to 256 tokens and a pair's 4 special tokens,
+tokenizer loaded on first use and kept for the life of the process
+(`varagity/models/rerank.py`). While it can't be loaded, the cap counts
+characters, and a later question retries the load after a cool-down
+([runbook](runbook.md#first-run-model-downloads)). The blurb is trimmed
+first, and the chunk is cut only when it is over the cap by itself. With a
+question of up to 256 tokens and a pair's 4 special tokens,
 no pair is then longer than the 1,028 tokens infinity warms the reranker up
 with at startup. Longer pairs can exhaust the reranker's GPU memory, after
 which it stops answering

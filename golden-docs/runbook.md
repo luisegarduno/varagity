@@ -990,10 +990,20 @@ use and are cached afterwards:
   repository on Hugging Face) → `~/.cache/huggingface` (first `reranked`
   question). The rerank document cap counts with it. The Python containers
   don't mount the embedding models' directory, so they fetch their own
-  copy. If it can't load (no network, or `RERANK_MODEL` names no Hugging
-  Face repository), the cap counts characters instead, which trims more
-  than it needs to, and one warning is logged. A question never fails on
-  it, but the process keeps the character count until it restarts.
+  copy. If it can't load (no network, Hugging Face unreachable or
+  rate-limiting, a cache the process can't write, or a `RERANK_MODEL` that
+  names no Hugging Face repository, such as a renamed served alias), the
+  cap counts characters instead, which trims more than it needs to. A
+  question never fails on it, and the process tries again: the first
+  `reranked` question 30 s or more after a failed load makes the next
+  attempt, and each further failure in a row doubles that wait, up to
+  5 minutes. Each failed attempt logs a warning that names the error and
+  the wait (the traceback comes with the first one only). The first load
+  that succeeds logs `… the rerank document cap counts tokens again` at
+  INFO, and the tokenizer is then kept until the process ends. The question
+  that makes an attempt waits for it, however long the download takes to
+  fail, while questions arriving meanwhile count characters rather than
+  wait.
 - **tiktoken's `cl100k_base`** ranks file (first token count; if it can't
   download, counting degrades to a chars/4 estimate with a warning — ingest
   never fails on it).
@@ -1261,7 +1271,7 @@ context):
 | `localhost:8081` unreachable | infinity binds a specific interface — `docker compose port infinity-embeddings 8081` |
 | infinity crashes at warmup after GPU/engine changes | torch has no `sm_120` kernels — keep `INFINITY_ENGINE=optimum`; reranker OOM → keep the `32;4` batch cap |
 | A `reranked` question fails after 2 minutes with `no rerank response in 120 s` | infinity's rerank worker has stopped, most likely on a GPU OOM (`Failed to allocate memory for requested buffer` in its logs); the container still reads `healthy` — `docker compose restart infinity-embeddings`, and lower `RERANK_MAX_DOC_TOKENS` if it happens again ([above](#the-reranker-rides-the-embedding-container)) |
-| Logs warn `reranker tokenizer for … unavailable` | The reranker's `tokenizer.json` didn't load, so the rerank cap counts characters and trims more than it needs to — restore network access (or the Hugging Face cache) and restart the process ([above](#first-run-model-downloads)) |
+| Logs warn `reranker tokenizer for … did not load` | The reranker's `tokenizer.json` didn't load, so the rerank cap counts characters and trims more than it needs to. The warning names the error and when the next attempt is (30 s after the first failure, doubling up to 5 min). Restore network access, or write access to the Hugging Face cache, and the next attempt recovers without a restart: an INFO line `… the rerank document cap counts tokens again` confirms it. If every attempt fails with the network fine, check that `RERANK_MODEL` (the served name, `INFINITY_SERVED_MODEL_NAME` in compose) is the reranker's Hugging Face repo id: a renamed alias never loads ([above](#first-run-model-downloads)) |
 | `eval cookbook` stops with `this blurb cache was not written under this run's settings` | `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` or `CONTEXTUALIZE_MAX_TOKENS` is not what the cache file was written under (the error names which) — set it back, or delete the file to regenerate its blurbs ([above](#the-blurb-cache)) |
 | `eval cookbook` stops with `the LLM server serves […], not BASE_MODEL` | Blurbs are missing and llama.cpp has another model loaded — load `BASE_MODEL`, or set it to the model the server has ([above](#the-blurb-cache)) |
 | Config change didn't take effect on ingest | Content hashes unchanged — run `ingest --reingest` (or the GUI's stale-banner action) |
