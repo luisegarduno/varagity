@@ -4,13 +4,15 @@ The table is pinned the way ``test_config.py`` pins the registry
 vocabularies: its keys, the six, the views derived from it, and what each of
 today's rows is wired to. ``measure_strategies`` is then driven by scripted
 rows, a recording ingest and a hand-advanced clock, so its timeline and
-every ``seconds`` it reports are exact. Last, ``run_matrix`` runs the real
-table end to end over faked stores and model clients: the live run needs
-Docker and the GPU services, so this is the one place the whole runner
-executes without them.
+every ``seconds`` it reports are exact. The rerank cap a run records
+(``RerankCapWatch``) is read on scripted units. Last, ``run_matrix`` runs
+the real table end to end over faked stores and model clients: the live run
+needs Docker and the GPU services, so this is the one place the whole
+runner executes without them.
 """
 
 import json
+import logging
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,13 +28,14 @@ from tests.unit.test_hyde import PASSAGE_VECTOR, QUERY_VECTOR, FakeEmbeddings, F
 from tests.unit.test_reranked import FakeRerank
 from tests.unit.test_retrieval import FakeBM25, FakeStore
 from varagity.chunking import CHUNKER_REGISTRY
-from varagity.config import get_settings
+from varagity.config import Settings, get_settings
 from varagity.eval import evaluate
 from varagity.eval.containers import EphemeralStores
 from varagity.eval.evaluate import (
     K_VALUES,
     PINNED_EVAL_SETTINGS,
     SWEEP_RETRIEVAL_CONFIGS,
+    RerankCapWatch,
     StrategyRun,
     measure_strategies,
     pinned_eval_settings,
@@ -223,6 +226,26 @@ class FakeServices:
             rerank=self.rerank,  # type: ignore[arg-type]
             llm=self.llm,  # type: ignore[arg-type]
         )
+
+
+class ScriptedCapUnit:
+    """Stands in for ``rerank_cap_unit``: answers from a script, noting each reading.
+
+    ``reranks_before`` holds, per reading, how many rerank calls ``rerank``
+    had taken by then, so a test can place the readings around the rerank
+    rows. Reading past the end of the script fails the test.
+    """
+
+    def __init__(self, rerank: FakeRerank, answers: Sequence[str]) -> None:
+        self._rerank = rerank
+        self._answers = list(answers)
+        self.reranks_before: list[int] = []
+
+    def __call__(self) -> str:
+        reading = len(self.reranks_before)
+        assert reading < len(self._answers), "the cap's unit was read once too often"
+        self.reranks_before.append(len(self._rerank.calls))
+        return self._answers[reading]
 
 
 def fake_services(chunks: list[RetrievedChunk]) -> FakeServices:
@@ -595,6 +618,83 @@ class TestMeasureStrategies:
         assert harness.timeline == []
 
 
+# ── the rerank cap a run records ─────────────────────────────────────────
+
+
+def _evaluate_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == evaluate.logger.name]
+
+
+@pytest.mark.usefixtures("settings_env")
+class TestRerankCapWatch:
+    def test_the_evals_pin_the_cap_at_its_shipped_default(self) -> None:
+        assert PINNED_EVAL_SETTINGS["RERANK_MAX_DOC_TOKENS"] == "768"
+        assert Settings.model_fields["RERANK_MAX_DOC_TOKENS"].default == 768
+
+    def test_the_cap_is_the_pinned_one_whatever_the_host_sets(
+        self, settings_env: Callable[..., None]
+    ) -> None:
+        """As after a reranker OOM: the host's cap is lowered, the eval's is not."""
+        settings_env(RERANK_MAX_DOC_TOKENS=256)
+
+        watch = RerankCapWatch.start()
+
+        assert watch.max_doc_tokens == 768
+        assert get_settings().RERANK_MAX_DOC_TOKENS == 256  # the pins are lifted again
+
+    def test_a_changed_pin_is_the_cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(PINNED_EVAL_SETTINGS, "RERANK_MAX_DOC_TOKENS", "512")
+
+        assert RerankCapWatch.start().max_doc_tokens == 512
+
+    @pytest.mark.parametrize(
+        ("at_start", "at_end", "recorded"),
+        [
+            ("tokens", "tokens", "tokens"),
+            ("chars", "chars", "chars"),
+            # The reranker's tokenizer loaded partway through the run.
+            ("chars", "tokens", "mixed"),
+            # A loaded tokenizer is kept, so this can't happen; still, two
+            # readings that disagree vouch for neither unit.
+            ("tokens", "chars", "mixed"),
+        ],
+    )
+    def test_two_readings_that_agree_are_recorded_and_two_that_dont_are_mixed(
+        self, monkeypatch: pytest.MonkeyPatch, at_start: str, at_end: str, recorded: str
+    ) -> None:
+        readings = iter([at_start, at_end])
+        monkeypatch.setattr(evaluate, "rerank_cap_unit", lambda: next(readings))
+
+        watch = RerankCapWatch.start()  # the first reading, and only that one
+
+        assert watch.counted_in_at_start == at_start
+        assert watch.finish() == {"rerank_max_doc_tokens": 768, "rerank_cap_counted_in": recorded}
+
+    def test_a_start_on_characters_warns_that_the_rerank_rows_count_characters(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """No test loads the reranker's tokenizer, so here the cap counts characters."""
+        with caplog.at_level(logging.WARNING, logger=evaluate.logger.name):
+            watch = RerankCapWatch.start()
+
+        assert watch.counted_in_at_start == "chars"
+        [warning] = _evaluate_logs(caplog)
+        assert warning.levelno == logging.WARNING
+        assert warning.getMessage().startswith(
+            "the reranker's tokenizer is not loaded, so the rerank rows are being measured "
+            "with a 768-character document cap instead of a 768-token one."
+        )
+
+    @pytest.mark.usefixtures("word_tokenizer")
+    def test_a_run_on_tokens_says_nothing(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.DEBUG, logger=evaluate.logger.name):
+            watch = RerankCapWatch.start()
+            fields = watch.finish()
+
+        assert fields == {"rerank_max_doc_tokens": 768, "rerank_cap_counted_in": "tokens"}
+        assert _evaluate_logs(caplog) == []
+
+
 # ── run_matrix, over fakes ───────────────────────────────────────────────
 
 # (file, its text, the golden fact in it, the question the fact answers)
@@ -616,21 +716,32 @@ CORPUS = (
 
 @dataclass
 class MatrixRun:
-    """One ``run_matrix`` call over fakes, and what it touched."""
+    """One ``run_matrix`` call over fakes, and what it touched.
+
+    ``cap_readings`` holds the rerank calls made before each scripted
+    reading of the cap's unit (``ScriptedCapUnit.reranks_before``).
+    """
 
     document: dict[str, Any]
     services: FakeServices
     ingests: list[dict[str, Any]]
+    cap_readings: list[int]
 
 
 def run_fake_matrix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, failed: int = 0
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    failed: int = 0,
+    cap_units: Sequence[str] = (),
 ) -> MatrixRun:
     """Run the real matrix over a two-file corpus with every service faked.
 
     Each file is one chunk, and every search returns both chunks, so every
     strategy finds every golden chunk: what the tests read is the shape of
-    the run, not its scores.
+    the run, not its scores. ``cap_units`` scripts what the rerank cap
+    counts in at each reading; without it the real reading runs, on
+    whatever tokenizer the test set up.
     """
     corpus = tmp_path / "corpus"
     corpus.mkdir()
@@ -657,6 +768,9 @@ def run_fake_matrix(
     golden_path.write_text("".join(json.dumps(entry) + "\n" for entry in golden), encoding="utf-8")
 
     services = fake_services(chunks)
+    cap_unit = ScriptedCapUnit(services.rerank, cap_units)
+    if cap_units:
+        monkeypatch.setattr(evaluate, "rerank_cap_unit", cap_unit)
     ingests: list[dict[str, Any]] = []
 
     def fake_ingest(docs_path: str, **kwargs: Any) -> IngestSummary:
@@ -692,7 +806,12 @@ def run_fake_matrix(
         ingest=fake_ingest,
         verbose=0,
     )
-    return MatrixRun(document=document, services=services, ingests=ingests)
+    return MatrixRun(
+        document=document,
+        services=services,
+        ingests=ingests,
+        cap_readings=cap_unit.reranks_before,
+    )
 
 
 @pytest.mark.usefixtures("settings_env")
@@ -802,6 +921,49 @@ class TestRunMatrix:
                 ), (chunker, row.key)
                 assert isinstance(entry["seconds"], float) and entry["seconds"] >= 0
                 assert entry["recall"] == {str(k): 1.0 for k in K_VALUES}
+
+    def test_the_document_records_the_pinned_cap_and_what_it_counted_in(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = run_fake_matrix(tmp_path, monkeypatch).document
+
+        # No test loads the reranker's tokenizer, so the cap counted characters.
+        assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (
+            768,
+            "chars",
+        )
+        assert document["pinned_settings"]["RERANK_MAX_DOC_TOKENS"] == "768"
+
+    @pytest.mark.usefixtures("word_tokenizer")
+    def test_every_rerank_row_judges_whole_documents_whatever_the_host_cap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings_env: Callable[..., None]
+    ) -> None:
+        """A host cap lowered after an OOM would cut each document here to three words."""
+        settings_env(RERANK_MAX_DOC_TOKENS=3)  # words, under this tokenizer
+
+        run = run_fake_matrix(tmp_path, monkeypatch)
+
+        judged = {text for _, documents in run.services.rerank.calls for text in documents}
+        # Each chunk whole: alone (the content-only rows), and with its blurb.
+        assert judged == {text for _, text, _, _ in CORPUS} | {
+            f"{text}\n\nContext: From {name}." for name, text, _, _ in CORPUS
+        }
+        assert (run.document["rerank_max_doc_tokens"], run.document["rerank_cap_counted_in"]) == (
+            768,
+            "tokens",
+        )
+
+    def test_a_cap_unit_that_changes_mid_run_is_recorded_as_mixed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The reranker's tokenizer loaded partway through, so some rows counted characters."""
+        run = run_fake_matrix(tmp_path, monkeypatch, cap_units=("chars", "tokens"))
+
+        assert run.document["rerank_cap_counted_in"] == "mixed"
+        # One reading before the first rerank row, one after the last (the sweep's).
+        reranks = len(run.services.rerank.calls)
+        assert reranks > 0
+        assert run.cap_readings == [0, reranks]
 
     def test_only_the_matrix_hyde_rows_ask_the_llm(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

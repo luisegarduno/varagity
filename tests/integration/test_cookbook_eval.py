@@ -225,7 +225,6 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
         LLM_TEMPERATURE=0.6,
         LLM_CONTEXT_TOKENS=16384,
         CONTEXTUALIZE_MAX_TOKENS=2048,
-        RERANK_MAX_DOC_TOKENS=768,
     )
     cookbook_dir = tmp_path / "cookbook"
     cookbook_dir.mkdir()
@@ -379,7 +378,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
         "content_only_better": 0,
         "tied": len(QUESTIONS),
     }
-    # No test loads the reranker's tokenizer, so the cap counted characters.
+    # The eval's pinned cap, in characters: no test loads the reranker's tokenizer.
     assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (768, "chars")
     assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
 
