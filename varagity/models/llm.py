@@ -9,7 +9,9 @@ on the streaming path (spec_v2 §4.3), classify them delta-by-delta with
 
 The served model's own tokenizer is reachable too, through llama.cpp's
 non-OpenAI ``/tokenize`` route (:meth:`LLMClient.count_served_tokens`) — for
-the callers whose *content* has to fit the window exactly.
+the callers whose *content* has to fit the window exactly. And
+:meth:`LLMClient.served_models` asks the server which model it has loaded,
+for the callers that record which model wrote something.
 """
 
 import logging
@@ -473,6 +475,31 @@ class LLMClient:
             )
             return None
         return len(tokens)
+
+    @retry(
+        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
+        wait=wait_exponential(multiplier=0.5, max=10),
+        stop=stop_after_attempt(4),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+    def served_models(self) -> list[str]:
+        """List the model ids the server reports at ``GET /v1/models``.
+
+        The ``model`` field of a chat request is provenance, not routing:
+        llama.cpp answers with whatever it has loaded and echoes the field
+        back. This is how a caller learns what that is. llama.cpp serves
+        one model and reports the path it was started with (``-m``) as the
+        model's id, unless ``--alias`` renames it. Transient failures retry
+        like the chat calls.
+
+        Returns:
+            The ids, in the server's order.
+
+        Raises:
+            openai.APIError: If the request still fails after retries.
+        """
+        return [model.id for model in self._client.models.list().data]
 
     @retry(
         retry=retry_if_exception(_is_retryable_http),

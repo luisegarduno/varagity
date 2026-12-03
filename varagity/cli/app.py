@@ -132,8 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Ingest the vendored cookbook dataset (data/eval/cookbook), which arrives "
         "already chunked, into ephemeral stores and score retrieval against its answer key: "
         "recall@k / pass@k for the strategy table's rows that call no LLM per question, on "
-        "the non-contextual index (the chunks as they are). Needs Docker, the embeddings "
-        "service and the reranker; no LLM is called.",
+        "the non-contextual index (the chunks as they are) and the contextual one (each "
+        "chunk with its LLM-written blurb). The blurbs are generated once and kept in "
+        "data/eval/cookbook/blurbs, one file per LLM and prompt: the first run with a model "
+        "generates them all (hours), an interrupted run resumes, and a later run calls no "
+        "LLM. Needs Docker, the embeddings service and the reranker, and the LLM while "
+        "blurbs are missing.",
     )
     _add_verbose_option(eval_cookbook, default=argparse.SUPPRESS)
     eval_ocr = eval_targets.add_parser(
@@ -531,7 +535,20 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
 
 
 def _show_cookbook_results(results: dict[str, Any]) -> None:
-    """Render the cookbook retrieval eval: the configs table, then the results path.
+    """Render the cookbook retrieval eval: the configs table and three notes.
+
+    Under the table, in this order:
+
+    1. which LLM wrote the blurbs, and how many this run reused and
+       generated;
+    2. the two rerank inputs of the contextual index compared question by
+       question: on how many questions each one has the higher recall;
+    3. how many rerank documents are over the length cap, with and without
+       their blurbs, in the unit the cap counted in.
+
+    Every number is the document's own. A note whose fields the document
+    lacks is left out, so a file from before the contextual index renders
+    as its table alone. The results path comes last.
 
     Args:
         results: The :func:`varagity.eval.cookbook.run_cookbook_eval`
@@ -541,6 +558,34 @@ def _show_cookbook_results(results: dict[str, Any]) -> None:
         results,
         f"Cookbook retrieval — {results['n_queries']} queries, {results['chunks_ingested']} chunks",
     )
+    blurbs = results.get("blurbs")
+    if blurbs is not None:
+        # Printed as it is spelled: a model's file name may hold square
+        # brackets, which are console markup, or a `:name:` emoji code.
+        console.print(
+            f" Blurbs: {results['chat_model']} · {blurbs['reused']} cached, "
+            f"{blurbs['generated']} generated",
+            markup=False,
+            emoji=False,
+        )
+    rerank_input = results.get("rerank_input")
+    if rerank_input is not None:
+        console.print(
+            f" Rerank input, contextual hybrid + rerank, recall@{rerank_input['k']} per question:"
+        )
+        console.print(
+            f"   content + blurb better on {rerank_input['content_and_blurb_better']} · "
+            f"content only better on {rerank_input['content_only_better']} · the rest tied"
+        )
+    over_cap = results.get("rerank_docs_over_cap")
+    if over_cap is not None:
+        unit = "token" if results["rerank_cap_counted_in"] == "tokens" else "character"
+        chunks = results["dataset"]["chunks"]
+        console.print(
+            f" Rerank documents over the {results['rerank_max_doc_tokens']}-{unit} cap: "
+            f"content + blurb {over_cap['content_and_blurb']} of {chunks} · "
+            f"content only {over_cap['content_only']} of {chunks}"
+        )
     console.print(f"Results written to [bold]{results['results_path']}[/]")
 
 

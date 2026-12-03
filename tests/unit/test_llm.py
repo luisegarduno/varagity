@@ -27,6 +27,7 @@ from varagity.tokens import count_tokens
 
 BASE_URL = "http://fake-llamacpp/v1"
 ENDPOINT = f"{BASE_URL}/chat/completions"
+MODELS = f"{BASE_URL}/models"
 # llama.cpp's own route lives at the server root, not under /v1.
 TOKENIZE = "http://fake-llamacpp/tokenize"
 
@@ -104,6 +105,7 @@ def no_retry_wait() -> Iterator[None]:
         LLMClient._create.retry,  # type: ignore[attr-defined]
         LLMClient._create_stream.retry,  # type: ignore[attr-defined]
         LLMClient._post_tokenize.retry,  # type: ignore[attr-defined]
+        LLMClient.served_models.retry,  # type: ignore[attr-defined]
     ]
     originals = [retrying.wait for retrying in retryings]
     for retrying in retryings:
@@ -290,6 +292,83 @@ class TestCountServedTokens:
     def test_unexpected_body_answers_none(self, response: httpx.Response) -> None:
         respx.post(TOKENIZE).mock(return_value=response)
         assert _client().count_served_tokens("x") is None
+
+
+def _model_list(*model_ids: str) -> httpx.Response:
+    """llama.cpp's ``/v1/models`` body: the OpenAI list, and what it adds around it."""
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": [
+                {
+                    "id": model_id,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "llamacpp",
+                    "meta": {"n_ctx_train": 32768},
+                }
+                for model_id in model_ids
+            ],
+            # The Ollama-style twin of `data`, which the SDK ignores.
+            "models": [{"name": model_id, "model": model_id} for model_id in model_ids],
+        },
+    )
+
+
+class TestServedModels:
+    """``GET /v1/models``: what the server has loaded, whatever a request's ``model`` says."""
+
+    @respx.mock
+    def test_returns_the_id_the_server_reports_not_the_clients_model(self) -> None:
+        route = respx.get(MODELS).mock(return_value=_model_list("/models/another-model.gguf"))
+
+        client = _client(api_key="secret-token")
+
+        assert client.served_models() == ["/models/another-model.gguf"]
+        assert client.model == "test-model.gguf"
+        assert route.calls[0].request.headers["authorization"] == "Bearer secret-token"
+
+    @respx.mock
+    def test_several_ids_come_back_in_the_servers_order(self) -> None:
+        respx.get(MODELS).mock(return_value=_model_list("/models/b.gguf", "/models/a.gguf"))
+        assert _client().served_models() == ["/models/b.gguf", "/models/a.gguf"]
+
+    @respx.mock
+    def test_a_server_with_nothing_loaded_reports_no_ids(self) -> None:
+        respx.get(MODELS).mock(return_value=_model_list())
+        assert _client().served_models() == []
+
+    @respx.mock
+    def test_transient_failure_is_retried(self, no_retry_wait: None) -> None:
+        route = respx.get(MODELS)
+        route.side_effect = [
+            httpx.Response(503, json={"error": {"message": "Loading model"}}),
+            _model_list("/models/test-model.gguf"),
+        ]
+        assert _client().served_models() == ["/models/test-model.gguf"]
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_retry_exhaustion_reraises(self, no_retry_wait: None) -> None:
+        route = respx.get(MODELS).mock(return_value=httpx.Response(500, json={"error": "x"}))
+        with pytest.raises(openai.InternalServerError):
+            _client().served_models()
+        assert route.call_count == 4  # stop_after_attempt(4)
+
+    @respx.mock
+    def test_an_unreachable_server_raises_after_the_retries(self, no_retry_wait: None) -> None:
+        route = respx.get(MODELS).mock(side_effect=httpx.ConnectError("refused"))
+        with pytest.raises(openai.APIConnectionError):
+            _client().served_models()
+        assert route.call_count == 4
+
+    @respx.mock
+    def test_auth_errors_are_not_retried(self, no_retry_wait: None) -> None:
+        route = respx.get(MODELS).mock(return_value=httpx.Response(401, json={"error": "bad key"}))
+        with pytest.raises(openai.AuthenticationError):
+            _client().served_models()
+        assert route.call_count == 1
 
 
 class TestVerbose:

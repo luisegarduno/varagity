@@ -22,6 +22,10 @@
 # engine's self-stored working directory (spec_graphrag §12)
 /data/eval/graph/
 
+# `eval cookbook`'s blurb cache: one file per LLM and prompt, hours of
+# generation each (the vendored dataset beside it IS tracked)
+/data/eval/cookbook/blurbs/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

@@ -27,17 +27,26 @@ from tests.unit.test_backup_rag import FakeRebuildBM25, FakeRestoreStore, rezip
 from tests.unit.test_backup_rag import FakeStore as FakeCorpusStore
 from tests.unit.test_backup_rag import chunk as backup_chunk
 from tests.unit.test_backup_rag import document as backup_document
-from tests.unit.test_eval_cookbook import three_documents, write_corpus
+from tests.unit.test_eval_cookbook import (
+    ALL_CHUNKS,
+    BASE_MODEL,
+    SituatingLLM,
+    blurb_cache,
+    blurbs_for,
+    three_documents,
+    write_corpus,
+)
 from tests.unit.test_graph_service import FAKE_FORMAT, FakeEngine
 from tests.unit.test_loader import FakeBM25, FakeEmbeddings, FakeStore
 from varagity.chat import PreparedQuery, Turn
 from varagity.eval.containers import EphemeralStores
-from varagity.eval.cookbook import ingest_prechunked, load_cookbook_corpus
+from varagity.eval.cookbook import fill_blurb_cache, ingest_prechunked, load_cookbook_corpus
 from varagity.graph.base import GRAPH_ENGINE_REGISTRY
 from varagity.graph.records import BuildReport
 from varagity.graph.service import GraphService
 from varagity.ingest.loader import IngestStages
 from varagity.pipeline import ingest_flow, query_flow
+from varagity.pipeline.eval_flow import fill_document_blurbs_task
 from varagity.pipeline.ingest_flow import (
     chunk_document_task,
     contextualize_chunks_task,
@@ -509,10 +518,14 @@ class TestEvalFlows:
         assert captured["ingest"] is ingest_flow  # eval ingests are tracked subflows
         assert captured["verbose"] == 0
 
-    def test_cookbook_eval_flow_passes_the_tracked_stages(
+    def test_cookbook_eval_flow_passes_the_tracked_stages_and_the_tracked_fill(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Its dataset is already chunked: no ingest flow to pass, so the stages go instead."""
+        """Its dataset is already chunked: no ingest flow to pass, so the stages go instead.
+
+        The per-document blurb fill goes with them, as the task defined
+        beside the flow.
+        """
         eval_flow_module = importlib.import_module("varagity.pipeline.eval_flow")
         from varagity.pipeline import cookbook_eval_flow
 
@@ -526,9 +539,83 @@ class TestEvalFlows:
         result = cookbook_eval_flow(verbose=2)
 
         assert result == {"kind": "cookbook_retrieval"}
-        assert set(captured) == {"stages", "verbose"}
+        assert set(captured) == {"stages", "fill_document", "verbose"}
         assert captured["stages"] is ingest_flow_module.TASK_STAGES
+        assert captured["fill_document"] is fill_document_blurbs_task
         assert captured["verbose"] == 2
+
+    def test_the_blurb_fill_task_is_retried_like_a_model_task_and_never_cached(self) -> None:
+        assert fill_document_blurbs_task.name == "fill_document_blurbs"
+        assert fill_document_blurbs_task.retries == 2
+        assert fill_document_blurbs_task.retry_delay_seconds == [2, 4]  # exponential
+        assert fill_document_blurbs_task.cache_policy is NO_CACHE
+
+    def test_a_cookbook_fill_tracks_each_document_and_a_retry_resumes_it(
+        self, settings_env: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each document's fill is a task run, and its retry starts where the failure left it.
+
+        The server goes away once, on the second chunk of the first
+        document. The task's retry delays are zeroed via ``with_options``
+        (the real backoff is asserted above); the retry itself runs for
+        real, and generates only the chunk the failed attempt did not write.
+        """
+        eval_flow_module = importlib.import_module("varagity.pipeline.eval_flow")
+        from varagity.pipeline import cookbook_eval_flow
+
+        settings_env(
+            BASE_MODEL=BASE_MODEL,
+            LLM_TEMPERATURE=0.6,
+            LLM_CONTEXT_TOKENS=16384,
+            CONTEXTUALIZE_MAX_TOKENS=2048,
+        )
+        dataset = load_cookbook_corpus(write_corpus(tmp_path, three_documents()))
+        cache = blurb_cache(tmp_path / "blurbs")
+
+        class RestartingLLM(SituatingLLM):
+            failures = 0
+
+            def generate(self, messages: Sequence[dict[str, str]], **keywords: Any) -> str:
+                if len(self.asked) == 1 and not self.failures:
+                    self.failures += 1
+                    raise RuntimeError("llama.cpp restarting")
+                return super().generate(messages, **keywords)
+
+        llm = RestartingLLM(dataset)
+
+        def fill_only(
+            *, stages: IngestStages, fill_document: Callable[..., int], verbose: int
+        ) -> dict[str, Any]:
+            # The runner's fill step, without its containers and its measurements.
+            done = fill_blurb_cache(
+                dataset,
+                cache,
+                llm,  # type: ignore[arg-type]
+                fill_document=fill_document,
+                verbose=verbose,
+            )
+            return dataclasses.asdict(done)
+
+        monkeypatch.setattr(eval_flow_module, "run_cookbook_eval", fill_only)
+        monkeypatch.setattr(
+            eval_flow_module,
+            "fill_document_blurbs_task",
+            fill_document_blurbs_task.with_options(retry_delay_seconds=0),
+        )
+        state = cookbook_eval_flow(verbose=0, return_state=True)
+
+        assert state.is_completed()
+        filled = state.result()
+        assert (filled["reused"], filled["generated"], filled["empty"]) == (0, 5, 0)
+        # The failed attempt had written doc_1's first blurb, and the retry
+        # did not ask for it again: every chunk was generated exactly once.
+        assert llm.failures == 1
+        assert llm.asked == ALL_CHUNKS
+        assert cache.blurbs() == blurbs_for(dataset)
+        assert blurb_cache(tmp_path / "blurbs").load() == blurbs_for(dataset)
+        # One task run per document: a retry is the same run's second attempt.
+        names = _task_run_names(state.state_details.flow_run_id)
+        assert names == ["fill_document_blurbs"] * 3
 
     def test_a_cookbook_ingest_tracks_each_documents_embed_and_store(
         self, pinned_settings: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -546,7 +633,9 @@ class TestEvalFlows:
             es_url="",
         )
 
-        def ingest_only(*, stages: IngestStages, verbose: int) -> dict[str, int]:
+        def ingest_only(
+            *, stages: IngestStages, fill_document: Callable[..., int], verbose: int
+        ) -> dict[str, int]:
             # The runner's ingest step, without its containers and model services.
             written = ingest_prechunked(
                 dataset,

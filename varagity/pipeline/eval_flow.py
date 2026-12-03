@@ -17,23 +17,70 @@ down. Its dataset is already chunked, so it has no ingest flow to hand
 over; it takes the ingest's task-wrapped stages
 (:data:`~varagity.pipeline.ingest_flow.TASK_STAGES`) instead, and each
 document's embed and store calls are task runs of the eval flow run itself.
+So is each document's blurb fill, through
+:func:`fill_document_blurbs_task`, the one task defined here.
 
 Like the other flows, parameter validation is off (duck-typed internals)
 and the measurement work carries no Prefect-level retries: an unreachable
 GPU service or Docker daemon should fail the run loudly, not back off —
-the clients already retry transient HTTP failures internally.
+the clients already retry transient HTTP failures internally. The
+cookbook's blurb fill is generation, not measurement, and it does carry
+retries, like the ingest's model tasks. A fill takes hours, and a retry
+loses none of it, because it starts at the first chunk the cache file
+still lacks.
 """
 
 from collections.abc import Sequence
 from typing import Any
 
-from prefect import flow
+from prefect import flow, task
+from prefect.cache_policies import NO_CACHE
+from prefect.logging import get_run_logger
+from prefect.tasks import exponential_backoff
 
-from varagity.eval.cookbook import run_cookbook_eval
+from varagity.eval.blurbs import BlurbCache
+from varagity.eval.cookbook import CookbookDocument, fill_document_blurbs, run_cookbook_eval
 from varagity.eval.evaluate import run_chat_eval, run_matrix
 from varagity.eval.graph_eval import run_graph_eval
 from varagity.eval.ocr_benchmark import run_ocr_benchmark
+from varagity.models.llm import LLMClient
 from varagity.pipeline.ingest_flow import TASK_STAGES, ingest_flow
+
+
+@task(
+    name="fill_document_blurbs",
+    retries=2,
+    retry_delay_seconds=exponential_backoff(backoff_factor=2),
+    cache_policy=NO_CACHE,
+)
+def fill_document_blurbs_task(
+    document: CookbookDocument,
+    cache: BlurbCache,
+    llm: LLMClient,
+    *,
+    verbose: int | None = None,
+) -> int:
+    """Task wrapper over one cookbook document's blurb fill.
+
+    Retried like the ingest's model tasks, as a second layer over the LLM
+    client's own retries: it re-runs the document after the client has
+    given up, as when llama.cpp restarts in the middle of a fill. Every
+    blurb is in the cache file as soon as it is generated, so the retry
+    generates only what is still missing.
+
+    Args:
+        document: The document to fill.
+        cache: The blurb cache to read and append to.
+        llm: The chat client that writes the blurbs.
+        verbose: Console verbosity (0–2); defaults to
+            ``settings.DEFAULT_VERBOSE``.
+
+    Returns:
+        The number of blurbs this attempt generated.
+    """
+    generated = fill_document_blurbs(document, cache, llm, verbose=verbose)
+    get_run_logger().info("situated %d chunk(s) of %s", generated, document.label)
+    return generated
 
 
 @flow(name="eval-matrix", validate_parameters=False)
@@ -70,6 +117,10 @@ def chat_eval_flow(verbose: int | None = None) -> dict[str, Any]:
 def cookbook_eval_flow(verbose: int | None = None) -> dict[str, Any]:
     """Run the cookbook retrieval eval as a tracked flow run.
 
+    Each document that still needs blurbs is a ``fill_document_blurbs``
+    task run, and each document's embed and store, on each index, an
+    ``embed_chunks`` and a ``store_chunks`` one.
+
     Args:
         verbose: Console verbosity (0–2); defaults to
             ``settings.DEFAULT_VERBOSE``.
@@ -78,7 +129,9 @@ def cookbook_eval_flow(verbose: int | None = None) -> dict[str, Any]:
         The results document (see
         :func:`varagity.eval.cookbook.run_cookbook_eval`).
     """
-    return run_cookbook_eval(stages=TASK_STAGES, verbose=verbose)
+    return run_cookbook_eval(
+        stages=TASK_STAGES, fill_document=fill_document_blurbs_task, verbose=verbose
+    )
 
 
 @flow(name="eval-graph", validate_parameters=False)
