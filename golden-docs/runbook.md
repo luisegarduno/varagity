@@ -141,6 +141,7 @@ uv run main.py ingest --reingest   # delete + re-process every discovered doc
 uv run main.py chat                # ingest, then the Q&A loop (the default)
 uv run main.py -v 2 chat           # verbose: full chunk/retrieval panels
 uv run --group eval main.py eval       # retrieval matrix (the strategy table) + chunker sweep
+uv run --group eval main.py eval cookbook  # the same table on Anthropic's cookbook dataset — see below
 uv run --group eval main.py eval ocr   # OCR engine benchmark
 uv run --group eval main.py eval chat  # multi-turn chat-engine eval (ADR-011)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017) — see below
@@ -583,6 +584,122 @@ unchanged, and check the workdir sidecars. The marker keeps its bake-off
 name but now just means "runs the real engine against the live GPU
 services". `--no-cov` because any `-m` run trips the repo-wide coverage
 floor.
+
+## The cookbook eval (`eval cookbook`)
+
+`eval cookbook` measures the
+[strategy table](pipelines.md#the-strategy-table) on the evaluation dataset
+of Anthropic's Contextual Retrieval cookbook (737 chunks, 248 questions),
+vendored under `data/eval/cookbook/`. [Pipelines](pipelines.md#the-cookbook-eval)
+describes what the run does. This section covers running it and looking
+after its blurb cache.
+
+It runs from the host only: neither image carries the dataset. Pass the
+usual endpoint overrides
+([Host-vs-container `.env` usage](#host-vs-container-env-usage)):
+
+```bash
+BASE_MODEL_API_URL=http://localhost:8080/v1 \
+POSTGRES_HOST=localhost \
+ELASTICSEARCH_URL=http://localhost:9200 \
+PREFECT_API_URL=http://localhost:4200/api \
+EMBEDDING_API_URL="http://$(docker compose port infinity-embeddings 8081)/v1" \
+RERANK_API_URL="http://$(docker compose port infinity-embeddings 8081)/v1" \
+DOCS_PATH=./docs \
+uv run --group eval main.py eval cookbook
+```
+
+- **Needs Docker, infinity and Prefect; llama.cpp only while blurbs are
+  missing.** The run starts a Postgres and an Elasticsearch container of its
+  own and stops them when it ends, so the compose stores and the live
+  corpus are never touched. Embeddings and the reranker are the live
+  infinity service. A run whose blurb cache is full sends llama.cpp nothing.
+- **The reranker is asked first.** One tiny rerank request goes out before
+  the fill and before any container starts. If the rerank worker has
+  stopped ([below](#the-reranker-rides-the-embedding-container)), the run
+  fails there after one 120 s wait, with no blurb generated.
+- **Artifacts:** the blurb cache under `data/eval/cookbook/blurbs/` and the
+  results at `data/eval/results/<timestamp>-cookbook.json`. Both are
+  gitignored.
+
+**What a run costs.** The first run with a model generates a blurb for each
+of the 737 chunks, one LLM call each. At the 9.9 s per chunk measured on
+2026-11-16 that is about 2 hours. A later run generates nothing, and most of
+its time is the three rerank rows, 248 questions each. The non-contextual
+half alone, with one of those rows, took 6 min 16 s on 2026-12-02 (1.16 s
+per reranked question), so expect about 20 minutes for the whole run.
+
+**Reading the output.** The table has three rows under "non-contextual
+index" and five under "contextual index". Three notes follow it:
+
+| Line | What it says |
+|---|---|
+| `Blurbs: <model> · N cached, M generated` | The LLM whose blurbs built the contextual index, and how many of them this run reused and generated. A second run reads `737 cached, 0 generated` |
+| `Rerank input, contextual hybrid + rerank, recall@10 per question` | The same candidate pool judged as content + blurb and as content alone: on how many questions each input has the higher recall@10 |
+| `Rerank documents over the 768-token cap` | How many of the 737 rerank documents `RERANK_MAX_DOC_TOKENS` cuts, with and without their blurbs. It reads `768-character cap` when the reranker's tokenizer could not load ([below](#first-run-model-downloads)), and the counts are then not comparable with a token-counted run |
+
+The results file holds the same numbers, plus `blurbs.empty`: the chunks
+whose blurb came back empty. Such a chunk is indexed without a blurb, and a
+warning names it during the fill (`<chunk> got an empty blurb`).
+
+### The blurb cache
+
+The blurbs are kept in one file per LLM and prompt:
+
+```text
+data/eval/cookbook/blurbs/<BASE_MODEL>.<first 8 hex digits of the prompt's sha256>.jsonl
+```
+
+Each blurb is appended to the file as soon as it is generated.
+
+- **Interrupting a run is safe.** Stop it during the fill (Ctrl-C) and run
+  it again: it generates only the blurbs the file still lacks. The log
+  counts the documents as it goes
+  (`situating 13 chunk(s) of doc_1 (document 1 of 90)`).
+- **Another model or another prompt starts a new file.** Changing
+  `BASE_MODEL`, or editing the contextualization prompt, leaves the old file
+  where it is, and going back reuses it.
+- **The server must have `BASE_MODEL` loaded.** While blurbs are missing,
+  the run asks llama.cpp which model it serves and stops with
+  `the LLM server serves […], not BASE_MODEL '…'` if it is another one. No
+  blurb is written. Load that model, or set `BASE_MODEL` to the one the
+  server has.
+- **Other generation settings are refused.** The file's first line records
+  `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` and `CONTEXTUALIZE_MAX_TOKENS`. A
+  run under other values stops before any LLM call with
+  `this blurb cache was not written under this run's settings`, naming the
+  file and what differs. Set the value back, or delete the file.
+
+**To regenerate the blurbs**, delete the file. The next run generates all
+737 again:
+
+```bash
+rm data/eval/cookbook/blurbs/<file>.jsonl
+```
+
+To regenerate one chunk's blurb (an empty one, say), delete its line. The
+next run generates that blurb alone and appends it. Don't edit a blurb by
+hand: the results would then report blurbs that no model wrote.
+
+Blurbs are sampled, so a regenerated file holds other words and builds
+another contextual index. Two runs compare like for like only when both
+read the same cache file. Each results file names its own in
+`blurbs.cache`.
+
+**To keep the cache when a worktree goes**, copy it out first. The file is
+ignored by git, so it exists only in the checkout that generated it, and
+`git worktree remove` deletes it without asking: an ignored file does not
+make a worktree dirty. Copy it, with the results that were measured on it,
+into the checkout you keep:
+
+```bash
+keep=/path/to/the/checkout/you/keep
+mkdir -p "$keep/data/eval/cookbook/blurbs" "$keep/data/eval/results"
+cp -i data/eval/cookbook/blurbs/*.jsonl "$keep/data/eval/cookbook/blurbs/"
+cp -i data/eval/results/*-cookbook.json "$keep/data/eval/results/"
+```
+
+A run there finds the file by its name and reuses it.
 
 ## Backups
 
@@ -1145,6 +1262,8 @@ context):
 | infinity crashes at warmup after GPU/engine changes | torch has no `sm_120` kernels — keep `INFINITY_ENGINE=optimum`; reranker OOM → keep the `32;4` batch cap |
 | A `reranked` question fails after 2 minutes with `no rerank response in 120 s` | infinity's rerank worker has stopped, most likely on a GPU OOM (`Failed to allocate memory for requested buffer` in its logs); the container still reads `healthy` — `docker compose restart infinity-embeddings`, and lower `RERANK_MAX_DOC_TOKENS` if it happens again ([above](#the-reranker-rides-the-embedding-container)) |
 | Logs warn `reranker tokenizer for … unavailable` | The reranker's `tokenizer.json` didn't load, so the rerank cap counts characters and trims more than it needs to — restore network access (or the Hugging Face cache) and restart the process ([above](#first-run-model-downloads)) |
+| `eval cookbook` stops with `this blurb cache was not written under this run's settings` | `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` or `CONTEXTUALIZE_MAX_TOKENS` is not what the cache file was written under (the error names which) — set it back, or delete the file to regenerate its blurbs ([above](#the-blurb-cache)) |
+| `eval cookbook` stops with `the LLM server serves […], not BASE_MODEL` | Blurbs are missing and llama.cpp has another model loaded — load `BASE_MODEL`, or set it to the model the server has ([above](#the-blurb-cache)) |
 | Config change didn't take effect on ingest | Content hashes unchanged — run `ingest --reingest` (or the GUI's stale-banner action) |
 | Ingest warns `no served token count — cutting the document preamble…` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The file still ingests, situated in a shorter byte-safe head. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'` |
 | A file fails contextualization with `exceed_context_size_error` (HTTP 400) | The prompt alone overflows `LLM_CONTEXT_TOKENS`. The document preamble is fitted with the served tokenizer, so this means a chunk far past its 2048-token allowance — a token-based `CHUNK_SIZE` set very high; lower it |
