@@ -3,8 +3,14 @@
 The evaluation dataset of Anthropic's Contextual Retrieval cookbook, vendored
 for `main.py eval cookbook` (loaded by `varagity/eval/cookbook.py`). The two
 data files and `LICENSE` are byte-identical copies of the upstream files.
-Nothing in this folder but this README is written here, and none of it is
+Of the tracked files, only this README is written here, and none of them is
 edited by hand.
+
+`eval cookbook` also keeps its blurb cache in this folder, under `blurbs/`:
+one file per LLM and prompt, holding the situating blurb that model wrote for
+each chunk. The subfolder is gitignored. It is one machine's LLM output, not
+part of the dataset, and the runbook (`golden-docs/runbook.md`, "The cookbook
+eval") says how to regenerate it and how to keep it.
 
 ## Source
 

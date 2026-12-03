@@ -946,8 +946,10 @@ out of scope for now; it gets its own set later.
       sweep — the passage depends on the query, not the boundaries.
     - The honest caveat: the 16-chunk fixture corpus saturates (every config
       1.000 at k ≥ 10), so the harness proves the wiring and `reranked ≥ hybrid`;
-      the discriminative verdict waits on the deferred cookbook corpus (737
-      chunks / 248 queries). Siblings: `eval ocr` (CER/WER and pages/s —
+      the discriminative verdict comes from `eval cookbook`, which measures
+      the table's rows that call no LLM per question over the cookbook
+      corpus (737 chunks / 248 queries) and keeps its blurbs between runs.
+      Siblings: `eval ocr` (CER/WER and pages/s —
       [ADR-004](adr/ADR-004-ocr-engine-choice.md)) and `eval chat` (the
       multi-turn harness that decided ADR-011). Results persist as timestamped
       JSON under `data/eval/results/`.

@@ -586,11 +586,15 @@ and a RAG restore run side by side.
 
 ## Evaluation flows
 
-Thin flows (`eval-matrix`, `eval-ocr`, `eval-chat`, `eval-graph`) over the
-spec §16 harness (`varagity/eval/`); each eval ingest is a tracked
-**subflow** with per-stage task runs. All need the live GPU services; all
-but `eval-graph` also need Docker (ephemeral testcontainers stores — the
-graph harness stores nothing in pg or ES).
+Thin flows (`eval-matrix`, `eval-cookbook`, `eval-ocr`, `eval-chat`,
+`eval-graph`) over the spec §16 harness (`varagity/eval/`); each eval ingest
+is a tracked **subflow** with per-stage task runs. `eval-cookbook` is the
+exception: its dataset arrives already chunked, so it has no ingest flow to
+run, and its embed, store and blurb-fill calls are task runs of the eval
+flow run itself. All need the live GPU services (`eval-cookbook` needs the
+LLM only while blurbs are missing); all but `eval-graph` also need Docker
+(ephemeral testcontainers stores — the graph harness stores nothing in pg or
+ES).
 
 - **`eval-matrix`** (`main.py eval`): recall@k / pass@k (k ∈ {5, 10, 20})
   for every row of the [strategy table](#the-strategy-table), on each index
@@ -601,6 +605,13 @@ graph harness stores nothing in pg or ES).
   generation per query per HyDE row), and the reranker are the live GPU
   services (stateless). The live corpus is never touched (ADR-003). The
   chunker sweep follows in the same run.
+- **`eval-cookbook`** (`main.py eval cookbook`): the same table and the same
+  two indexes over a second, larger corpus, the evaluation dataset of
+  Anthropic's Contextual Retrieval cookbook: 737 chunks and 248 questions
+  with a public answer key. It measures the rows that call no LLM per
+  question (the six, plus BM25 and the content-only rerank on the
+  contextual index) in ephemeral stores of its own, and keeps the blurbs it
+  generates between runs. See [The cookbook eval](#the-cookbook-eval).
 - **`eval-ocr`** (`main.py eval ocr`): the OCR engine benchmark behind
   ADR-004 — per engine: CER/WER against the fixtures' known ground truth,
   pages/sec, and (supplementary) retrieval recall on the scanned-doc golden
@@ -636,7 +647,7 @@ graph harness stores nothing in pg or ES).
 
 ### The strategy table
 
-What `eval-matrix` measures is declared once, in
+What `eval-matrix` and `eval-cookbook` measure is declared once, in
 `varagity/eval/strategies.py`: every retrieval strategy, and the two indexes
 of the eval's chunks. The `noncontextual` index holds the chunks as they
 are; the `contextual` index holds each chunk with its LLM blurb. A
@@ -664,6 +675,8 @@ are; the `contextual` index holds each chunk with its LLM blurb. A
   strategy is one row in the table and no other edit.
 - **The chunker sweep takes its rows from the table too**: the contextual
   rows with no LLM call per question.
+- **So does `eval-cookbook`**: every row with no LLM call per question, on
+  each index the row lists, through the same loop.
 
 How `eval-matrix` covers both indexes with two ingests into the same
 throwaway stores — and where the chunker sweep rides:
@@ -729,9 +742,119 @@ the strategy table still renders — by raw key, with a dash for the time.
     At 16 chunks, k ≤ 20 ≥ corpus size, so every config scores 1.000 at
     k ∈ {10, 20} — the harness is proven, but the numbers only become a
     quality signal on a larger corpus (the ladder's honest deliverable is
-    `reranked ≥ hybrid`, which holds). The planned follow-up is the Anthropic
-    cookbook dataset (737 chunks / 248 queries), which needs a pre-chunked
-    ingest path and a second golden loader (deferred — spec_v2 §5.5, §15).
+    `reranked ≥ hybrid`, which holds). `eval cookbook` is the run on a
+    larger corpus: the table's rows that call no LLM per question, over
+    737 chunks and 248 questions ([below](#the-cookbook-eval)).
+
+### The cookbook eval
+
+`eval-cookbook` (`varagity/eval/cookbook.py`) runs the strategy table on the
+evaluation dataset of Anthropic's Contextual Retrieval cookbook, vendored
+byte-identical under `data/eval/cookbook/` (its `README.md` records the
+source commit, the checksums and the licenses):
+
+- `codebase_chunks.json` holds 90 source files from nine open-source
+  projects, **already split into 737 chunks**.
+- `evaluation_set.jsonl` holds 248 questions, each with the chunks that
+  answer it: the answer key.
+
+The deepest cut, the top 20, is a small part of a 737-chunk store, while
+the whole fixtures corpus fits inside it. How to run the eval, and how to
+keep or regenerate its blurbs, is in the
+[runbook](runbook.md#the-cookbook-eval-eval-cookbook).
+
+**Identity.** A document's `doc_id` is the production recipe
+(`derive_doc_id`) over the dataset's own document uuid and the hash of its
+text, and a chunk's id is `{doc_id}::{index}` with the dataset's
+per-document chunk index. The answer key names its golden chunks by that
+same pair, so it resolves to `chunk_id`s from the two files alone, with no
+store round-trip.
+
+**Ingest.** The chunks go in as they are. `ingest_prechunked` replaces
+production's discover, parse and chunk stages with the dataset's own chunks
+and keeps the rest of the per-file recipe: the record builder, the delete
+order of a reingest, and the embed and store stages, called through the
+ingest flow's task-wrapped stages (`TASK_STAGES`). One failing document
+fails the whole ingest, because a score over a partial index would
+under-report.
+
+**The blurb cache.** The contextual index needs a situating blurb for every
+chunk: 737 LLM generations, and sampled, so no two fills write the same
+words. They are generated once and kept in
+`data/eval/cookbook/blurbs/<BASE_MODEL>.<prompt-sha8>.jsonl` (gitignored).
+There is one append-only file per LLM and prompt, so a new model or a new
+prompt starts a new file beside the old one. The first line is a header,
+and every later line is one chunk's blurb:
+
+```json
+{"header": {"llm": "…", "prompt_sha256": "…", "dataset_commit": "ed9b068", "temperature": 0.6, "llm_context_tokens": 16384, "contextualize_max_tokens": 2048}}
+{"doc_uuid": "…", "index": 0, "chunk_sha256": "…", "blurb": "…"}
+```
+
+- **The fill** (`fill_blurb_cache`) generates what the file lacks, with
+  production's own `fit_document_preamble` (once per document) and
+  `situate_context` (once per chunk). Each blurb is on disk as soon as it
+  exists, so an interrupted run resumes where it stopped, and a run whose
+  cache is full calls no LLM.
+- **One task run per document.** Each document with a missing blurb is a
+  `fill_document_blurbs` task run. It carries retries (`retries=2` with
+  exponential backoff, like the ingest's model tasks), and a retry loses
+  nothing: it starts at the first chunk the file still lacks.
+- **The served-model check.** Before the first generation,
+  `check_served_model` asks the LLM server which model it has loaded
+  (`GET /v1/models`) and refuses the fill unless it is `BASE_MODEL`, so a
+  file is never named for a model that did not write it. A run with nothing
+  to generate skips the check.
+- **What a file is trusted for.** A file whose header is not this run's
+  (another `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS`,
+  `CONTEXTUALIZE_MAX_TOKENS` or dataset commit) is refused, and the error
+  says to delete it. A torn last line is dropped, and a blurb written for
+  other chunk text is generated again.
+- **An empty blurb is kept.** When the LLM returns nothing usable, the empty
+  blurb is cached like any other, so the next run does not ask again. Its
+  chunk goes into the contextual index without a blurb, and the results
+  count it.
+
+**The run** (`run_cookbook_eval`) puts everything that can fail without the
+stores before they start:
+
+1. Load the corpus and the answer key.
+2. Send the reranker one tiny request. A rerank worker that has stopped
+   answering then fails the run in one timeout, before the fill.
+3. Fill the blurb cache. This is the only step that calls the LLM.
+4. Count the rerank documents that `RERANK_MAX_DOC_TOKENS` cuts, with and
+   without their blurbs.
+5. Start the ephemeral stores and run the table's loop over both indexes:
+   ingest the chunks as they are, check the answer key and measure, then
+   reingest each chunk with its cached blurb and measure again.
+6. Compare the contextual index's two rerank rows question by question, and
+   write the results.
+
+**Scoring is by chunk identity.** A hit is the golden chunk itself. Nine
+golden chunks are license headers that other files of the same project
+repeat word for word. The cookbook's own notebook compares chunk text, so it
+also counts another file's copy there. Each results file lists the nine as
+`ambiguous_golden`, so a gap to the notebook's numbers can be read against
+them.
+
+**The results file** is `data/eval/results/<timestamp>-cookbook.json`. It
+has the matrix file's keys where they apply (`indexes`, and `configs` with
+the four fields above), and adds:
+
+| Field | What it holds |
+|---|---|
+| `dataset` | The source repository and commit, and the document and chunk counts |
+| `chat_model` | The LLM that wrote the blurbs (`BASE_MODEL`) |
+| `blurbs` | The `cache` file and the fill's counts: blurbs `reused` and `generated`, how many are `empty`, and `generate_seconds` |
+| `rerank_max_doc_tokens`, `rerank_cap_counted_in` | The rerank document cap, and what it counted in: `tokens`, or `chars` when the reranker's tokenizer could not be loaded |
+| `rerank_docs_over_cap` | How many chunks' rerank documents the cap cuts, as `content_only` and as `content_and_blurb` |
+| `rerank_input` | The contextual index's two rerank rows compared per question at recall@`k` (10): the questions where `content_and_blurb_better`, where `content_only_better`, and `tied` |
+| `ambiguous_golden` | The golden chunks whose text another chunk repeats word for word, by the dataset's labels |
+| `golden_labels` (per question) | The dataset's own chunk labels (`doc_81_chunk_0`) beside our `golden` ids |
+
+The CLI draws the matrix's table from the file, then three notes from the
+same fields: the LLM with how many blurbs were cached and generated, the
+rerank-input comparison, and the over-cap counts.
 
 ## CLI entry points
 
@@ -740,6 +863,7 @@ the strategy table still renders — by raw key, with a dash for the time.
 | `uv run main.py ingest [--reingest]` | `ingest` | One tracked ingest run; exit 1 if any file failed — or, with one line, if a backup restore holds the corpus |
 | `uv run main.py chat` *(default)* | `ingest`, then `query` per question | Spec §13 startup sequence: ingest first, then the Q&A loop (`:quit` exits). Since v3 the loop threads an **in-memory history** into each turn (session-scoped, cleared by `:quit`, never persisted) so the configured chat engine can condense |
 | `uv run --group eval main.py eval` | `eval-matrix` (+ ingest subflows) | The retrieval matrix (every config of the [strategy table](#the-strategy-table)) + the chunker sweep, on ephemeral stores |
+| `uv run --group eval main.py eval cookbook` | `eval-cookbook` | The strategy table's rows with no LLM call per question, on both indexes of the vendored cookbook dataset; the blurbs are generated once and kept in `data/eval/cookbook/blurbs/` ([above](#the-cookbook-eval)) |
 | `uv run --group eval main.py eval ocr` | `eval-ocr` (+ ingest subflows) | OCR engine benchmark (CER/WER, pages/s, recall) |
 | `uv run --group eval main.py eval chat` | `eval-chat` (+ ingest subflow) | Multi-turn chat-engine eval over the conversation fixtures ([above](#evaluation-flows)) |
 | `uv run main.py eval graph` | `eval-graph` | GraphRAG regression harness over its own throwaway workdirs (no `--group eval`, no stores — [runbook](runbook.md#the-graphrag-bake-off-eval-graph)) |

@@ -10,6 +10,8 @@
 
 ::: varagity.eval.cookbook
 
+::: varagity.eval.blurbs
+
 ::: varagity.eval.graph_fixtures
 
 ::: varagity.eval.graph_eval
