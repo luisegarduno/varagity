@@ -41,10 +41,12 @@ index at a time, so the two indexes are two ingests: the non-contextual
 one (``CONTEXTUALIZE=false``) first, then the contextual one
 (``CONTEXTUALIZE=true``, a ``reingest`` over the same stores), which
 doubles as the sweep's ``recursive_character`` row. Each remaining
-chunking strategy adds one reingest. The HyDE rows additionally pay one
-live-LLM passage generation per query each (independent generations —
-sampling noise between ``hyde`` and ``hyde_rerank`` is part of what the
-pairing comparison measures).
+chunking strategy adds one reingest. After every ingest, the chat eval's
+included, the Postgres tables are analyzed before anything reads them, so
+vector search is exact (see :func:`measure_strategies`). The HyDE rows
+additionally pay one live-LLM passage generation per query each
+(independent generations — sampling noise between ``hyde`` and
+``hyde_rerank`` is part of what the pairing comparison measures).
 
 Metric semantics: :func:`recall_at_k` is the Anthropic cookbook's
 evaluation number (there called *Pass@n*) — the per-query fraction of
@@ -784,9 +786,16 @@ def measure_strategies(
 
     1. the index is ingested — a reingest for every index after the first,
        since they share the stores;
-    2. on the first index only, the answer key is checked against the store
+    2. its Postgres tables are analyzed
+       (:meth:`~varagity.stores.vector_store.ContextualVectorDB.analyze`), so
+       the planner sees the table's real size and every vector search is
+       exact. Until autovacuum gets to a freshly written table, the planner
+       overestimates it and can send a search through the HNSW index, which
+       is approximate and returns at most ``hnsw.ef_search`` rows (40), so a
+       config's score would depend on when autovacuum ran;
+    3. on the first index only, the answer key is checked against the store
        (strictly; every index holds the same chunks);
-    3. each strategy that lists the index is measured, as the config
+    4. each strategy that lists the index is measured, as the config
        ``{strategy}_{index}``.
 
     The pins cover the measurements as well as the ingest, because the
@@ -805,7 +814,8 @@ def measure_strategies(
             the chunks written. Called as ``ingest_index(index, reingest)``
             inside that index's pinned block; it must raise if anything
             failed (a partial index would silently under-report every
-            score).
+            score). It need not analyze the tables: the loop does that once
+            it returns.
         strategies: The table rows to measure. A row is skipped on an
             index it doesn't list.
         indexes: The indexes to build, in order.
@@ -838,6 +848,7 @@ def measure_strategies(
             started = clock()
             chunks = ingest_index(index, position > 0)
             ingest_seconds[index.key] = round(clock() - started, 2)
+            deps.stores.store.analyze()
             if position == 0:
                 validate_golden_against_store(entries, deps.stores, strict=True)
             for strategy in strategies:
@@ -893,7 +904,8 @@ def run_matrix(
     reingest into the same ephemeral stores (see the module docstring). The
     chunker sweep then reingests once per remaining registered chunking
     strategy (``recursive_character`` reuses the contextual index the
-    matrix left loaded) and measures each across
+    matrix left loaded), analyzes the tables after each reingest as the
+    matrix does, and measures each across
     :data:`SWEEP_RETRIEVAL_CONFIGS` with fact-anchored golden resolution,
     timing every measurement like the matrix's. Embeddings, the
     contextualizing LLM (which also writes the HyDE passages), and the
@@ -990,6 +1002,8 @@ def run_matrix(
                     started = time.monotonic()
                     chunks_ingested = ingest_fixtures(CONTEXTUAL_INDEX, True)
                     seconds = round(time.monotonic() - started, 2)
+                    # As measure_strategies does after each of its ingests.
+                    stores.store.analyze()
                 fact_entries = resolve_golden_by_fact(entries, stores.store)
                 unresolved = [
                     ref.label for entry in fact_entries for ref in entry.refs if not ref.chunk_ids
@@ -1052,7 +1066,8 @@ def run_chat_eval(
 ) -> dict[str, Any]:
     """Run the multi-turn chat-engine eval; persist results (spec_v3 §4.9).
 
-    One contextual ingest into ephemeral stores backs the whole run; every
+    One contextual ingest into ephemeral stores backs the whole run, its
+    tables analyzed before anything is retrieved, as the matrix's are; every
     registered chat engine (enumerated from the registry, like the chunker
     sweep) then plays each conversation fixture, and every turn is scored
     fact-anchored under :data:`CHAT_EVAL_RETRIEVAL_CONFIGS`. The condense
@@ -1119,6 +1134,8 @@ def run_chat_eval(
             ingest_seconds = round(time.monotonic() - started, 2)
             if summary.failed:
                 raise RuntimeError(f"chat-eval ingest failed for {summary.failed} file(s)")
+            # As measure_strategies does after each of its ingests.
+            stores.store.analyze()
             fact_entries = resolve_golden_by_fact(resolved, stores.store)
             unresolved = [
                 ref.label for entry in fact_entries for ref in entry.refs if not ref.chunk_ids

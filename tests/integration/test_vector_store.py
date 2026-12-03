@@ -3,19 +3,33 @@
 Runs the actual ``schema.sql`` in a throwaway ``pgvector/pgvector:pg16``
 container (via the shared :mod:`varagity.eval.containers` helpers), then
 exercises upsert, idempotency, the unique ``(doc_id, original_index)``
-identity, and cosine search ordering.
+identity, cosine search ordering, and what ``analyze`` changes about how a
+freshly written table is searched.
 
 Select with ``pytest -m integration`` (needs Docker).
 """
 
+import math
+import random
 from collections.abc import Iterator
+from typing import Any
 
 import psycopg
 import pytest
+from pgvector import Vector
+from pgvector.psycopg import register_vector
 
 from varagity.eval.containers import ephemeral_postgres
+from varagity.eval.cookbook import (
+    COOKBOOK_DIR,
+    CORPUS_FILE,
+    PRECHUNKED_STRATEGY,
+    load_cookbook_corpus,
+)
+from varagity.eval.evaluate import K_VALUES, PINNED_EVAL_SETTINGS
+from varagity.retrieval.hybrid import OVERSAMPLE
 from varagity.stores.records import ChunkRecord, content_hash, derive_doc_id
-from varagity.stores.vector_store import ContextualVectorDB
+from varagity.stores.vector_store import _SEARCH_SQL, ContextualVectorDB
 
 pytestmark = pytest.mark.integration
 
@@ -356,3 +370,146 @@ class TestAtomicity:
             )
         assert store.document_n_chunks("docggg000000000g") is None
         assert store.next_original_index() == 0  # no chunks landed either
+
+
+# ── analyze: how a freshly written table is searched ─────────────────────
+
+HNSW_INDEX = "chunks_embedding_hnsw"
+
+# The depths the eval searches pgvector at: semantic's deepest cut, hybrid's
+# dense fetch for that cut, and the rerank rows' candidate pool fetched
+# through hybrid.
+EVAL_SEARCH_LIMITS = (
+    max(K_VALUES),
+    max(K_VALUES) * OVERSAMPLE,
+    int(PINNED_EVAL_SETTINGS["RERANK_CANDIDATES"]) * OVERSAMPLE,
+)
+
+
+@pytest.fixture
+def fresh_pg_conninfo() -> Iterator[str]:
+    """A pgvector Postgres of its own, whose tables have never been analyzed.
+
+    An eval's ephemeral stores start this way. The session container would
+    not: ``TRUNCATE`` resets a table's row count but keeps the column
+    statistics an earlier ``ANALYZE`` wrote, and those change the planner's
+    guess. Autovacuum is switched off for both tables, so it cannot analyze
+    them while the test looks at them unanalyzed.
+    """
+    with ephemeral_postgres() as conninfo:
+        with psycopg.connect(conninfo, autocommit=True) as conn:
+            for table in ("documents", "chunks"):
+                conn.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
+        yield conninfo
+
+
+def _random_unit_vector(rng: random.Random) -> list[float]:
+    vector = [rng.gauss(0.0, 1.0) for _ in range(DIM)]
+    norm = math.sqrt(sum(value * value for value in vector))
+    return [value / norm for value in vector]
+
+
+def _store_the_cookbook_bare(store: ContextualVectorDB) -> int:
+    """Write the vendored cookbook chunks as the cookbook eval's first index writes them.
+
+    The records are ``ingest_prechunked``'s, without blurbs. Only the vectors
+    are stand-ins (seeded random unit vectors): the planner never looks at
+    their values.
+
+    Returns:
+        The chunks written.
+    """
+    corpus = load_cookbook_corpus(COOKBOOK_DIR / CORPUS_FILE)
+    rng = random.Random(737)
+    next_index = 0
+    for document in corpus.documents:
+        digest = content_hash(document.content.encode("utf-8"))
+        records = [
+            ChunkRecord.create(
+                doc_id=document.doc_id,
+                original_index=next_index + chunk.index,
+                chunk_index=chunk.index,
+                source=f"cookbook:{document.uuid}",
+                file_name=document.label,
+                file_type="txt",
+                page=None,
+                content=chunk.content,
+                context=None,
+                chunk_size=0,
+                chunk_overlap=0,
+                chunking_strategy=PRECHUNKED_STRATEGY,
+                embedding_model="test-model",
+                content_hash=digest,
+            )
+            for chunk in document.chunks
+        ]
+        store.store_document(
+            doc_id=document.doc_id,
+            source=f"cookbook:{document.uuid}",
+            file_type="txt",
+            content_hash=digest,
+            records=records,
+            embeddings=[_random_unit_vector(rng) for _ in records],
+        )
+        next_index += len(records)
+    return next_index
+
+
+def _indexes_in_plan(plan: dict[str, Any]) -> set[str]:
+    """Every index a JSON ``EXPLAIN`` plan node, or any node under it, scans."""
+    names = {plan["Index Name"]} if "Index Name" in plan else set()
+    for child in plan.get("Plans", []):
+        names |= _indexes_in_plan(child)
+    return names
+
+
+class TestAnalyze:
+    """The cookbook eval's first index, searched before and after ``analyze``."""
+
+    def test_a_fresh_table_is_searched_exactly_once_it_is_analyzed(
+        self, fresh_pg_conninfo: str
+    ) -> None:
+        with (
+            ContextualVectorDB(fresh_pg_conninfo) as store,
+            psycopg.connect(fresh_pg_conninfo, autocommit=True) as conn,
+        ):
+            register_vector(conn)
+            query = _random_unit_vector(random.Random(20))
+
+            def reltuples(table: str) -> float:
+                row = conn.execute(
+                    "SELECT reltuples FROM pg_class WHERE oid = %s::regclass", (table,)
+                ).fetchone()
+                assert row is not None
+                return float(row[0])
+
+            def searched(k: int) -> tuple[set[str], int]:
+                """The indexes a depth-``k`` ``search`` is planned through; the rows it returns."""
+                plan = conn.execute(
+                    "EXPLAIN (FORMAT JSON) " + _SEARCH_SQL, {"qvec": Vector(query), "k": k}
+                ).fetchone()
+                assert plan is not None
+                rows = store.search(query, k=k, verbose=0)
+                return _indexes_in_plan(plan[0][0]["Plan"]), len(rows)
+
+            n_chunks = _store_the_cookbook_bare(store)
+            assert reltuples("chunks") == -1  # never analyzed
+            before = {k: searched(k) for k in EVAL_SEARCH_LIMITS}
+
+            store.analyze()
+
+            # Committed: another connection sees the real row counts at once.
+            assert reltuples("chunks") == n_chunks == 737
+            assert reltuples("documents") == 90
+            after = {k: searched(k) for k in EVAL_SEARCH_LIMITS}
+
+        semantic_k, hybrid_k, _ = EVAL_SEARCH_LIMITS
+        # Unanalyzed, the table is guessed several times its size, and two of
+        # the eval's searches go through the HNSW index: approximate, and cut
+        # off at hnsw.ef_search (40) rows, so hybrid's dense fetch comes back
+        # a fifth of its size.
+        assert before[semantic_k] == ({HNSW_INDEX}, semantic_k)
+        assert before[hybrid_k] == ({HNSW_INDEX}, 40)
+        # Analyzed, every one is an exact sequential scan that returns all it
+        # asked for.
+        assert after == {k: (set(), k) for k in EVAL_SEARCH_LIMITS}

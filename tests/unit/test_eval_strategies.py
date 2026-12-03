@@ -14,6 +14,7 @@ import json
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -154,13 +155,45 @@ def stored_chunk(i: int) -> RetrievedChunk:
 
 
 class IndexedStore(FakeStore):
-    """The retrieval fake, plus the two reads the eval harness makes of an index."""
+    """The retrieval fake, plus the eval harness's two other reads of an index, and ANALYZE.
+
+    ``events`` records, in order, every ``analyze`` and every ``read`` of the
+    index (a search, a hydration, or one of those two reads). A test's fake
+    ingest adds its own entries, so the order of the steps can be read off
+    one list.
+    """
+
+    def __init__(self, chunks: list[RetrievedChunk]) -> None:
+        super().__init__(chunks)
+        self.events: list[str] = []
+
+    def analyze(self) -> None:
+        self.events.append("analyze")
+
+    def search(
+        self, query_vector: list[float], k: int, verbose: int | None = None
+    ) -> list[RetrievedChunk]:
+        self.events.append("read")
+        return super().search(query_vector, k, verbose)
+
+    def fetch_by_identity(
+        self, keys: list[tuple[str, int]]
+    ) -> dict[tuple[str, int], RetrievedChunk]:
+        self.events.append("read")
+        return super().fetch_by_identity(keys)
 
     def document_n_chunks(self, doc_id: str) -> int | None:
+        self.events.append("read")
         return sum(chunk.doc_id == doc_id for chunk in self.chunks) or None
 
     def document_chunks(self, doc_id: str) -> list[RetrievedChunk]:
+        self.events.append("read")
         return [chunk for chunk in self.chunks if chunk.doc_id == doc_id]
+
+
+def steps(events: list[str]) -> list[str]:
+    """``events`` with each run of one event collapsed: the order of the steps."""
+    return [event for event, _ in groupby(events)]
 
 
 @dataclass
@@ -301,11 +334,17 @@ HALF_OF_Q2 = {"q1": ["doc-a::0"], "q2": ["doc-b::0", "doc-x::0"]}  # never finds
 
 
 class AnswerKeyStore:
-    """Answers the answer-key check from scripted chunk counts, on the timeline."""
+    """Answers the answer-key check from scripted chunk counts, on the timeline.
+
+    ANALYZE goes on the timeline too, so a test sees when the loop runs it.
+    """
 
     def __init__(self, n_chunks: dict[str, int], saw: Callable[[str], None]) -> None:
         self._n_chunks = n_chunks
         self._saw = saw
+
+    def analyze(self) -> None:
+        self._saw("analyze")
 
     def document_n_chunks(self, doc_id: str) -> int | None:
         self._saw(f"answer key {doc_id}")
@@ -408,6 +447,9 @@ class TestMeasureStrategies:
 
         assert harness.timeline == [
             ("ingest noncontextual", False),
+            # Each index's tables are analyzed as soon as it is written,
+            # before anything reads it.
+            ("analyze", False),
             # The answer key is checked once, before anything is measured.
             ("answer key doc-a", False),
             ("answer key doc-b", False),
@@ -417,6 +459,7 @@ class TestMeasureStrategies:
             ("early q2", False),
             # Only the second index reingests; its pin covers its measurements.
             ("reingest contextual", True),
+            ("analyze", True),
             ("both q1", True),
             ("both q2", True),
             ("late q1", True),
@@ -528,6 +571,7 @@ class TestMeasureStrategies:
             drifted.run()
         assert [what for what, _ in drifted.timeline] == [
             "ingest noncontextual",
+            "analyze",
             "answer key doc-a",
             "answer key doc-b",
         ]
@@ -617,6 +661,7 @@ def run_fake_matrix(
 
     def fake_ingest(docs_path: str, **kwargs: Any) -> IngestSummary:
         settings = get_settings()
+        services.store.events.append("ingest")
         ingests.append(
             {
                 "docs_path": docs_path,
@@ -713,6 +758,18 @@ class TestRunMatrix:
             assert ingest["store"] is run.services.store
             assert ingest["bm25"] is run.services.bm25
             assert ingest["embeddings"] is run.services.embeddings
+
+    def test_every_ingest_is_analyzed_before_anything_reads_its_index(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = run_fake_matrix(tmp_path, monkeypatch)
+
+        # The matrix's two indexes, then the sweep's reingest per further
+        # chunker: each analyzed as soon as it is written, and only then read
+        # (searched, hydrated, or checked against the answer key).
+        assert steps(run.services.store.events) == ["ingest", "analyze", "read"] * (
+            len(INDEXES) + len(CHUNKER_REGISTRY) - 1
+        )
 
     def test_the_sweep_measures_the_tables_sweep_rows_for_every_chunker(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

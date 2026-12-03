@@ -596,6 +596,14 @@ LLM only while blurbs are missing); all but `eval-graph` also need Docker
 (ephemeral testcontainers stores — the graph harness stores nothing in pg or
 ES).
 
+After every ingest into those stores, the harness runs `ANALYZE` on the
+Postgres tables (`ContextualVectorDB.analyze`) before it measures anything,
+so the planner sees the table's real size and vector search is exact. A
+table that was just filled has no statistics until autovacuum reaches it,
+up to a minute later. Until then the planner guesses its size several times
+too high and can search it through the HNSW index, which is approximate and
+returns at most `hnsw.ef_search` rows (40), however many were asked for.
+
 - **`eval-matrix`** (`main.py eval`): recall@k / pass@k (k ∈ {5, 10, 20})
   for every row of the [strategy table](#the-strategy-table), on each index
   the row lists: the non-contextual index, then the contextual one. Both go
@@ -669,10 +677,10 @@ are; the `contextual` index holds each chunk with its LLM blurb. A
   has no blurbs, so its reranker judges content alone. The content-only row
   asks for the same judgment on the contextual index, beside the
   content + blurb input that ships.
-- **One loop runs the table** (`measure_strategies`): ingest an index, check
-  the answer key against it (first index only), then measure every row that
-  lists it. An eval supplies only how to ingest an index, so adding a
-  strategy is one row in the table and no other edit.
+- **One loop runs the table** (`measure_strategies`): ingest an index,
+  analyze its tables, check the answer key against it (first index only),
+  then measure every row that lists it. An eval supplies only how to ingest
+  an index, so adding a strategy is one row in the table and no other edit.
 - **The chunker sweep takes its rows from the table too**: the contextual
   rows with no LLM call per question.
 - **So does `eval-cookbook`**: every row with no LLM call per question, on
@@ -687,9 +695,9 @@ flowchart LR
     table["strategy table<br/>strategies × indexes"]
 
     subgraph tc["ephemeral testcontainers · pg + ES (ADR-003)"]
-        A["non-contextual index<br/>ingest, CONTEXTUALIZE=false<br/>check the answer key<br/>measure its rows"]
-        B["contextual index<br/>reingest, CONTEXTUALIZE=true<br/>measure its rows"]
-        sweep["chunker sweep — spec_v2 §7<br/>reingest per chunking strategy ×<br/>the contextual rows with no LLM call per question<br/>(no HyDE re-measure: the passage depends on the query, not the boundaries)"]
+        A["non-contextual index<br/>ingest, CONTEXTUALIZE=false<br/>analyze · check the answer key<br/>measure its rows"]
+        B["contextual index<br/>reingest, CONTEXTUALIZE=true<br/>analyze · measure its rows"]
+        sweep["chunker sweep — spec_v2 §7<br/>reingest + analyze per chunking strategy ×<br/>the contextual rows with no LLM call per question<br/>(no HyDE re-measure: the passage depends on the query, not the boundaries)"]
         A --> B --> sweep
     end
 
@@ -825,8 +833,9 @@ stores before they start:
 4. Count the rerank documents that `RERANK_MAX_DOC_TOKENS` cuts, with and
    without their blurbs.
 5. Start the ephemeral stores and run the table's loop over both indexes:
-   ingest the chunks as they are, check the answer key and measure, then
-   reingest each chunk with its cached blurb and measure again.
+   ingest the chunks as they are, analyze, check the answer key and
+   measure, then reingest each chunk with its cached blurb, analyze and
+   measure again.
 6. Compare the contextual index's two rerank rows question by question, and
    write the results.
 

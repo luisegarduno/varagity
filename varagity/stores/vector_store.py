@@ -242,6 +242,7 @@ _CHUNK_COPY_TYPES = [
     "timestamptz",
 ]
 
+# Planner statistics for both tables (ContextualVectorDB.analyze).
 _ANALYZE_SQL = ("ANALYZE documents", "ANALYZE chunks")
 
 # What the BM25 index mirrors of each chunk (bm25_store's five fields).
@@ -734,8 +735,7 @@ class ContextualVectorDB(ClosingContextMixin):
             if on_indexing is not None:
                 on_indexing()
             self._conn.execute(index_sql)
-            for statement in _ANALYZE_SQL:
-                self._conn.execute(statement)
+            self.analyze()
         logger.info(
             "replaced the corpus: %d document(s), %d chunk(s); %s rebuilt",
             documents_written,
@@ -944,6 +944,28 @@ class ContextualVectorDB(ClosingContextMixin):
                 n_chunks=len(records),
             )
             self.upsert_chunks(records, embeddings)
+
+    def analyze(self) -> None:
+        """Refresh the planner statistics of ``documents`` and ``chunks``.
+
+        A table that has never been analyzed has no row count, so the
+        planner guesses one from its size on disk, and for ``chunks`` the
+        guess is several times too high. Planned for that many rows,
+        :meth:`search` can go through the HNSW index: an approximate scan
+        that returns at most ``hnsw.ef_search`` rows (40 by default),
+        however many ``k`` asks for. With the real count, a small table is
+        searched exactly, by a sequential scan. Autovacuum analyzes a
+        filled table too, but only when it next visits the database, up to
+        a minute later. This is for a caller that searches right after
+        loading (the eval harness, after each ingest of its ephemeral
+        stores) and for the backup restore.
+
+        The connection is in autocommit mode, so each statement commits as
+        it runs and the next query plans with the new statistics. Inside an
+        open transaction (the restore's) they commit with it.
+        """
+        for statement in _ANALYZE_SQL:
+            self._conn.execute(statement)
 
     def search(
         self, query_vector: list[float], k: int, verbose: int | None = None

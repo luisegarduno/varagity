@@ -16,6 +16,7 @@ engine:
 - **Retrieval impact** (supplementary) — the full fixtures corpus is
   ingested once per engine into ephemeral testcontainers stores (real
   embeddings; ``CONTEXTUALIZE`` off so the engine is the only variable),
+  its tables analyzed as the matrix's are (so vector search is exact),
   then recall@k / pass@k are reported for the scanned-document golden
   queries. The non-scanned corpus documents ride along as distractors —
   without them every query would trivially retrieve the whole index.
@@ -287,6 +288,8 @@ def run_ocr_benchmark(
                 ingest_seconds = round(time.monotonic() - started, 2)
                 if summary.failed:
                     raise RuntimeError(f"[{engine}] ingest failed for {summary.failed} file(s)")
+                # As measure_strategies does after each of its ingests.
+                stores.store.analyze()
                 unresolvable = validate_golden_against_store(scanned, stores, strict=False)
 
                 retrieval: dict[str, Any] = {
