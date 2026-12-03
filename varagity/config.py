@@ -214,7 +214,18 @@ class Settings(BaseSettings):
         RERANK_MODEL: Served reranker name passed to the infinity
             ``/rerank`` endpoint, verbatim. Must be a cross-encoder
             (``bge-reranker-v2-m3``); infinity structurally rejects
-            bi-encoders (e5, jina) at ``/rerank``.
+            bi-encoders (e5, jina) at ``/rerank``. Also the Hugging Face
+            repo the rerank length caps' tokenizer loads from, unless
+            ``RERANK_TOKENIZER`` is set.
+        RERANK_TOKENIZER: Where the tokenizer both rerank length caps count
+            with comes from: the reranker's Hugging Face repo id, or the
+            path of a ``tokenizer.json`` on disk, read without a network
+            (an offline host's way around Hugging Face). Unset (``None``,
+            the default, or empty) means ``RERANK_MODEL``, which works only
+            while the served name is also the repo id: set this when
+            infinity serves the reranker under an alias. Env-only by
+            design, like the caps
+            (:func:`varagity.models.rerank.truncate_rerank_tokens`).
         RERANK_API_URL: OpenAI-style base URL of the infinity server
             serving the reranker (``/rerank`` lives under the same ``/v1``
             prefix as embeddings).
@@ -240,7 +251,11 @@ class Settings(BaseSettings):
             of question, 4 special tokens); longer pairs can exhaust the
             reranker's GPU memory, after which it stops answering. Must be
             positive. Env-only by design (not runtime-overridable). If the
-            tokenizer can't load, the cap counts characters instead.
+            tokenizer (``RERANK_TOKENIZER``) can't load, the cap counts
+            characters instead: an approximation that usually trims more
+            than it needs to, but no hard bound in tokens, since a
+            character the tokenizer's normalizer expands becomes several
+            tokens.
         RERANK_MAX_QUERY_TOKENS: Ceiling on the question the cross-encoder
             judges, counted in the reranker's own tokens: the other half of
             the pair budget ``RERANK_MAX_DOC_TOKENS`` describes. Only the
@@ -252,7 +267,9 @@ class Settings(BaseSettings):
             may not see the question's end, though retrieval used all of
             it. Must be positive. Env-only by design, like
             ``RERANK_MAX_DOC_TOKENS``. If the tokenizer can't load, the cap
-            counts characters instead.
+            counts characters instead, the same approximation as
+            ``RERANK_MAX_DOC_TOKENS``'s: usually a deeper cut than tokens,
+            but no hard bound in tokens.
         HYDE_ENABLED: Kill switch for the hypothetical-passage stage,
             orthogonal to method selection (ADR-016 — the
             ``RERANK_ENABLED`` pattern): with ``RETRIEVAL_METHOD=hyde`` and
@@ -430,6 +447,7 @@ class Settings(BaseSettings):
 
     RERANK_ENABLED: bool = False
     RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
+    RERANK_TOKENIZER: str | None = None  # repo id or tokenizer.json path; None: RERANK_MODEL
     RERANK_API_URL: str = "http://infinity-embeddings:8081/v1"
     RERANK_API_KEY: str = "change-me"
     RERANK_TOP_N: int = 5
@@ -438,7 +456,8 @@ class Settings(BaseSettings):
     # Both caps count the reranker's own tokens, and together they hold every
     # pair to the 1,028 that infinity proves at startup: 768 (document, cut by
     # rerank_document) + 256 (question, cut by RerankedRetriever.retrieve) + 4
-    # (the pair's special tokens).
+    # (the pair's special tokens). While the tokenizer can't load they count
+    # characters, which only approximates that bound.
     RERANK_MAX_DOC_TOKENS: int = 768
     RERANK_MAX_QUERY_TOKENS: int = 256
 

@@ -689,8 +689,8 @@ class RerankCapWatch:
             logger.warning(
                 "the reranker's tokenizer is not loaded, so the rerank rows are being measured "
                 "with a %d-character document cap and a %d-character question cap instead of "
-                "token ones. They trim more than they need to, and the rows' scores don't "
-                "compare with a token-capped run's; the results record the unit as "
+                "token ones. Characters only approximate the token caps, and the rows' scores "
+                "don't compare with a token-capped run's; the results record the unit as "
                 "rerank_cap_counted_in",
                 max_doc_tokens,
                 max_query_tokens,

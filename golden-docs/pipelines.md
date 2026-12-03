@@ -624,7 +624,7 @@ its results record what the rerank rows ran under:
 |---|---|
 | `rerank_max_doc_tokens` | The document cap: the pinned one, never the host's |
 | `rerank_max_query_tokens` | The question cap, pinned the same way. It cuts no question the eval datasets hold, even while it counts characters: none is over 32 tokens or 111 characters |
-| `rerank_cap_counted_in` | What both caps counted in (they share the tokenizer): `tokens`; `chars` when the reranker's tokenizer could not be loaded, which trims more than it needs to; or `mixed` when it loaded between the two readings, so the earlier rows counted characters and the later ones tokens. A loaded tokenizer is kept, so two readings that agree held for the whole run |
+| `rerank_cap_counted_in` | What both caps counted in (they share the tokenizer): `tokens`; `chars` when the reranker's tokenizer could not be loaded, an approximation that usually trims more than it needs to but is no hard bound in tokens; or `mixed` when it loaded between the two readings, so the earlier rows counted characters and the later ones tokens. A loaded tokenizer is kept, so two readings that agree held for the whole run |
 
 A run whose first reading is `chars` logs a warning before it measures
 anything. When the caps did not count tokens throughout, the matrix and chat

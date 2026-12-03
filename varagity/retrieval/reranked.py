@@ -16,7 +16,11 @@ tokens, the blurb trimmed before the chunk, and the question to
 ``RERANK_MAX_QUERY_TOKENS``. With the defaults, 768 + 256 + the pair's 4
 special tokens is the 1,028 that infinity proves at startup, so no pair is
 longer. A longer pair can exhaust the reranker's GPU memory, after which it
-stops answering (:mod:`varagity.models.rerank`).
+stops answering (:mod:`varagity.models.rerank`). While the reranker's
+tokenizer can't be loaded, both caps count characters instead, which
+approximates that bound without guaranteeing it: the cut is usually deeper
+than it needs to be, but text full of characters the tokenizer's
+normalizer expands has more tokens than characters.
 
 Only the cross-encoder sees the question cut, and the cut keeps its head.
 The base retriever (HyDE included) gets the whole question, so when a
@@ -54,10 +58,11 @@ def rerank_document(chunk: RetrievedChunk, *, include_context: bool = True, max_
     the chunk *and* where it sits in its document.
 
     The text is held to ``max_tokens`` of the reranker's own tokens
-    (:func:`~varagity.models.rerank.truncate_rerank_tokens`). Content
-    leads, so the blurb is trimmed first and the chunk is cut only when the
-    chunk alone is over the cap. A blurb with no room left is dropped
-    whole, label included.
+    (:func:`~varagity.models.rerank.truncate_rerank_tokens`), or to that
+    many characters, an approximation, while its tokenizer can't be
+    loaded. Content leads, so the blurb is trimmed first and the chunk is
+    cut only when the chunk alone is over the cap. A blurb with no room
+    left is dropped whole, label included.
 
     Args:
         chunk: A candidate from the base retriever.

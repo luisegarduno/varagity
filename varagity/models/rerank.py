@@ -28,11 +28,16 @@ request: nothing ever answers, and the container stays healthy.
   answers, so retrying only waits longer. It surfaces as a
   :class:`RuntimeError` that names the fix.
 
-The cap's tokenizer downloads from Hugging Face on first use. While it
-can't be loaded, the cap counts characters, which trims more than it needs
-to, and every failed load logs a warning. A failure is not final: the first
-use of the cap :data:`TOKENIZER_COOLDOWN_SECONDS` after it tries again, and
-each further failure in a row doubles that wait, up to
+The cap's tokenizer comes from ``RERANK_TOKENIZER``, or from
+``RERANK_MODEL`` when that is unset: a Hugging Face repo id, whose
+tokenizer downloads on first use, or the path of a ``tokenizer.json`` on
+disk, read without a network. While it can't be loaded, the cap counts
+characters instead, and every failed load logs a warning. Characters only
+approximate tokens: the cut usually trims more than it needs to, but it is
+no hard bound in tokens, because a character the tokenizer's normalizer
+expands counts once and becomes several tokens. A failure is not final:
+the first use of the cap :data:`TOKENIZER_COOLDOWN_SECONDS` after it tries
+again, and each further failure in a row doubles that wait, up to
 :data:`TOKENIZER_COOLDOWN_MAX_SECONDS`. An outage at startup then costs
 token counting until it ends, not until the process restarts. A loaded
 tokenizer is kept for the life of the process.
@@ -42,6 +47,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Literal
 
 import httpx
@@ -86,6 +92,34 @@ def _one_line(error: BaseException) -> str:
     """
     message = " ".join(str(error).split())
     return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
+def _likely_causes(*, on_disk: bool, named: bool) -> str:
+    """Say why a tokenizer load most likely failed, for the warning about it.
+
+    Args:
+        on_disk: Whether the load read a file rather than asking Hugging
+            Face.
+        named: Whether ``RERANK_TOKENIZER`` named what to load; when it is
+            unset, ``RERANK_MODEL`` did.
+
+    Returns:
+        The warning's last sentence, without its full stop. When
+        ``RERANK_MODEL`` was asked for, it suggests ``RERANK_TOKENIZER``,
+        in case the served name is an alias rather than a repo id.
+    """
+    if on_disk:
+        return "Likely cause: the file is not a tokenizer.json this process can read"
+    setting = (
+        "RERANK_TOKENIZER is neither a Hugging Face repo id nor the path of an existing file"
+        if named
+        else "RERANK_MODEL is not a Hugging Face repo id (a renamed served alias, say: then set "
+        "RERANK_TOKENIZER to the reranker's repo id, or to the path of its tokenizer.json)"
+    )
+    return (
+        "Likely causes: no network, Hugging Face unreachable or rate-limiting, no write access "
+        f"to the Hugging Face cache, or {setting}"
+    )
 
 
 class _TokenizerLoader:
@@ -145,34 +179,48 @@ class _TokenizerLoader:
     def _load(self) -> Tokenizer | None:
         """Make one load attempt; the caller holds the lock.
 
+        What it loads is ``RERANK_TOKENIZER``, or ``RERANK_MODEL`` when that
+        is unset: read from disk when it is the path of an existing file,
+        and fetched from Hugging Face as a repo id otherwise.
+
         Returns:
             The tokenizer, now kept, or ``None`` when the attempt failed
             (logged, and the next cool-down started).
         """
-        model = get_settings().RERANK_MODEL
+        settings = get_settings()
+        source = settings.RERANK_TOKENIZER or settings.RERANK_MODEL
+        on_disk = False
         try:
-            tokenizer = Tokenizer.from_pretrained(model)
+            on_disk = Path(source).is_file()
+            if on_disk:  # a tokenizer.json: no Hugging Face, so no network
+                tokenizer = Tokenizer.from_file(source)
+            else:
+                tokenizer = Tokenizer.from_pretrained(source)
             tokenizer.no_truncation()
             tokenizer.no_padding()
-        except Exception as error:  # noqa: BLE001 — any load failure (network, rate limit, cache perms, no such repo) degrades the same way
-            self._fail(model, error)
+        except Exception as error:  # noqa: BLE001 — any load failure (network, rate limit, cache perms, no such repo, unreadable file) degrades the same way
+            self._fail(source, error, on_disk=on_disk, named=bool(settings.RERANK_TOKENIZER))
             return None
         if self._failures:
             logger.info(
-                "reranker tokenizer for %r loaded on attempt %d; the rerank length cap "
+                "reranker tokenizer from %r loaded on attempt %d; the rerank length cap "
                 "counts tokens again",
-                model,
+                source,
                 self._failures + 1,
             )
         self._tokenizer = tokenizer
         return tokenizer
 
-    def _fail(self, model: str, error: Exception) -> None:
+    def _fail(self, source: str, error: Exception, *, on_disk: bool, named: bool) -> None:
         """Record a failed load: start its cool-down and warn about it.
 
         Args:
-            model: The repository the load asked for (``RERANK_MODEL``).
+            source: What the load asked for: a Hugging Face repo id, or the
+                path of a ``tokenizer.json``.
             error: What the load raised.
+            on_disk: Whether ``source`` is a file the load read.
+            named: Whether ``source`` is ``RERANK_TOKENIZER``; when it is
+                unset, ``source`` is ``RERANK_MODEL``.
         """
         self._failures += 1
         first = self._failures == 1
@@ -183,16 +231,16 @@ class _TokenizerLoader:
         )
         self._retry_at = self._clock() + self._cooldown
         logger.warning(
-            "reranker tokenizer for %r did not load (attempt %d: %s). The rerank length "
-            "cap counts characters, which trims more than it needs to, until the next "
-            "attempt, made at its first use %.0f s or more from now. Likely causes: no "
-            "network, Hugging Face unreachable or rate-limiting, no write access to the "
-            "Hugging Face cache, or RERANK_MODEL is not a Hugging Face repo id (a renamed "
-            "served alias, say)%s",
-            model,
+            "reranker tokenizer from %r did not load (attempt %d: %s). The rerank length "
+            "cap counts characters until the next attempt, made at its first use %.0f s or "
+            "more from now. Counting characters usually trims more than it needs to, but it "
+            "is no hard bound in tokens: a character the tokenizer's normalizer expands "
+            "becomes several. %s%s",
+            source,
             self._failures,
             _one_line(error),
             self._cooldown,
+            _likely_causes(on_disk=on_disk, named=named),
             "" if first else ". The traceback is with attempt 1's warning",
             exc_info=error if first else False,
         )
@@ -204,11 +252,14 @@ _loader = _TokenizerLoader()
 def _rerank_tokenizer() -> Tokenizer | None:
     """Return the reranker's own tokenizer, loading it on first use.
 
-    ``RERANK_MODEL`` is the served name, which is also the model's Hugging
-    Face repository; its ``tokenizer.json`` (17 MB for bge-reranker-v2-m3)
-    downloads on first use and is read from ``~/.cache/huggingface``
-    afterwards. Truncation and padding are switched off, whatever the file
-    configures: either one would change the token count the cap relies on.
+    ``RERANK_TOKENIZER`` says where it comes from. Unset, it is
+    ``RERANK_MODEL``: the served name, which is the model's Hugging Face
+    repo id unless infinity serves the model under an alias. A repo's
+    ``tokenizer.json`` (17 MB for bge-reranker-v2-m3) downloads on first
+    use and is read from ``~/.cache/huggingface`` afterwards; the path of
+    an existing file is read from disk instead, with no network. Truncation
+    and padding are switched off, whatever the file configures: either one
+    would change the token count the cap relies on.
 
     A loaded tokenizer is kept for the life of the process. A failed load
     is not: the first call after its cool-down tries again, and waits for
@@ -262,8 +313,11 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
         ``text`` unchanged when it fits, otherwise its longest prefix
         ending at a token boundary that encodes to at most ``max_tokens``
         tokens. Without a tokenizer, the first ``max_tokens``
-        *characters*, which trims more than it needs to: text seldom has
-        more tokens than characters. There is none while a failed load's
+        *characters*: an approximation, not a bound in tokens. Text
+        seldom has more tokens than characters, so it usually trims more
+        than it needs to, but text full of characters the normalizer
+        expands has more (bge-reranker-v2-m3 makes 768 square-metre signs
+        1,536 tokens). There is no tokenizer while a failed load's
         cool-down runs or another thread is loading it; once it loads,
         the cap counts tokens for the rest of the process.
 
