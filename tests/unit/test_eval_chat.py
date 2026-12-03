@@ -548,33 +548,44 @@ class TestRunChatEval:
         assert run.document["unresolved_facts"] == []
         assert list(run.document["engines"]) == ["condense_context", "simple"]
 
-    def test_the_document_records_the_pinned_cap_and_what_it_counted_in(
+    def test_the_document_records_the_pinned_caps_and_what_they_counted_in(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         document = run_fake_chat_eval(tmp_path, monkeypatch).document
 
-        # No test loads the reranker's tokenizer, so the cap counted characters.
-        assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (
-            768,
-            "chars",
-        )
+        # No test loads the reranker's tokenizer, so the caps counted characters.
+        assert (
+            document["rerank_max_doc_tokens"],
+            document["rerank_max_query_tokens"],
+            document["rerank_cap_counted_in"],
+        ) == (768, 256, "chars")
         assert document["pinned_settings"]["RERANK_MAX_DOC_TOKENS"] == "768"
+        assert document["pinned_settings"]["RERANK_MAX_QUERY_TOKENS"] == "256"
 
     @pytest.mark.usefixtures("word_tokenizer")
-    def test_the_reranked_scores_judge_whole_documents_whatever_the_host_cap(
+    def test_the_reranked_scores_judge_whole_documents_and_questions_whatever_the_host_caps(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings_env: Callable[..., None]
     ) -> None:
-        """A host cap lowered after an OOM would cut each chunk here to three words."""
-        settings_env(RERANK_MAX_DOC_TOKENS=3)  # words, under this tokenizer
+        """Host caps lowered after an OOM: each chunk to three words, each question to two."""
+        settings_env(RERANK_MAX_DOC_TOKENS=3, RERANK_MAX_QUERY_TOKENS=2)  # words, here
 
         run = run_fake_chat_eval(tmp_path, monkeypatch)
 
         judged = {text for _, documents in run.services.rerank.calls for text in documents}
         assert judged == set(CORRIDOR_CHUNKS)
-        assert (run.document["rerank_max_doc_tokens"], run.document["rerank_cap_counted_in"]) == (
-            768,
-            "tokens",
-        )
+        # Every query an engine searched with, whole: the turns as asked, and the rewrite.
+        searched = {
+            turn["search_query"]
+            for engine in run.document["engines"].values()
+            for conversation in engine["conversations"]
+            for turn in conversation["turns"]
+        }
+        assert {query for query, _ in run.services.rerank.calls} == searched
+        assert (
+            run.document["rerank_max_doc_tokens"],
+            run.document["rerank_max_query_tokens"],
+            run.document["rerank_cap_counted_in"],
+        ) == (768, 256, "tokens")
 
     def test_a_cap_unit_that_changes_mid_run_is_recorded_as_mixed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

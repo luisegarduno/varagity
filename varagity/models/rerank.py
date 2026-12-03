@@ -19,9 +19,11 @@ exhaust the card's memory ends infinity's rerank worker without failing the
 request: nothing ever answers, and the container stays healthy.
 
 - **A length cap.** :func:`truncate_rerank_tokens` cuts a text to a budget
-  counted with the reranker's own tokenizer, so
-  :func:`varagity.retrieval.reranked.rerank_document` can keep every pair
-  inside the lengths infinity proves at startup.
+  counted with the reranker's own tokenizer. The reranked retriever holds
+  each document to ``RERANK_MAX_DOC_TOKENS`` with it
+  (:func:`varagity.retrieval.reranked.rerank_document`) and the question to
+  ``RERANK_MAX_QUERY_TOKENS``, so every pair stays inside the lengths
+  infinity proves at startup.
 - **Fail fast.** A read timeout is not retried — a stopped worker never
   answers, so retrying only waits longer. It surfaces as a
   :class:`RuntimeError` that names the fix.
@@ -157,7 +159,7 @@ class _TokenizerLoader:
             return None
         if self._failures:
             logger.info(
-                "reranker tokenizer for %r loaded on attempt %d; the rerank document cap "
+                "reranker tokenizer for %r loaded on attempt %d; the rerank length cap "
                 "counts tokens again",
                 model,
                 self._failures + 1,
@@ -181,7 +183,7 @@ class _TokenizerLoader:
         )
         self._retry_at = self._clock() + self._cooldown
         logger.warning(
-            "reranker tokenizer for %r did not load (attempt %d: %s). The rerank document "
+            "reranker tokenizer for %r did not load (attempt %d: %s). The rerank length "
             "cap counts characters, which trims more than it needs to, until the next "
             "attempt, made at its first use %.0f s or more from now. Likely causes: no "
             "network, Hugging Face unreachable or rate-limiting, no write access to the "

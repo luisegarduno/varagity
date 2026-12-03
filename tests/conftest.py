@@ -15,12 +15,12 @@ from varagity.models import rerank
 def rerank_tokenizer_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep every test off Hugging Face: the reranker's tokenizer never loads.
 
-    ``RerankedRetriever.retrieve`` caps each rerank document in the
-    reranker's own tokens, and the tokenizer behind that count downloads
-    from Hugging Face on first use. With the loader returning ``None`` the
-    cap counts characters instead, which is its fallback and what every
-    test that reaches ``retrieve`` runs on. Tests of the token cap ask for
-    :func:`word_tokenizer`.
+    ``RerankedRetriever.retrieve`` caps each rerank document, and the
+    question, in the reranker's own tokens, and the tokenizer behind that
+    count downloads from Hugging Face on first use. With the loader
+    returning ``None`` the caps count characters instead, which is their
+    fallback and what every test that reaches ``retrieve`` runs on. Tests
+    of the token caps ask for :func:`word_tokenizer`.
     """
     monkeypatch.setattr(rerank, "_rerank_tokenizer", lambda: None)
 

@@ -206,7 +206,12 @@ Both flows share the staging — condense → embed → retrieve → generate, w
   situating blurb (`rerank_document`: `"{content}\n\nContext: {blurb}"`),
   capped at `RERANK_MAX_DOC_TOKENS` (default 768) of the reranker's own
   tokens. The blurb is trimmed first; the chunk is cut only when it is over
-  the cap by itself. Each survivor's `RetrievalTrace`
+  the cap by itself. The query it is judged against is capped at
+  `RERANK_MAX_QUERY_TOKENS` (default 256), head kept, for the cross-encoder
+  alone: the base retriever still gets all of it, so after a long paste the
+  cross-encoder may miss the question's end while retrieval doesn't. With
+  the pair's 4 special tokens that holds every pair to the 1,028 tokens
+  infinity proves at startup. Each survivor's `RetrievalTrace`
   gains `rerank_score`, `rerank_delta` (+ moved up / − moved down), and
   `final_rank` — the evidence panel's `rerank +2` badges — and its `score`
   becomes the cross-encoder relevance. **`RERANK_ENABLED=false` is a kill
@@ -606,22 +611,23 @@ returns at most `hnsw.ef_search` rows (40), however many were asked for.
 
 `eval-matrix`, `eval-chat` and `eval-cookbook` pin the settings their
 scores depend on (`PINNED_EVAL_SETTINGS`, recorded in their results as
-`pinned_settings`), the rerank document cap among them: every rerank row is
-measured under `RERANK_MAX_DOC_TOKENS=768`, whatever the host sets, so a cap
-lowered after a reranker OOM never reaches an eval. What the cap counts in
-can't be pinned. It counts the reranker's tokens once its tokenizer has
-loaded, and characters until then
+`pinned_settings`), the two rerank caps among them: every rerank row is
+measured under `RERANK_MAX_DOC_TOKENS=768` and `RERANK_MAX_QUERY_TOKENS=256`,
+whatever the host sets, so caps lowered after a reranker OOM never reach an
+eval. What the caps count in can't be pinned. They count the reranker's
+tokens once its tokenizer has loaded, and characters until then
 ([runbook](runbook.md#first-run-model-downloads)). So each of the three
 reads the unit before its first rerank row and again after its last, and
 its results record what the rerank rows ran under:
 
 | Field | What it holds |
 |---|---|
-| `rerank_max_doc_tokens` | The cap: the pinned one, never the host's |
-| `rerank_cap_counted_in` | What it counted in: `tokens`; `chars` when the reranker's tokenizer could not be loaded, which trims more than it needs to; or `mixed` when it loaded between the two readings, so the earlier rows counted characters and the later ones tokens. A loaded tokenizer is kept, so two readings that agree held for the whole run |
+| `rerank_max_doc_tokens` | The document cap: the pinned one, never the host's |
+| `rerank_max_query_tokens` | The question cap, pinned the same way. It cuts no question the eval datasets hold, even while it counts characters: none is over 32 tokens or 111 characters |
+| `rerank_cap_counted_in` | What both caps counted in (they share the tokenizer): `tokens`; `chars` when the reranker's tokenizer could not be loaded, which trims more than it needs to; or `mixed` when it loaded between the two readings, so the earlier rows counted characters and the later ones tokens. A loaded tokenizer is kept, so two readings that agree held for the whole run |
 
 A run whose first reading is `chars` logs a warning before it measures
-anything. When the cap did not count tokens throughout, the matrix and chat
+anything. When the caps did not count tokens throughout, the matrix and chat
 summaries say so in one line above the results path; the cookbook's names
 the unit in its over-cap line.
 
@@ -766,9 +772,10 @@ Each sweep entry carries the same fields, under its strategy's key
 file: rows sit under their index's heading, rows outside the six print dim,
 and `s/question` is `seconds` over the question count. A file from before
 the strategy table still renders — by raw key, with a dash for the time.
-Beside `configs`, the file records the rerank cap every rerank row ran
-under, the sweep's included: `rerank_max_doc_tokens` and
-`rerank_cap_counted_in` ([above](#evaluation-flows)).
+Beside `configs`, the file records the rerank caps every rerank row ran
+under, the sweep's included: `rerank_max_doc_tokens`,
+`rerank_max_query_tokens` and `rerank_cap_counted_in`
+([above](#evaluation-flows)).
 
 !!! note "The fixtures corpus saturates the matrix"
     At 16 chunks, k ≤ 20 ≥ corpus size, so every config scores 1.000 at
@@ -859,9 +866,10 @@ stores before they start:
 2. Send the reranker one tiny request. A rerank worker that has stopped
    answering then fails the run in one timeout, before the fill.
 3. Fill the blurb cache. This is the only step that calls the LLM.
-4. Read the rerank document cap (`RERANK_MAX_DOC_TOKENS` as the evals pin
-   it) and what it counts in, then count the rerank documents it cuts, with
-   and without their blurbs.
+4. Read the rerank caps (`RERANK_MAX_DOC_TOKENS` and
+   `RERANK_MAX_QUERY_TOKENS` as the evals pin them) and what they count in,
+   then count the rerank documents the document cap cuts, with and without
+   their blurbs.
 5. Start the ephemeral stores and run the table's loop over both indexes:
    ingest the chunks as they are, analyze, check the answer key and
    measure, then reingest each chunk with its cached blurb, analyze and
@@ -886,7 +894,7 @@ the four fields above), and adds:
 | `dataset` | The source repository and commit, and the document and chunk counts |
 | `chat_model` | The LLM that wrote the blurbs (`BASE_MODEL`) |
 | `blurbs` | The `cache` file and the fill's counts: blurbs `reused` and `generated`, how many are `empty`, and `generate_seconds` |
-| `rerank_max_doc_tokens`, `rerank_cap_counted_in` | The rerank document cap as the evals pin it, and what it counted in: `tokens`, `chars` or `mixed` ([above](#evaluation-flows)). The over-cap count below is taken right after the first reading, in its unit |
+| `rerank_max_doc_tokens`, `rerank_max_query_tokens`, `rerank_cap_counted_in` | The rerank document and question caps as the evals pin them, and what they counted in: `tokens`, `chars` or `mixed` ([above](#evaluation-flows)). The over-cap count below is taken right after the first reading, in its unit |
 | `rerank_docs_over_cap` | How many chunks' rerank documents the cap cuts, as `content_only` and as `content_and_blurb` |
 | `rerank_input` | The contextual index's two rerank rows compared per question at recall@`k` (10): the questions where `content_and_blurb_better`, where `content_only_better`, and `tied` |
 | `ambiguous_golden` | The golden chunks whose text another chunk repeats word for word, by the dataset's labels |

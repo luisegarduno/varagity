@@ -2090,6 +2090,7 @@ class TestRunCookbookEval:
         document = harness.run()
 
         assert document["rerank_max_doc_tokens"] == 768
+        assert document["rerank_max_query_tokens"] == 256
         assert document["rerank_cap_counted_in"] == "chars"
         assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
 
@@ -2112,16 +2113,20 @@ class TestRunCookbookEval:
             assert [len(text.split()) for text in documents] == [12, 12, 12, 12, 9]
 
     @pytest.mark.usefixtures("word_tokenizer")
-    def test_a_cap_lowered_on_the_host_reaches_neither_the_count_nor_the_reranker(
+    def test_caps_lowered_on_the_host_reach_neither_the_count_nor_the_reranker(
         self, harness: Harness, settings_env: Callable[..., None]
     ) -> None:
-        """As after an OOM: five words would cut nearly every rerank document here."""
-        settings_env(RERANK_MAX_DOC_TOKENS=5)
+        """As after an OOM: five words would cut most rerank documents here, two every question."""
+        settings_env(RERANK_MAX_DOC_TOKENS=5, RERANK_MAX_QUERY_TOKENS=2)
 
         document = harness.run()
 
-        assert document["rerank_max_doc_tokens"] == 768
+        assert (document["rerank_max_doc_tokens"], document["rerank_max_query_tokens"]) == (
+            768,
+            256,
+        )
         assert document["pinned_settings"]["RERANK_MAX_DOC_TOKENS"] == "768"
+        assert document["pinned_settings"]["RERANK_MAX_QUERY_TOKENS"] == "256"
         assert document["rerank_cap_counted_in"] == "tokens"
         assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
         # Every rerank row read its documents whole: 8 words a chunk and 4 for
@@ -2130,6 +2135,9 @@ class TestRunCookbookEval:
         assert [
             [len(text.split()) for text in documents] for _, documents in harness.rerank.calls[1:]
         ] == [bare] * len(QUESTIONS) + [with_blurbs] * len(QUESTIONS) + [bare] * len(QUESTIONS)
+        # And every question whole, for each of the three rerank rows.
+        questions = [question for question, _ in QUESTIONS]
+        assert [query for query, _ in harness.rerank.calls[1:]] == questions * 3
 
     def test_a_cap_unit_that_changes_mid_run_is_recorded_as_mixed(
         self, harness: Harness, monkeypatch: pytest.MonkeyPatch

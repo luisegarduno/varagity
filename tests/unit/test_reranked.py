@@ -1,9 +1,9 @@
 """Unit tests for the reranked retriever (spec_v2 §5.2) and apply_rerank.
 
-The rerank document cap is tested over ``word_tokenizer`` (``conftest.py``):
-one token per whitespace-separated word, so each case's token count can be
-read off its strings. Without that fixture no tokenizer loads, and the cap
-counts characters.
+The rerank length caps, each document's and the question's, are tested over
+``word_tokenizer`` (``conftest.py``): one token per whitespace-separated
+word, so each case's token count can be read off its strings. Without that
+fixture no tokenizer loads, and the caps count characters.
 """
 
 import logging
@@ -12,10 +12,15 @@ from collections.abc import Callable
 import pytest
 from tokenizers import Tokenizer
 
+from varagity.config import Settings
 from varagity.models.rerank import RerankResult
 from varagity.retrieval import RETRIEVER_REGISTRY, get_retriever
+from varagity.retrieval import reranked as reranked_module
 from varagity.retrieval.reranked import RerankedRetriever, apply_rerank, rerank_document
 from varagity.stores.records import RetrievalTrace, RetrievedChunk
+
+# A question pasted under a traceback: nine words, the question itself last.
+PASTED_QUESTION = "Traceback (most recent call last): why does this fail?"
 
 
 def _chunk(
@@ -335,6 +340,114 @@ class TestRerankedRetriever:
         client = FakeRerank([RerankResult(index=i, relevance_score=1.0) for i in range(2)])
         RerankedRetriever(base=base, rerank=client).retrieve("q", k=2, verbose=0)
         assert client.calls == [("q", [f"chunk content {i}\n\nContext: blurb" for i in range(2)])]
+
+    def test_a_long_query_is_cut_for_the_cross_encoder_alone(
+        self,
+        rerank_settings: Callable[..., None],
+        word_tokenizer: Tokenizer,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The head is kept: the cross-encoder loses the question's end, retrieval doesn't."""
+        rerank_settings(RERANK_MAX_QUERY_TOKENS=3)
+        base = FakeBase([_traced_chunk(i, 0.5, fused_rank=i + 1) for i in range(2)])
+        client = FakeRerank([RerankResult(index=i, relevance_score=1.0) for i in range(2)])
+        retriever = RerankedRetriever(base=base, rerank=client)
+
+        # As the query flow runs it: the embed stage, then retrieval.
+        with caplog.at_level(logging.DEBUG, logger=reranked_module.logger.name):
+            vector = retriever.encode_query(PASTED_QUESTION, verbose=0)
+            retriever.retrieve(PASTED_QUESTION, k=2, verbose=0, query_vector=vector)
+
+        # The base retriever encoded (HyDE writes its passage there) and
+        # searched with the whole query.
+        assert base.encoded == [PASTED_QUESTION]
+        assert base.retrieve_calls == [
+            {"query": PASTED_QUESTION, "k": 5, "query_vector": [0.25, -0.25]}
+        ]
+        # The cross-encoder judged the first three words; the documents are untouched.
+        head = "Traceback (most recent"
+        assert client.calls == [(head, ["chunk content 0", "chunk content 1"])]
+        [record] = [r for r in caplog.records if r.name == reranked_module.logger.name]
+        assert record.levelno == logging.INFO
+        assert record.getMessage() == (
+            "the question is over RERANK_MAX_QUERY_TOKENS (3), so the cross-encoder judges "
+            f"its first {len(head)} of {len(PASTED_QUESTION)} characters; retrieval used all of it"
+        )
+
+    def test_a_query_within_the_cap_reaches_the_cross_encoder_unchanged(
+        self,
+        rerank_settings: Callable[..., None],
+        word_tokenizer: Tokenizer,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Three words against a cap of three: nothing is cut, and nothing is logged."""
+        rerank_settings(RERANK_MAX_QUERY_TOKENS=3)
+        base = FakeBase([_traced_chunk(0, 0.5, fused_rank=1)])
+        client = FakeRerank([RerankResult(index=0, relevance_score=1.0)])
+
+        with caplog.at_level(logging.DEBUG, logger=reranked_module.logger.name):
+            RerankedRetriever(base=base, rerank=client).retrieve(
+                "what powers Aurora?", k=1, verbose=0
+            )
+
+        assert client.calls == [("what powers Aurora?", ["chunk content 0"])]
+        assert [r for r in caplog.records if r.name == reranked_module.logger.name] == []
+
+    @pytest.mark.parametrize(
+        ("max_query_tokens", "expected"),
+        [
+            (1, "Traceback"),
+            (5, "Traceback (most recent call last):"),
+            (8, "Traceback (most recent call last): why does this"),
+            (9, PASTED_QUESTION),
+        ],
+    )
+    def test_the_query_is_capped_at_the_setting(
+        self,
+        rerank_settings: Callable[..., None],
+        word_tokenizer: Tokenizer,
+        max_query_tokens: int,
+        expected: str,
+    ) -> None:
+        """RERANK_MAX_QUERY_TOKENS is the number of words the cross-encoder reads here."""
+        rerank_settings(RERANK_MAX_QUERY_TOKENS=max_query_tokens)
+        base = FakeBase([_traced_chunk(0, 0.5, fused_rank=1)])
+        client = FakeRerank([RerankResult(index=0, relevance_score=1.0)])
+        RerankedRetriever(base=base, rerank=client).retrieve(PASTED_QUESTION, k=1, verbose=0)
+        assert [query for query, _ in client.calls] == [expected]
+
+    def test_the_shipped_caps_hold_every_pair_to_the_1028_tokens_infinity_proves(
+        self, rerank_settings: Callable[..., None], word_tokenizer: Tokenizer
+    ) -> None:
+        """A 1,600-token paste above the question, and a candidate over the document cap."""
+        rerank_settings(
+            **{
+                name: Settings.model_fields[name].default
+                for name in ("RERANK_MAX_DOC_TOKENS", "RERANK_MAX_QUERY_TOKENS")
+            }
+        )
+        paste = " ".join(["frame"] * 1_600) + " why does this fail?"
+        chunk = _traced_chunk(0, 0.5, fused_rank=1, context=" ".join(["blurb"] * 500))
+        base = FakeBase([chunk.model_copy(update={"content": " ".join(["word"] * 1_000)})])
+        client = FakeRerank([RerankResult(index=0, relevance_score=1.0)])
+
+        RerankedRetriever(base=base, rerank=client).retrieve(paste, k=1, verbose=0)
+
+        assert base.retrieve_calls[0]["query"] == paste
+        [(query, [document])] = client.calls
+        assert (len(query.split()), len(document.split())) == (256, 768)
+        assert len(query.split()) + len(document.split()) + 4 == 1_028  # + the pair's specials
+
+    def test_without_a_tokenizer_the_query_cap_counts_characters(
+        self, rerank_settings: Callable[..., None]
+    ) -> None:
+        """No tokenizer loads (the conftest guard): the question keeps that many characters."""
+        rerank_settings(RERANK_MAX_QUERY_TOKENS=11)
+        base = FakeBase([_traced_chunk(0, 0.5, fused_rank=1)])
+        client = FakeRerank([RerankResult(index=0, relevance_score=1.0)])
+        RerankedRetriever(base=base, rerank=client).retrieve("what powers Aurora?", k=1, verbose=0)
+        assert base.retrieve_calls[0]["query"] == "what powers Aurora?"
+        assert [query for query, _ in client.calls] == ["what powers"]
 
     def test_pool_widens_to_k_when_k_exceeds_candidates(
         self, rerank_settings: Callable[..., None]

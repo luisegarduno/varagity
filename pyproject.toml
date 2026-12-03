@@ -50,10 +50,10 @@ dependencies = [
     "rich>=15.0.0",
     "tenacity>=9.1.4",
     "tiktoken>=0.13.0",
-    # The rerank document cap counts in the reranker's own tokens
-    # (varagity.models.rerank): declared directly so the cap survives docling
-    # changing its dependencies — already in the resolved set transitively
-    # (docling → transformers), so no image growth.
+    # The rerank length caps (each document's, the question's) count in the
+    # reranker's own tokens (varagity.models.rerank): declared directly so the
+    # caps survive docling changing its dependencies — already in the
+    # resolved set transitively (docling → transformers), so no image growth.
     "tokenizers>=0.22",
     # Declared directly (not just via docling[easyocr]) so the [tool.uv.sources]
     # CPU-wheel pin below applies — uv sources only bind to declared deps.

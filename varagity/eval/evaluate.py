@@ -63,11 +63,11 @@ chunk boundaries, and pinning keeps runs comparable across machines. Pins
 are applied by exporting environment variables and clearing the settings
 cache — the same mechanism the test suite uses — because deep pipeline
 code resolves ``get_settings()`` internally; the eval harness is a
-single-threaded CLI path, where this is safe. The rerank rows' document cap
-(``RERANK_MAX_DOC_TOKENS``) is among the pins, and what it counts in can
-still change partway through a run (the reranker's tokenizer may load
-late), so every run over the rerank rows records how its cap ran
-(:class:`RerankCapWatch`).
+single-threaded CLI path, where this is safe. The rerank rows' length caps
+(``RERANK_MAX_DOC_TOKENS`` on each document, ``RERANK_MAX_QUERY_TOKENS`` on
+the question) are among the pins, and what they count in can still change
+partway through a run (the reranker's tokenizer may load late), so every
+run over the rerank rows records how its caps ran (:class:`RerankCapWatch`).
 
 The **chat-engine eval** (spec_v3 §4.9) is the multi-turn
 counterpart: every registered chat engine runs the hand-authored
@@ -155,14 +155,15 @@ RESULTS_DIR = Path("data/eval/results")
 # pins (spec_v2 §5.5) hold RERANK_TOP_N at max(K_VALUES) so the rerank
 # rows fill the deepest reported cut, and TOP_K alongside it so the
 # combination stays valid whatever RETRIEVAL_METHOD the host env selects.
-# RERANK_MAX_DOC_TOKENS holds the rerank document cap at its shipped
-# default: the runbook's advice after a reranker OOM is to lower it, and a
-# host env lowered that way would otherwise silently change what the
-# reranker judges (chunks cut short, blurbs dropped) with nothing in the
-# results to show it. The results record the cap, and what it counted in
-# (RerankCapWatch). The HyDE pins are the PINNED_CHAT_SETTINGS lesson over
-# again: a host env with HYDE_ENABLED=false would silently measure the
-# HyDE rows as plain hybrid(+rerank).
+# RERANK_MAX_DOC_TOKENS and RERANK_MAX_QUERY_TOKENS hold the rerank length
+# caps at their shipped defaults: the runbook's advice after a reranker OOM
+# is to lower them, and a host env lowered that way would otherwise silently
+# change what the reranker judges (chunks cut short, blurbs dropped,
+# questions cut) with nothing in the results to show it. The results record
+# both caps, and what they counted in (RerankCapWatch). The HyDE pins are
+# the PINNED_CHAT_SETTINGS lesson over again: a host env with
+# HYDE_ENABLED=false would silently measure the HyDE rows as plain
+# hybrid(+rerank).
 PINNED_EVAL_SETTINGS: dict[str, str] = {
     "ALLOWED_EXTENSIONS": ".pdf,.txt,.md",
     "CHUNKING_STRATEGY": "recursive_character",
@@ -181,6 +182,7 @@ PINNED_EVAL_SETTINGS: dict[str, str] = {
     "RERANK_CANDIDATES": "40",
     "RERANK_TOP_N": "20",
     "RERANK_MAX_DOC_TOKENS": "768",
+    "RERANK_MAX_QUERY_TOKENS": "256",
     "HYDE_ENABLED": "true",
     "HYDE_BASE_METHOD": "hybrid",
     "HYDE_MAX_TOKENS": "1024",
@@ -631,59 +633,73 @@ RerankCapCountedIn = Literal["tokens", "chars", "mixed"]
 
 @dataclass(frozen=True)
 class RerankCapWatch:
-    """The document cap a run's rerank rows are measured under, read at both ends.
+    """The length caps a run's rerank rows are measured under, read at both ends.
 
     Every rerank row holds each document to ``RERANK_MAX_DOC_TOKENS``
-    (:func:`~varagity.retrieval.reranked.rerank_document`), which
-    :data:`PINNED_EVAL_SETTINGS` pins. The cap counts the reranker's own
-    tokens, or characters while its tokenizer is not loaded, and a retried
-    load that succeeds partway through a run switches it from characters to
-    tokens, never back (:func:`~varagity.models.rerank.rerank_cap_unit`).
-    One reading can't speak for a whole run, so a run takes two:
-    :meth:`start` before its first rerank row and :meth:`finish` after its
-    last. As the unit never goes back to characters, two readings that agree
-    held for everything between them, and two that don't mean the run was
-    capped partly in characters.
+    (:func:`~varagity.retrieval.reranked.rerank_document`) and the question
+    to ``RERANK_MAX_QUERY_TOKENS``
+    (:meth:`~varagity.retrieval.reranked.RerankedRetriever.retrieve`), and
+    :data:`PINNED_EVAL_SETTINGS` pins both. The caps count the reranker's
+    own tokens, or characters while its tokenizer is not loaded, and a
+    retried load that succeeds partway through a run switches them from
+    characters to tokens, never back
+    (:func:`~varagity.models.rerank.rerank_cap_unit`). They share the
+    tokenizer, so they always count in the same unit. One reading can't
+    speak for a whole run, so a run takes two: :meth:`start` before its
+    first rerank row and :meth:`finish` after its last. As the unit never
+    goes back to characters, two readings that agree held for everything
+    between them, and two that don't mean the run was capped partly in
+    characters.
 
-    The matrix, the chat eval and the cookbook eval all record their cap
+    The matrix, the chat eval and the cookbook eval all record their caps
     through this class, so their results documents agree.
 
     Attributes:
-        max_doc_tokens: The cap as the rerank rows read it:
+        max_doc_tokens: The document cap as the rerank rows read it:
             ``RERANK_MAX_DOC_TOKENS`` under :func:`pinned_eval_settings`,
             whatever the host env sets.
-        counted_in_at_start: What the cap counted in when measuring started.
+        max_query_tokens: The question cap, read the same way:
+            ``RERANK_MAX_QUERY_TOKENS`` under :func:`pinned_eval_settings`.
+        counted_in_at_start: What the caps counted in when measuring started.
     """
 
     max_doc_tokens: int
+    max_query_tokens: int
     counted_in_at_start: Literal["tokens", "chars"]
 
     @classmethod
     def start(cls) -> "RerankCapWatch":
-        """Read the cap, and what it counts in, as measuring starts.
+        """Read the caps, and what they count in, as measuring starts.
 
         Call it before the first rerank row, and before anything else the
         unit labels (the cookbook eval's over-cap count). Reading the unit
         loads the reranker's tokenizer when nothing has loaded it and no
         failed load is cooling down. A start on characters logs a warning,
-        since the rerank rows are then measured with a character cap.
+        since the rerank rows are then measured with character caps.
 
         Returns:
-            The cap, and the unit it counts in now.
+            The caps, and the unit they count in now.
         """
         with pinned_eval_settings():
-            max_doc_tokens = get_settings().RERANK_MAX_DOC_TOKENS
+            settings = get_settings()
+            max_doc_tokens = settings.RERANK_MAX_DOC_TOKENS
+            max_query_tokens = settings.RERANK_MAX_QUERY_TOKENS
         counted_in = rerank_cap_unit()
         if counted_in == "chars":
             logger.warning(
                 "the reranker's tokenizer is not loaded, so the rerank rows are being measured "
-                "with a %d-character document cap instead of a %d-token one. It trims more than "
-                "it needs to, and their scores don't compare with a token-capped run's; the "
-                "results record the unit as rerank_cap_counted_in",
+                "with a %d-character document cap and a %d-character question cap instead of "
+                "token ones. They trim more than they need to, and the rows' scores don't "
+                "compare with a token-capped run's; the results record the unit as "
+                "rerank_cap_counted_in",
                 max_doc_tokens,
-                max_doc_tokens,
+                max_query_tokens,
             )
-        return cls(max_doc_tokens=max_doc_tokens, counted_in_at_start=counted_in)
+        return cls(
+            max_doc_tokens=max_doc_tokens,
+            max_query_tokens=max_query_tokens,
+            counted_in_at_start=counted_in,
+        )
 
     def finish(self) -> dict[str, int | str]:
         """Read the unit again as measuring ends, and give the results document's fields.
@@ -691,15 +707,20 @@ class RerankCapWatch:
         Call it after the last rerank row.
 
         Returns:
-            ``rerank_max_doc_tokens``, the cap, and ``rerank_cap_counted_in``:
-            the unit when both readings agree, ``"mixed"`` when they don't
-            (the reranker's tokenizer loaded partway through the run, so
-            whatever was capped before that counted characters).
+            ``rerank_max_doc_tokens`` and ``rerank_max_query_tokens``, the
+            caps, and ``rerank_cap_counted_in``: the unit when both readings
+            agree, ``"mixed"`` when they don't (the reranker's tokenizer
+            loaded partway through the run, so whatever was capped before
+            that counted characters).
         """
         counted_in: RerankCapCountedIn = (
             self.counted_in_at_start if rerank_cap_unit() == self.counted_in_at_start else "mixed"
         )
-        return {"rerank_max_doc_tokens": self.max_doc_tokens, "rerank_cap_counted_in": counted_in}
+        return {
+            "rerank_max_doc_tokens": self.max_doc_tokens,
+            "rerank_max_query_tokens": self.max_query_tokens,
+            "rerank_cap_counted_in": counted_in,
+        }
 
 
 def measure_retriever(
@@ -887,7 +908,7 @@ def measure_strategies(
        ``{strategy}_{index}``.
 
     The pins cover the measurements as well as the ingest, because the
-    retrievers read their depths and weights, and the rerank document cap,
+    retrievers read their depths and weights, and the rerank length caps,
     from settings.
 
     A config's ``seconds`` is the wall-clock time of its one
@@ -1016,11 +1037,12 @@ def run_matrix(
     Returns:
         The results document (also written to ``results_dir``), with a
         ``"results_path"`` key naming the file. Its
-        ``rerank_max_doc_tokens`` is the document cap every rerank row (the
-        sweep's included) ran under, and ``rerank_cap_counted_in`` what the
-        cap counted in for the whole run: ``"tokens"``, ``"chars"`` when
-        the reranker's tokenizer could not be loaded, or ``"mixed"`` when it
-        loaded partway through (:class:`RerankCapWatch`).
+        ``rerank_max_doc_tokens`` and ``rerank_max_query_tokens`` are the
+        document and question caps every rerank row (the sweep's included)
+        ran under, and ``rerank_cap_counted_in`` what the caps counted in
+        for the whole run: ``"tokens"``, ``"chars"`` when the reranker's
+        tokenizer could not be loaded, or ``"mixed"`` when it loaded
+        partway through (:class:`RerankCapWatch`).
 
     Raises:
         ValueError: If ``verbose`` is invalid, or the golden set doesn't
@@ -1038,7 +1060,7 @@ def run_matrix(
     embeddings = get_model("embedding")
     llm = get_model("default")
     rerank = get_model("rerank")
-    # The rerank rows' document cap and its unit, read before the first
+    # The rerank rows' length caps and their unit, read before the first
     # rerank row; the unit is read again after the sweep's last one.
     rerank_cap = RerankCapWatch.start()
 
@@ -1188,9 +1210,10 @@ def run_chat_eval(
     Returns:
         The results document (also written to ``results_dir``), with a
         ``"results_path"`` key naming the file. Its
-        ``rerank_max_doc_tokens`` and ``rerank_cap_counted_in`` record the
-        document cap the ``reranked`` scores ran under, as
-        :func:`run_matrix`'s do (:class:`RerankCapWatch`).
+        ``rerank_max_doc_tokens``, ``rerank_max_query_tokens`` and
+        ``rerank_cap_counted_in`` record the length caps the ``reranked``
+        scores ran under, as :func:`run_matrix`'s do
+        (:class:`RerankCapWatch`).
 
     Raises:
         ValueError: If ``verbose`` is invalid or a fixture fails
@@ -1214,7 +1237,7 @@ def run_chat_eval(
     embeddings = get_model("embedding")
     llm = get_model("default")
     rerank = get_model("rerank")
-    # The `reranked` config's document cap and its unit, read before the
+    # The `reranked` config's length caps and their unit, read before the
     # first turn is scored; the unit is read again after the last.
     rerank_cap = RerankCapWatch.start()
 

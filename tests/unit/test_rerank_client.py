@@ -485,7 +485,7 @@ class TestRerankTokenizerLoader:
         first, second = (record.getMessage() for record in records)
         assert first.startswith(
             f"reranker tokenizer for {MODEL!r} did not load (attempt 1: OSError: 429 Too Many "
-            "Requests). The rerank document cap counts characters, which trims more than it "
+            "Requests). The rerank length cap counts characters, which trims more than it "
             "needs to, until the next attempt, made at its first use 30 s or more from now."
         )
         for cause in (
@@ -520,7 +520,7 @@ class TestRerankTokenizerLoader:
             assert load_rerank_tokenizer() is word_tokenizer  # said once, not on every call
         infos = [record for record in _rerank_logs(caplog) if record.levelno == logging.INFO]
         assert [record.getMessage() for record in infos] == [
-            f"reranker tokenizer for {MODEL!r} loaded on attempt 3; the rerank document cap "
+            f"reranker tokenizer for {MODEL!r} loaded on attempt 3; the rerank length cap "
             "counts tokens again"
         ]
 

@@ -566,7 +566,9 @@ out of scope for now; it gets its own set later.
     2. cross-encode every candidate — its **original `content` plus its
        situating blurb**, in the cookbook's `"{content}\n\nContext: {blurb}"`
        format, capped at `RERANK_MAX_DOC_TOKENS` with the blurb trimmed
-       first — against the query at infinity's
+       first — against the query, its head capped at `RERANK_MAX_QUERY_TOKENS`
+       for the cross-encoder only (768 + 256 + 4 special tokens = the 1,028
+       infinity proves at startup), at infinity's
        `POST /v1/rerank` with `bge-reranker-v2-m3` — a dedicated `httpx`
        `RerankClient`, since the endpoint is not an OpenAI-SDK method, with the
        other clients' `tenacity` posture, except that a read timeout is not

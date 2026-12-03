@@ -316,23 +316,31 @@ rather than forking fusion:
 2. cross-encode every candidate against the query with `bge-reranker-v2-m3`
    at infinity's `/v1/rerank`, each judged as its original `content` plus its
    situating blurb — the cookbook's `"{content}\n\nContext: {blurb}"` format
-   (`rerank_document`), capped at `RERANK_MAX_DOC_TOKENS`;
+   (`rerank_document`), capped at `RERANK_MAX_DOC_TOKENS`, against the query
+   capped at `RERANK_MAX_QUERY_TOKENS`;
 3. keep the `min(k, RERANK_TOP_N)` most relevant, recording `rerank_score` and
    `rerank_delta` on each chunk's trace.
 
-The cap (default 768) counts in the reranker's own tokens, with the
+Both caps (defaults 768 and 256) count in the reranker's own tokens, with the
 tokenizer loaded on first use and kept for the life of the process
-(`varagity/models/rerank.py`). While it can't be loaded, the cap counts
+(`varagity/models/rerank.py`). While it can't be loaded, they count
 characters, and a later question retries the load after a cool-down
-([runbook](runbook.md#first-run-model-downloads)). The blurb is trimmed
-first, and the chunk is cut only when it is over the cap by itself. With a
-question of up to 256 tokens and a pair's 4 special tokens,
-no pair is then longer than the 1,028 tokens infinity warms the reranker up
-with at startup. Longer pairs can exhaust the reranker's GPU memory, after
-which it stops answering
-([runbook](runbook.md#the-reranker-rides-the-embedding-container)). The
-setting is env-only: it is not a runtime override, so the API surface does
-not carry it.
+([runbook](runbook.md#first-run-model-downloads)). In a document the blurb
+is trimmed first, and the chunk is cut only when it is over the cap by
+itself. With the pair's 4 special tokens, no pair is then longer than the
+768 + 256 + 4 = 1,028 tokens infinity warms the reranker up with at
+startup. Longer pairs can exhaust the reranker's GPU memory, after which it
+stops answering ([runbook](runbook.md#the-reranker-rides-the-embedding-container)).
+The question needs its cap as much as the documents do: the chat request
+puts no limit on a message, and a pasted traceback of a few thousand
+characters is over a thousand tokens by itself.
+
+The question is cut for the cross-encoder alone, and keeps its head: the
+base retriever (HyDE included) and the condenser get all of it. So when a
+question follows a long paste, such as a traceback, the cross-encoder may
+not see the question's end, though retrieval used the whole query. A
+question that is cut is logged at INFO. Both settings are env-only: they
+are not runtime overrides, so the API surface does not carry them.
 
 `RERANK_ENABLED=false` is a **kill switch, not a method**:
 `RETRIEVAL_METHOD=reranked` then degrades to its base method's ranking and

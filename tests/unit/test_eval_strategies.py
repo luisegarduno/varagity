@@ -4,8 +4,8 @@ The table is pinned the way ``test_config.py`` pins the registry
 vocabularies: its keys, the six, the views derived from it, and what each of
 today's rows is wired to. ``measure_strategies`` is then driven by scripted
 rows, a recording ingest and a hand-advanced clock, so its timeline and
-every ``seconds`` it reports are exact. The rerank cap a run records
-(``RerankCapWatch``) is read on scripted units. Last, ``run_matrix`` runs
+every ``seconds`` it reports are exact. The rerank caps a run records
+(``RerankCapWatch``) are read on scripted units. Last, ``run_matrix`` runs
 the real table end to end over faked stores and model clients: the live run
 needs Docker and the GPU services, so this is the one place the whole
 runner executes without them.
@@ -627,25 +627,33 @@ def _evaluate_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
 
 @pytest.mark.usefixtures("settings_env")
 class TestRerankCapWatch:
-    def test_the_evals_pin_the_cap_at_its_shipped_default(self) -> None:
-        assert PINNED_EVAL_SETTINGS["RERANK_MAX_DOC_TOKENS"] == "768"
-        assert Settings.model_fields["RERANK_MAX_DOC_TOKENS"].default == 768
+    @pytest.mark.parametrize(
+        ("name", "pinned"), [("RERANK_MAX_DOC_TOKENS", 768), ("RERANK_MAX_QUERY_TOKENS", 256)]
+    )
+    def test_the_evals_pin_each_cap_at_its_shipped_default(self, name: str, pinned: int) -> None:
+        assert PINNED_EVAL_SETTINGS[name] == str(pinned)
+        assert Settings.model_fields[name].default == pinned
 
-    def test_the_cap_is_the_pinned_one_whatever_the_host_sets(
+    def test_the_caps_are_the_pinned_ones_whatever_the_host_sets(
         self, settings_env: Callable[..., None]
     ) -> None:
-        """As after a reranker OOM: the host's cap is lowered, the eval's is not."""
-        settings_env(RERANK_MAX_DOC_TOKENS=256)
+        """As after a reranker OOM: the host's caps are lowered, the eval's are not."""
+        settings_env(RERANK_MAX_DOC_TOKENS=256, RERANK_MAX_QUERY_TOKENS=64)
 
         watch = RerankCapWatch.start()
 
-        assert watch.max_doc_tokens == 768
-        assert get_settings().RERANK_MAX_DOC_TOKENS == 256  # the pins are lifted again
+        assert (watch.max_doc_tokens, watch.max_query_tokens) == (768, 256)
+        # The pins are lifted again.
+        settings = get_settings()
+        assert (settings.RERANK_MAX_DOC_TOKENS, settings.RERANK_MAX_QUERY_TOKENS) == (256, 64)
 
-    def test_a_changed_pin_is_the_cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_changed_pins_are_the_caps(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(PINNED_EVAL_SETTINGS, "RERANK_MAX_DOC_TOKENS", "512")
+        monkeypatch.setitem(PINNED_EVAL_SETTINGS, "RERANK_MAX_QUERY_TOKENS", "128")
 
-        assert RerankCapWatch.start().max_doc_tokens == 512
+        watch = RerankCapWatch.start()
+
+        assert (watch.max_doc_tokens, watch.max_query_tokens) == (512, 128)
 
     @pytest.mark.parametrize(
         ("at_start", "at_end", "recorded"),
@@ -668,12 +676,16 @@ class TestRerankCapWatch:
         watch = RerankCapWatch.start()  # the first reading, and only that one
 
         assert watch.counted_in_at_start == at_start
-        assert watch.finish() == {"rerank_max_doc_tokens": 768, "rerank_cap_counted_in": recorded}
+        assert watch.finish() == {
+            "rerank_max_doc_tokens": 768,
+            "rerank_max_query_tokens": 256,
+            "rerank_cap_counted_in": recorded,
+        }
 
     def test_a_start_on_characters_warns_that_the_rerank_rows_count_characters(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """No test loads the reranker's tokenizer, so here the cap counts characters."""
+        """No test loads the reranker's tokenizer, so here the caps count characters."""
         with caplog.at_level(logging.WARNING, logger=evaluate.logger.name):
             watch = RerankCapWatch.start()
 
@@ -682,7 +694,8 @@ class TestRerankCapWatch:
         assert warning.levelno == logging.WARNING
         assert warning.getMessage().startswith(
             "the reranker's tokenizer is not loaded, so the rerank rows are being measured "
-            "with a 768-character document cap instead of a 768-token one."
+            "with a 768-character document cap and a 256-character question cap instead of "
+            "token ones."
         )
 
     @pytest.mark.usefixtures("word_tokenizer")
@@ -691,7 +704,11 @@ class TestRerankCapWatch:
             watch = RerankCapWatch.start()
             fields = watch.finish()
 
-        assert fields == {"rerank_max_doc_tokens": 768, "rerank_cap_counted_in": "tokens"}
+        assert fields == {
+            "rerank_max_doc_tokens": 768,
+            "rerank_max_query_tokens": 256,
+            "rerank_cap_counted_in": "tokens",
+        }
         assert _evaluate_logs(caplog) == []
 
 
@@ -922,24 +939,26 @@ class TestRunMatrix:
                 assert isinstance(entry["seconds"], float) and entry["seconds"] >= 0
                 assert entry["recall"] == {str(k): 1.0 for k in K_VALUES}
 
-    def test_the_document_records_the_pinned_cap_and_what_it_counted_in(
+    def test_the_document_records_the_pinned_caps_and_what_they_counted_in(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         document = run_fake_matrix(tmp_path, monkeypatch).document
 
-        # No test loads the reranker's tokenizer, so the cap counted characters.
-        assert (document["rerank_max_doc_tokens"], document["rerank_cap_counted_in"]) == (
-            768,
-            "chars",
-        )
+        # No test loads the reranker's tokenizer, so the caps counted characters.
+        assert (
+            document["rerank_max_doc_tokens"],
+            document["rerank_max_query_tokens"],
+            document["rerank_cap_counted_in"],
+        ) == (768, 256, "chars")
         assert document["pinned_settings"]["RERANK_MAX_DOC_TOKENS"] == "768"
+        assert document["pinned_settings"]["RERANK_MAX_QUERY_TOKENS"] == "256"
 
     @pytest.mark.usefixtures("word_tokenizer")
-    def test_every_rerank_row_judges_whole_documents_whatever_the_host_cap(
+    def test_every_rerank_row_judges_whole_documents_and_questions_whatever_the_host_caps(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings_env: Callable[..., None]
     ) -> None:
-        """A host cap lowered after an OOM would cut each document here to three words."""
-        settings_env(RERANK_MAX_DOC_TOKENS=3)  # words, under this tokenizer
+        """Host caps lowered after an OOM: each document to three words, each question to two."""
+        settings_env(RERANK_MAX_DOC_TOKENS=3, RERANK_MAX_QUERY_TOKENS=2)  # words, here
 
         run = run_fake_matrix(tmp_path, monkeypatch)
 
@@ -948,10 +967,13 @@ class TestRunMatrix:
         assert judged == {text for _, text, _, _ in CORPUS} | {
             f"{text}\n\nContext: From {name}." for name, text, _, _ in CORPUS
         }
-        assert (run.document["rerank_max_doc_tokens"], run.document["rerank_cap_counted_in"]) == (
-            768,
-            "tokens",
-        )
+        asked = {query for query, _ in run.services.rerank.calls}
+        assert asked == {question for _, _, _, question in CORPUS}
+        assert (
+            run.document["rerank_max_doc_tokens"],
+            run.document["rerank_max_query_tokens"],
+            run.document["rerank_cap_counted_in"],
+        ) == (768, 256, "tokens")
 
     def test_a_cap_unit_that_changes_mid_run_is_recorded_as_mixed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
