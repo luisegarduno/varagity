@@ -660,10 +660,15 @@ Each blurb is appended to the file as soon as it is generated.
   `BASE_MODEL`, or editing the contextualization prompt, leaves the old file
   where it is, and going back reuses it.
 - **The server must have `BASE_MODEL` loaded.** While blurbs are missing,
-  the run asks llama.cpp which model it serves and stops with
-  `the LLM server serves […], not BASE_MODEL '…'` if it is another one. No
-  blurb is written. Load that model, or set `BASE_MODEL` to the one the
-  server has.
+  the run asks llama.cpp which model it serves: before the first blurb, and
+  again after each blurb is generated, before it is written. If it is
+  another model, the run stops with
+  `the LLM server serves […], not BASE_MODEL '…'` and writes none of that
+  model's blurbs. That holds when llama.cpp is restarted with another
+  model in the middle of a fill too: the blurbs written before the restart
+  stay, and the run resumes from them once `BASE_MODEL` is loaded again.
+  Load that model, or set `BASE_MODEL` to the one the server has, which
+  starts a new file.
 - **Other generation settings are refused.** The file's first line records
   `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` and `CONTEXTUALIZE_MAX_TOKENS`. A
   run under other values stops before any LLM call with
@@ -1277,7 +1282,7 @@ context):
 | A `reranked` question fails after 2 minutes with `no rerank response in 120 s` | infinity's rerank worker has stopped, most likely on a GPU OOM (`Failed to allocate memory for requested buffer` in its logs); the container still reads `healthy` — `docker compose restart infinity-embeddings`, and lower `RERANK_MAX_DOC_TOKENS` if it happens again ([above](#the-reranker-rides-the-embedding-container)) |
 | Logs warn `reranker tokenizer for … did not load` | The reranker's `tokenizer.json` didn't load, so the rerank cap counts characters and trims more than it needs to. The warning names the error and when the next attempt is (30 s after the first failure, doubling up to 5 min). Restore network access, or write access to the Hugging Face cache, and the next attempt recovers without a restart: an INFO line `… the rerank document cap counts tokens again` confirms it. If every attempt fails with the network fine, check that `RERANK_MODEL` (the served name, `INFINITY_SERVED_MODEL_NAME` in compose) is the reranker's Hugging Face repo id: a renamed alias never loads ([above](#first-run-model-downloads)) |
 | `eval cookbook` stops with `this blurb cache was not written under this run's settings` | `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS` or `CONTEXTUALIZE_MAX_TOKENS` is not what the cache file was written under (the error names which) — set it back, or delete the file to regenerate its blurbs ([above](#the-blurb-cache)) |
-| `eval cookbook` stops with `the LLM server serves […], not BASE_MODEL` | Blurbs are missing and llama.cpp has another model loaded — load `BASE_MODEL`, or set it to the model the server has ([above](#the-blurb-cache)) |
+| `eval cookbook` stops with `the LLM server serves […], not BASE_MODEL` | Blurbs are missing and llama.cpp has another model loaded, from the start or since a restart mid-fill (the blurbs written before the restart stay in the file) — load `BASE_MODEL`, or set it to the model the server has ([above](#the-blurb-cache)) |
 | Config change didn't take effect on ingest | Content hashes unchanged — run `ingest --reingest` (or the GUI's stale-banner action) |
 | Ingest warns `no served token count — cutting the document preamble…` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The file still ingests, situated in a shorter byte-safe head. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'` |
 | A file fails contextualization with `exceed_context_size_error` (HTTP 400) | The prompt alone overflows `LLM_CONTEXT_TOKENS`. The document preamble is fitted with the served tokenizer, so this means a chunk far past its 2048-token allowance — a token-based `CHUNK_SIZE` set very high; lower it |

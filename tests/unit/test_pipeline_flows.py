@@ -10,6 +10,7 @@ task runs, retry configuration, and the §10.1 state dict.
 
 import dataclasses
 import importlib
+import re
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ import pytest
 from prefect.cache_policies import NO_CACHE
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import FlowRunFilter
+from prefect.states import State
 from prefect.testing.utilities import prefect_test_harness
 from prometheus_client import REGISTRY
 
@@ -30,6 +32,9 @@ from tests.unit.test_backup_rag import document as backup_document
 from tests.unit.test_eval_cookbook import (
     ALL_CHUNKS,
     BASE_MODEL,
+    OTHER_MODEL,
+    SERVES_OTHER_MODEL,
+    UUID_A,
     SituatingLLM,
     blurb_cache,
     blurbs_for,
@@ -39,8 +44,14 @@ from tests.unit.test_eval_cookbook import (
 from tests.unit.test_graph_service import FAKE_FORMAT, FakeEngine
 from tests.unit.test_loader import FakeBM25, FakeEmbeddings, FakeStore
 from varagity.chat import PreparedQuery, Turn
+from varagity.eval.blurbs import BlurbCache
 from varagity.eval.containers import EphemeralStores
-from varagity.eval.cookbook import fill_blurb_cache, ingest_prechunked, load_cookbook_corpus
+from varagity.eval.cookbook import (
+    CookbookCorpus,
+    fill_blurb_cache,
+    ingest_prechunked,
+    load_cookbook_corpus,
+)
 from varagity.graph.base import GRAPH_ENGINE_REGISTRY
 from varagity.graph.records import BuildReport
 from varagity.graph.service import GraphService
@@ -495,6 +506,79 @@ class TestFlowMetrics:
         assert _sample("varagity_contextualize_latency_seconds_count") == before_ctx
 
 
+@pytest.fixture
+def blurb_settings(settings_env: Callable[..., None]) -> None:
+    """Pin what a blurb cache file's header records, as the cookbook's own tests do."""
+    settings_env(
+        BASE_MODEL=BASE_MODEL,
+        LLM_TEMPERATURE=0.6,
+        LLM_CONTEXT_TOKENS=16384,
+        CONTEXTUALIZE_MAX_TOKENS=2048,
+    )
+
+
+class RestartingLLM(SituatingLLM):
+    """The cookbook's stub LLM, whose server restarts once, on its second generation.
+
+    That generation fails as the client's own retries would after giving
+    up, so the task's retry is what re-runs the document. The server comes
+    back with the same model, or with another one when ``switch_after=1``.
+    """
+
+    failures = 0
+
+    def generate(self, messages: Sequence[dict[str, str]], **keywords: Any) -> str:
+        if len(self.asked) == 1 and not self.failures:
+            self.failures += 1
+            raise RuntimeError("llama.cpp restarting")
+        return super().generate(messages, **keywords)
+
+
+def _fill_through_the_cookbook_flow(
+    monkeypatch: pytest.MonkeyPatch,
+    dataset: CookbookCorpus,
+    cache: BlurbCache,
+    llm: SituatingLLM,
+) -> State[dict[str, Any]]:
+    """Run ``eval-cookbook`` as far as its blurb fill, with the task's retries undelayed.
+
+    The task's retry delays are zeroed via ``with_options`` (the real
+    backoff is asserted on the task itself); the retries run for real.
+
+    Args:
+        monkeypatch: Swaps the runner and the task in the flow's module.
+        dataset: The documents to fill.
+        cache: The blurb cache to fill.
+        llm: The stub LLM that writes the blurbs.
+
+    Returns:
+        The flow run's final state. A completed one holds the fill's counts.
+    """
+    eval_flow_module = importlib.import_module("varagity.pipeline.eval_flow")
+    from varagity.pipeline import cookbook_eval_flow
+
+    def fill_only(
+        *, stages: IngestStages, fill_document: Callable[..., int], verbose: int
+    ) -> dict[str, Any]:
+        # The runner's fill step, without its containers and its measurements.
+        done = fill_blurb_cache(
+            dataset,
+            cache,
+            llm,  # type: ignore[arg-type]
+            fill_document=fill_document,
+            verbose=verbose,
+        )
+        return dataclasses.asdict(done)
+
+    monkeypatch.setattr(eval_flow_module, "run_cookbook_eval", fill_only)
+    monkeypatch.setattr(
+        eval_flow_module,
+        "fill_document_blurbs_task",
+        fill_document_blurbs_task.with_options(retry_delay_seconds=0),
+    )
+    return cookbook_eval_flow(verbose=0, return_state=True)
+
+
 class TestEvalFlows:
     """The eval flows delegate to the harness with the tracked ingest."""
 
@@ -551,7 +635,7 @@ class TestEvalFlows:
         assert fill_document_blurbs_task.cache_policy is NO_CACHE
 
     def test_a_cookbook_fill_tracks_each_document_and_a_retry_resumes_it(
-        self, settings_env: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, blurb_settings: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Each document's fill is a task run, and its retry starts where the failure left it.
 
@@ -560,49 +644,11 @@ class TestEvalFlows:
         (the real backoff is asserted above); the retry itself runs for
         real, and generates only the chunk the failed attempt did not write.
         """
-        eval_flow_module = importlib.import_module("varagity.pipeline.eval_flow")
-        from varagity.pipeline import cookbook_eval_flow
-
-        settings_env(
-            BASE_MODEL=BASE_MODEL,
-            LLM_TEMPERATURE=0.6,
-            LLM_CONTEXT_TOKENS=16384,
-            CONTEXTUALIZE_MAX_TOKENS=2048,
-        )
         dataset = load_cookbook_corpus(write_corpus(tmp_path, three_documents()))
         cache = blurb_cache(tmp_path / "blurbs")
-
-        class RestartingLLM(SituatingLLM):
-            failures = 0
-
-            def generate(self, messages: Sequence[dict[str, str]], **keywords: Any) -> str:
-                if len(self.asked) == 1 and not self.failures:
-                    self.failures += 1
-                    raise RuntimeError("llama.cpp restarting")
-                return super().generate(messages, **keywords)
-
         llm = RestartingLLM(dataset)
 
-        def fill_only(
-            *, stages: IngestStages, fill_document: Callable[..., int], verbose: int
-        ) -> dict[str, Any]:
-            # The runner's fill step, without its containers and its measurements.
-            done = fill_blurb_cache(
-                dataset,
-                cache,
-                llm,  # type: ignore[arg-type]
-                fill_document=fill_document,
-                verbose=verbose,
-            )
-            return dataclasses.asdict(done)
-
-        monkeypatch.setattr(eval_flow_module, "run_cookbook_eval", fill_only)
-        monkeypatch.setattr(
-            eval_flow_module,
-            "fill_document_blurbs_task",
-            fill_document_blurbs_task.with_options(retry_delay_seconds=0),
-        )
-        state = cookbook_eval_flow(verbose=0, return_state=True)
+        state = _fill_through_the_cookbook_flow(monkeypatch, dataset, cache, llm)
 
         assert state.is_completed()
         filled = state.result()
@@ -616,6 +662,35 @@ class TestEvalFlows:
         # One task run per document: a retry is the same run's second attempt.
         names = _task_run_names(state.state_details.flow_run_id)
         assert names == ["fill_document_blurbs"] * 3
+
+    def test_a_retry_against_a_server_back_with_another_model_writes_none_of_its_blurbs(
+        self, blurb_settings: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The task's retries never put another model's blurb in a cache file.
+
+        The server goes away on the same chunk as above, but comes back
+        with another model. Each retry generates that chunk again, and the
+        check after the generation refuses it, so the task spends its
+        retries and fails, and the flow with it.
+        """
+        dataset = load_cookbook_corpus(write_corpus(tmp_path, three_documents()))
+        cache = blurb_cache(tmp_path / "blurbs")
+        llm = RestartingLLM(dataset, switch_after=1)
+
+        state = _fill_through_the_cookbook_flow(monkeypatch, dataset, cache, llm)
+
+        assert state.is_failed()
+        with pytest.raises(RuntimeError, match=re.escape(SERVES_OTHER_MODEL)):
+            state.result()
+        # The restart failed the first attempt, and each retry had the other model write the chunk.
+        assert llm.failures == 1
+        assert llm.asked == ["doc_1_chunk_0", "doc_1_chunk_1", "doc_1_chunk_1"]
+        # Only the blurb written before the restart is in the file.
+        assert blurb_cache(tmp_path / "blurbs").load() == {(UUID_A, 0): "Chunk 0 of doc_1."}
+        assert OTHER_MODEL.encode() not in cache.path.read_bytes()
+        # doc_1's task run was the last: the flow stopped with it.
+        names = _task_run_names(state.state_details.flow_run_id)
+        assert names == ["fill_document_blurbs"]
 
     def test_a_cookbook_ingest_tracks_each_documents_embed_and_store(
         self, pinned_settings: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
