@@ -294,6 +294,16 @@ class TestWrites:
         assert len(conn.batches) == 1
 
 
+class TestAnalyze:
+    def test_both_tables_are_analyzed_each_statement_committing_on_its_own(self) -> None:
+        conn = FakeConnection()
+        store_with(conn).analyze()
+        assert conn.events == ["ANALYZE documents", "ANALYZE chunks"]
+        # No transaction around them: on the autocommit connection each one
+        # commits as it runs, so the next search plans with the new statistics.
+        assert conn.transactions == 0
+
+
 class TestReads:
     def test_search_maps_rows_and_binds_the_query_vector(self) -> None:
         conn = FakeConnection([FakeCursor(rows=[(*_CHUNK_ROW, 0.87)])])

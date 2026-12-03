@@ -20,6 +20,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -546,7 +547,8 @@ def _retrieved(record: ChunkRecord, score: float) -> RetrievedChunk:
 class TimelineStore(FakeStore):
     """The loader's store fake, each write on a shared timeline, and searchable.
 
-    Every search returns what was stored, in the order it was stored.
+    Every search returns what was stored, in the order it was stored. An
+    ANALYZE, a search and a hydration go on the timeline too.
     """
 
     def __init__(self, timeline: list[str], start_index: int = 0) -> None:
@@ -565,15 +567,20 @@ class TimelineStore(FakeStore):
         self.timeline.append(f"postgres delete {doc_id}")
         return super().delete_document(doc_id)
 
+    def analyze(self) -> None:
+        self.timeline.append("analyze")
+
     def search(
         self, query_vector: list[float], k: int, verbose: int | None = None
     ) -> list[RetrievedChunk]:
+        self.timeline.append("postgres search")
         ranked = [_retrieved(record, 1.0 - rank / 100) for rank, record in enumerate(self.records)]
         return ranked[:k]
 
     def fetch_by_identity(
         self, keys: list[tuple[str, int]]
     ) -> dict[tuple[str, int], RetrievedChunk]:
+        self.timeline.append("postgres fetch")
         rows = {(r.doc_id, r.original_index): _retrieved(r, 0.0) for r in self.records}
         return {key: rows[key] for key in keys if key in rows}
 
@@ -1875,6 +1882,22 @@ class TestRunCookbookEval:
             [f"Chunk 0 of doc_3.\n\n{SOLVE}"],
         ]
         assert harness.requested == ["embedding", "rerank", "default"]
+
+    def test_each_index_is_analyzed_after_its_writes_and_before_its_questions(
+        self, harness: Harness
+    ) -> None:
+        """A table never analyzed can be searched through the HNSW index, approximately."""
+        harness.run()
+
+        opened = harness.timeline.index("stores open")
+        closed = harness.timeline.index("stores closed")
+        reads = {"postgres search", "postgres fetch", "rerank"}
+        kinds = [
+            "analyze" if event == "analyze" else "read" if event in reads else "write"
+            for event in harness.timeline[opened + 1 : closed]
+        ]
+        # Runs collapse into one: each index is written, analyzed, and only then questioned.
+        assert [kind for kind, _ in groupby(kinds)] == ["write", "analyze", "read"] * len(INDEXES)
 
     def test_the_stage_seam_reaches_both_ingests(self, harness: Harness) -> None:
         staged: list[str] = []

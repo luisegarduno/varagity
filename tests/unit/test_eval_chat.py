@@ -1,13 +1,18 @@
 """Unit tests for the multi-turn chat-engine eval (spec_v3 §4.9)."""
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.unit.test_eval_strategies import fake_services, steps
 from varagity.chat.base import PreparedQuery, Turn
 from varagity.chat.simple import SimpleChatEngine
+from varagity.eval import evaluate
+from varagity.eval.containers import EphemeralStores
 from varagity.eval.datasets import (
     CONVERSATION_KINDS,
     ConversationFixture,
@@ -24,8 +29,10 @@ from varagity.eval.evaluate import (
     FactRef,
     FactResolvedEntry,
     measure_chat_engine,
+    run_chat_eval,
 )
-from varagity.stores.records import RetrievedChunk
+from varagity.ingest.loader import IngestSummary
+from varagity.stores.records import RetrievedChunk, content_hash, derive_doc_id
 
 VALID_FIXTURE: dict[str, Any] = {
     "name": "corridor",
@@ -445,3 +452,69 @@ class TestChatEvalConfig:
     def test_chat_depths_are_shallower_than_the_matrix(self) -> None:
         """recall@20 over a ~16-chunk store is 1.0 and discriminates nothing."""
         assert max(CHAT_K_VALUES) <= 5
+
+
+# ── run_chat_eval, over fakes ────────────────────────────────────────────
+
+# The one file VALID_FIXTURE cites, as two chunks: the first turn's fact in
+# the first, the follow-up's in the second.
+CORRIDOR_CHUNKS = ("The kelp corridor runs along the reef.", "It is 1.8 kilometres long.")
+
+
+@pytest.mark.usefixtures("settings_env")
+class TestRunChatEval:
+    def test_the_ingest_is_analyzed_before_anything_reads_the_index(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        corpus = tmp_path / "corpus"
+        corpus.mkdir()
+        source = corpus / "a.md"
+        source.write_text(" ".join(CORRIDOR_CHUNKS), encoding="utf-8")
+        doc_id = derive_doc_id("a.md", content_hash(source.read_bytes()))
+        services = fake_services(
+            [
+                RetrievedChunk(
+                    chunk_id=f"{doc_id}::{index}",
+                    doc_id=doc_id,
+                    original_index=index,
+                    content=text,
+                    context=None,
+                    metadata={"source": "a.md", "file_name": "a.md", "page": None},
+                    score=0.9,
+                )
+                for index, text in enumerate(CORRIDOR_CHUNKS)
+            ]
+        )
+        conversations = tmp_path / "conversations"
+        _write_fixture(conversations, "corridor.json", VALID_FIXTURE)
+
+        def fake_ingest(docs_path: str, **kwargs: Any) -> IngestSummary:
+            services.store.events.append("ingest")
+            return IngestSummary(discovered=1, ingested=1, chunks=len(CORRIDOR_CHUNKS))
+
+        @contextmanager
+        def fake_ephemeral_stores() -> Iterator[EphemeralStores]:
+            yield services.stores
+
+        models = {
+            "embedding": services.embeddings,
+            "default": services.llm,
+            "rerank": services.rerank,
+        }
+        monkeypatch.setattr(evaluate, "ephemeral_stores", fake_ephemeral_stores)
+        monkeypatch.setattr(evaluate, "get_model", models.__getitem__)
+
+        document = run_chat_eval(
+            corpus_root=corpus,
+            conversations_dir=conversations,
+            results_dir=tmp_path / "results",
+            ingest=fake_ingest,
+            verbose=0,
+        )
+
+        # The one ingest is analyzed at once; every read of the index (the
+        # fact lookups, then each engine's searches) comes after.
+        assert steps(services.store.events) == ["ingest", "analyze", "read"]
+        assert document["chunks_ingested"] == len(CORRIDOR_CHUNKS)
+        assert document["unresolved_facts"] == []
+        assert list(document["engines"]) == ["condense_context", "simple"]

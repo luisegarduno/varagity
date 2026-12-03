@@ -930,7 +930,9 @@ def run_cookbook_eval(
        :func:`~varagity.eval.evaluate.measure_strategies` both indexes and
        the rows that call no LLM per question. Each index is one
        :func:`ingest_prechunked`: the chunks as they are, then the same
-       chunks with the cache's blurbs.
+       chunks with the cache's blurbs. The loop analyzes the tables after
+       each, so both indexes are searched exactly and neither one's scores
+       depend on when autovacuum ran.
     6. Compare the two rerank inputs (:func:`compare_rerank_inputs`) and
        write the results document.
 
