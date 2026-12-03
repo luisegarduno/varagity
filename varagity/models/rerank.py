@@ -25,10 +25,21 @@ request: nothing ever answers, and the container stays healthy.
 - **Fail fast.** A read timeout is not retried — a stopped worker never
   answers, so retrying only waits longer. It surfaces as a
   :class:`RuntimeError` that names the fix.
+
+The cap's tokenizer downloads from Hugging Face on first use. While it
+can't be loaded, the cap counts characters, which trims more than it needs
+to, and every failed load logs a warning. A failure is not final: the first
+use of the cap :data:`TOKENIZER_COOLDOWN_SECONDS` after it tries again, and
+each further failure in a row doubles that wait, up to
+:data:`TOKENIZER_COOLDOWN_MAX_SECONDS`. An outage at startup then costs
+token counting until it ends, not until the process restarts. A loaded
+tokenizer is kept for the life of the process.
 """
 
 import logging
-from functools import lru_cache
+import threading
+import time
+from collections.abc import Callable
 from typing import Any, Literal
 
 import httpx
@@ -51,10 +62,145 @@ logger = logging.getLogger(__name__)
 # card takes seconds, not milliseconds — well past httpx's 5 s default.
 TIMEOUT_SECONDS = 120.0
 
+# How long a failed tokenizer load holds off the next one (_TokenizerLoader):
+# the first use of the cap this long after the failure tries again, and each
+# further failure in a row doubles the wait, up to the maximum — 30 s, 60 s,
+# 2 min, 4 min, then every 5 min. A load can take a while to fail (one waited
+# 23 s on an unreachable Hugging Face) and the question that makes the
+# attempt waits with it, so a long outage must not stall every question.
+TOKENIZER_COOLDOWN_SECONDS = 30.0
+TOKENIZER_COOLDOWN_MAX_SECONDS = 300.0
 
-@lru_cache(maxsize=1)
+
+def _one_line(error: BaseException) -> str:
+    """Name an exception in one line, for a warning that carries no traceback.
+
+    Args:
+        error: The exception.
+
+    Returns:
+        ``"Type: message"`` with the message's whitespace collapsed, or the
+        type's name alone when there is no message.
+    """
+    message = " ".join(str(error).split())
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
+class _TokenizerLoader:
+    """Loads the reranker's tokenizer: keeps a success, retries a failure.
+
+    A loaded tokenizer is kept for good. A failed load holds for a
+    cool-down only (:data:`TOKENIZER_COOLDOWN_SECONDS`, doubled by each
+    further failure in a row up to :data:`TOKENIZER_COOLDOWN_MAX_SECONDS`),
+    during which :meth:`get` answers ``None`` at once; the first call after
+    it tries again. Every failure logs a warning, with the traceback only
+    the first time, and the first success after a failure logs that the
+    cap counts tokens again.
+
+    Thread-safe. The API runs flows in a threadpool, so concurrent questions
+    can reach the cap together. One call loads at a time, under a lock that
+    no other call waits on: a call that finds a load running answers
+    ``None`` (the cap counts characters for it) rather than sit out a
+    download or its timeout.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Start with nothing loaded and no failed load.
+
+        Args:
+            clock: Monotonic time source the cool-down is measured on
+                (override seam for tests).
+        """
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._tokenizer: Tokenizer | None = None
+        self._failures = 0  # failed loads in a row
+        self._cooldown = 0.0  # seconds the latest failure holds off the next load
+        self._retry_at = 0.0  # after a failure, no load before this clock reading
+
+    def get(self) -> Tokenizer | None:
+        """Return the tokenizer, loading it when no cool-down or other load is in the way.
+
+        Returns:
+            The tokenizer. ``None`` while a failed load's cool-down runs,
+            while another thread is loading it, or when this call's own
+            load fails.
+        """
+        tokenizer = self._tokenizer
+        if tokenizer is not None:
+            return tokenizer  # loaded, and kept for good: no lock needed
+        if not self._lock.acquire(blocking=False):
+            return None  # another thread is loading: count characters, don't wait on it
+        try:
+            if self._tokenizer is not None:  # loaded before this call took the lock
+                return self._tokenizer
+            if self._failures and self._clock() < self._retry_at:
+                return None  # a failed load is cooling down
+            return self._load()
+        finally:
+            self._lock.release()
+
+    def _load(self) -> Tokenizer | None:
+        """Make one load attempt; the caller holds the lock.
+
+        Returns:
+            The tokenizer, now kept, or ``None`` when the attempt failed
+            (logged, and the next cool-down started).
+        """
+        model = get_settings().RERANK_MODEL
+        try:
+            tokenizer = Tokenizer.from_pretrained(model)
+            tokenizer.no_truncation()
+            tokenizer.no_padding()
+        except Exception as error:  # noqa: BLE001 — any load failure (network, rate limit, cache perms, no such repo) degrades the same way
+            self._fail(model, error)
+            return None
+        if self._failures:
+            logger.info(
+                "reranker tokenizer for %r loaded on attempt %d; the rerank document cap "
+                "counts tokens again",
+                model,
+                self._failures + 1,
+            )
+        self._tokenizer = tokenizer
+        return tokenizer
+
+    def _fail(self, model: str, error: Exception) -> None:
+        """Record a failed load: start its cool-down and warn about it.
+
+        Args:
+            model: The repository the load asked for (``RERANK_MODEL``).
+            error: What the load raised.
+        """
+        self._failures += 1
+        first = self._failures == 1
+        self._cooldown = (
+            TOKENIZER_COOLDOWN_SECONDS
+            if first
+            else min(2 * self._cooldown, TOKENIZER_COOLDOWN_MAX_SECONDS)
+        )
+        self._retry_at = self._clock() + self._cooldown
+        logger.warning(
+            "reranker tokenizer for %r did not load (attempt %d: %s). The rerank document "
+            "cap counts characters, which trims more than it needs to, until the next "
+            "attempt, made at its first use %.0f s or more from now. Likely causes: no "
+            "network, Hugging Face unreachable or rate-limiting, no write access to the "
+            "Hugging Face cache, or RERANK_MODEL is not a Hugging Face repo id (a renamed "
+            "served alias, say)%s",
+            model,
+            self._failures,
+            _one_line(error),
+            self._cooldown,
+            "" if first else ". The traceback is with attempt 1's warning",
+            exc_info=error if first else False,
+        )
+
+
+_loader = _TokenizerLoader()
+
+
 def _rerank_tokenizer() -> Tokenizer | None:
-    """Load the reranker's own tokenizer once, tolerating failure.
+    """Return the reranker's own tokenizer, loading it on first use.
 
     ``RERANK_MODEL`` is the served name, which is also the model's Hugging
     Face repository; its ``tokenizer.json`` (17 MB for bge-reranker-v2-m3)
@@ -62,24 +208,31 @@ def _rerank_tokenizer() -> Tokenizer | None:
     afterwards. Truncation and padding are switched off, whatever the file
     configures: either one would change the token count the cap relies on.
 
+    A loaded tokenizer is kept for the life of the process. A failed load
+    is not: the first call after its cool-down tries again, and waits for
+    that attempt. A call that finds another thread loading doesn't wait
+    (:class:`_TokenizerLoader`). The cap reads the tokenizer only through
+    this function, so tests replace it to keep off Hugging Face.
+
     Returns:
-        The tokenizer, or ``None`` when it cannot be loaded (the failure is
-        logged once; :func:`truncate_rerank_tokens` then counts characters).
+        The tokenizer, or ``None`` (and :func:`truncate_rerank_tokens`
+        counts characters) while a failed load's cool-down runs, while
+        another thread is loading it, or when this call's own load fails.
     """
-    model = get_settings().RERANK_MODEL
-    try:
-        tokenizer = Tokenizer.from_pretrained(model)
-        tokenizer.no_truncation()
-        tokenizer.no_padding()
-    except Exception:  # noqa: BLE001 — any load failure (offline, cache perms, no such repo) degrades the same way
-        logger.warning(
-            "reranker tokenizer for %r unavailable (offline?); the rerank document cap "
-            "falls back to counting characters, which trims more than it needs to",
-            model,
-            exc_info=True,
-        )
-        return None
-    return tokenizer
+    return _loader.get()
+
+
+def _reset_rerank_tokenizer(clock: Callable[[], float] = time.monotonic) -> None:
+    """Forget the tokenizer and every failed load, as a new process would.
+
+    For tests: the next :func:`_rerank_tokenizer` call loads afresh.
+
+    Args:
+        clock: Time source the fresh loader's cool-down is measured on
+            (override seam for tests); monotonic time by default.
+    """
+    global _loader
+    _loader = _TokenizerLoader(clock)
 
 
 def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
@@ -95,6 +248,10 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
     ``text``, so a cut there keeps all of them. The cut is therefore
     re-encoded, and moved back a token at a time until it fits.
 
+    The first call loads the tokenizer (:func:`_rerank_tokenizer`), and so
+    does the first call after a failed load's cool-down; that call waits
+    for the load.
+
     Args:
         text: The text to cut.
         max_tokens: Maximum tokens to keep (must be non-negative).
@@ -102,9 +259,11 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
     Returns:
         ``text`` unchanged when it fits, otherwise its longest prefix
         ending at a token boundary that encodes to at most ``max_tokens``
-        tokens. Without a tokenizer (it could not be loaded), the first
-        ``max_tokens`` *characters*, which trims more than it needs to:
-        text seldom has more tokens than characters.
+        tokens. Without a tokenizer, the first ``max_tokens``
+        *characters*, which trims more than it needs to: text seldom has
+        more tokens than characters. There is none while a failed load's
+        cool-down runs or another thread is loading it; once it loads,
+        the cap counts tokens for the rest of the process.
 
     Raises:
         ValueError: If ``max_tokens`` is negative.
@@ -131,15 +290,17 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
 
 
 def rerank_cap_unit() -> Literal["tokens", "chars"]:
-    """Say what :func:`truncate_rerank_tokens` counts in, for this process.
+    """Say what :func:`truncate_rerank_tokens` counts in, as of this call.
 
     For a caller that reports how many documents the cap cut: the number
-    means something else when the tokenizer could not load. The answer
-    holds until the process ends, because the tokenizer loads once.
+    means something else when the tokenizer is not loaded. The answer can
+    change from ``"chars"`` to ``"tokens"`` during a process, once a retried
+    load succeeds, but never back: a loaded tokenizer is kept for good.
 
     Returns:
-        ``"tokens"`` when the reranker's tokenizer is loaded (this loads it
-        if nothing has yet), ``"chars"`` when it could not be.
+        ``"tokens"`` when the reranker's tokenizer is loaded (this call
+        loads it when nothing has and no failed load is cooling down),
+        ``"chars"`` when it is not.
     """
     return "chars" if _rerank_tokenizer() is None else "tokens"
 
