@@ -48,9 +48,11 @@ own :func:`~varagity.context.contextual.fit_document_preamble` and
 :func:`~varagity.context.contextual.situate_context`, and each blurb is on
 disk as soon as it exists, so an interrupted fill resumes where it stopped.
 A run whose cache is full calls no LLM and measures the blurbs the run
-before it measured. Before anything is generated,
-:func:`check_served_model` makes sure the server has loaded the model the
-file is named for.
+before it measured. :func:`check_served_model` makes sure the server has
+loaded the model the file is named for: before anything is generated, and
+again after each generation, before its blurb is written. A server
+restarted with another model mid-fill therefore stops the fill, and none
+of that model's blurbs goes into the file.
 
 **The run.** :func:`run_cookbook_eval` fills the blurb cache, then builds
 the two indexes in turn — the chunks as they are, then the same chunks each
@@ -464,9 +466,12 @@ def check_served_model(llm: LLMClient, base_model: str) -> None:
 
     The ``model`` field of a chat request is provenance, not routing: the
     server answers with whatever it has loaded. A blurb cache is named and
-    headed with ``BASE_MODEL``, so before a fill writes to one the server
-    is asked what it serves
-    (:meth:`~varagity.models.llm.LLMClient.served_models`).
+    headed with ``BASE_MODEL``, so a fill asks the server what it serves
+    (:meth:`~varagity.models.llm.LLMClient.served_models`) before its first
+    generation (:func:`fill_blurb_cache`), and again after each one, before
+    that blurb is written (:func:`fill_document_blurbs`). A server restarted
+    with another model mid-fill then stops the fill at that model's first
+    blurb, which is not written.
 
     llama.cpp reports the path it was started with as the model's id. Under
     compose that is ``/models/<BASE_MODEL>``: the models volume is mounted
@@ -492,8 +497,8 @@ def check_served_model(llm: LLMClient, base_model: str) -> None:
         return
     raise RuntimeError(
         f"the LLM server serves {served}, not BASE_MODEL {base_model!r} — a blurb cache is "
-        "named for the model that writes it, so no blurb was generated. Load that model, or "
-        "set BASE_MODEL to the one the server has."
+        "named for the model that writes it, so no other model's blurb is written to it. "
+        "Load BASE_MODEL, or set it to the model the server has."
     )
 
 
@@ -513,6 +518,15 @@ def fill_document_blurbs(
     (:func:`~varagity.context.contextual.situate_context`) and its blurb
     appended before the next one is asked for. The chunks share the one
     preamble, so llama.cpp reuses its prompt cache from the second call on.
+
+    Between each generation and its append, the server is asked which
+    model it has loaded (:func:`check_served_model`). llama.cpp answers
+    with whatever it has loaded, so a server restarted with another model
+    in the middle of a fill would otherwise go on writing that model's
+    blurbs into the file named for the model the fill started with. A blurb
+    is appended only when the server still serves the cache's model after
+    generating it. That costs one ``GET /v1/models`` per blurb, beside a
+    generation that takes seconds.
 
     What is missing is read from the cache on every call. A call that
     failed halfway has therefore left its blurbs behind, and the next call
@@ -538,8 +552,12 @@ def fill_document_blurbs(
     Raises:
         ValueError: If ``verbose`` is invalid, or the cache file was not
             written under this run's settings.
-        openai.APIError: If a generation still fails after the client's
-            retries.
+        RuntimeError: If, once a blurb is generated, the server serves
+            another model than the one the cache is named for. That blurb
+            is not appended, and the ones appended before it stay in the
+            cache. The message gives the served ids.
+        openai.APIError: If a generation, or the question of which model
+            the server has loaded, still fails after the client's retries.
     """
     missing = _missing_chunks(document, cache)
     if not missing:
@@ -547,6 +565,11 @@ def fill_document_blurbs(
     preamble = fit_document_preamble(document.content, llm=llm)
     for chunk in missing:
         blurb = situate_context(preamble, chunk.content, llm=llm, verbose=verbose)
+        # After the generation, before the append. A check before it could
+        # pass and the server switch models before the generation ran, and
+        # one per document misses a switch inside the document whenever the
+        # client's own retries bridge the restart.
+        check_served_model(llm, cache.llm)
         if not blurb:
             logger.warning(
                 "%s got an empty blurb — it is cached empty, so no later run asks again; "
@@ -575,9 +598,13 @@ def fill_blurb_cache(
     ``fill_document``.
 
     When there is something to generate, the server is first asked which
-    model it has loaded (:func:`check_served_model`), so a cache file is
-    never written by another model than the one it is named for. When there
-    is nothing to generate, no request goes to the LLM server at all.
+    model it has loaded (:func:`check_served_model`), so a server with
+    another model fails the fill before anything is generated.
+    :func:`fill_document_blurbs` asks again after each generation, before
+    the blurb is written, so a server restarted with another model mid-fill
+    stops it there. A cache file is thus never written by another model
+    than the one it is named for. When there is nothing to generate, no
+    request goes to the LLM server at all.
 
     Args:
         corpus: The documents whose chunks need blurbs.
@@ -600,9 +627,11 @@ def fill_blurb_cache(
         ValueError: If the cache file was not written under this run's
             settings. The message says to delete the file to regenerate
             it. Nothing is generated.
-        RuntimeError: If the server has another model loaded (nothing is
-            generated), or ``fill_document`` returned with a chunk of its
-            document still without a blurb.
+        RuntimeError: If the server has another model loaded: before the
+            first generation (nothing is generated), or after a later one
+            (that blurb is not written, and the ones written before it stay
+            in the cache). Also if ``fill_document`` returned with a chunk
+            of its document still without a blurb.
         openai.APIError: If the server cannot be asked for its model, or a
             generation still fails after the client's retries. The blurbs
             written so far stay in the cache.
@@ -991,7 +1020,9 @@ def run_cookbook_eval(
         FileNotFoundError: If a dataset file is missing.
         RuntimeError: If the reranker does not answer within its timeout,
             or blurbs are missing and the LLM server has another model
-            loaded than ``BASE_MODEL``.
+            loaded than ``BASE_MODEL``, from the start or since a restart
+            during the fill (the blurbs written before it stay in the
+            cache).
         httpx.HTTPError: If the reranker is still unreachable, or still
             answering with a server error, after the client's retries.
         openai.APIError: If a blurb generation still fails after the

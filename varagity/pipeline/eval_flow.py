@@ -66,7 +66,10 @@ def fill_document_blurbs_task(
     client's own retries: it re-runs the document after the client has
     given up, as when llama.cpp restarts in the middle of a fill. Every
     blurb is in the cache file as soon as it is generated, so the retry
-    generates only what is still missing.
+    generates only what is still missing. A server that comes back with
+    another model fails every attempt at that model's first blurb, which
+    is never written (:func:`~varagity.eval.cookbook.fill_document_blurbs`
+    checks the served model after each generation).
 
     Args:
         document: The document to fill.

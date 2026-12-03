@@ -899,6 +899,11 @@ BASE_MODEL = "test-llm.gguf"
 # The three documents' chunks by the dataset's labels, in fill order.
 ALL_CHUNKS = ["doc_1_chunk_0", "doc_1_chunk_1", "doc_2_chunk_0", "doc_2_chunk_1", "doc_3_chunk_0"]
 
+# The model a stub server comes back with when it is restarted mid-fill,
+# and how the served-model check then names it.
+OTHER_MODEL = "/models/another.gguf"
+SERVES_OTHER_MODEL = f"serves {[OTHER_MODEL]}, not BASE_MODEL '{BASE_MODEL}'"
+
 
 @pytest.fixture
 def blurb_settings(model_names: None, settings_env: Callable[..., None]) -> None:
@@ -918,7 +923,12 @@ class SituatingLLM(RecordingLLM):
     scripts another raw response for its label. ``asked`` lists the chunks a
     blurb was generated for, in order, and the inherited ``prompts`` counts
     the generations. The stub also says which models it serves, and can fail
-    from its Nth generation on, as a server that went away.
+    from its Nth generation on, as a server that went away. Or it can be
+    restarted with another model after its first ``switch_after``
+    generations, as llama.cpp that came back within the retries: from then
+    on it serves :data:`OTHER_MODEL`, and each blurb it writes opens with
+    that model's id. The switch lands just as the next generation is asked
+    for, so a served-model check made before that generation still passes.
     """
 
     def __init__(
@@ -927,12 +937,14 @@ class SituatingLLM(RecordingLLM):
         *,
         models: Sequence[str] = (f"/models/{BASE_MODEL}",),
         fail_after: int | None = None,
+        switch_after: int | None = None,
         answers: Mapping[str, str] | None = None,
         timeline: list[str] | None = None,
     ) -> None:
         super().__init__("")
         self.models = list(models)
         self.fail_after = fail_after
+        self.switch_after = switch_after
         self.answers = dict(answers or {})
         self.timeline: list[str] = [] if timeline is None else timeline
         self.asked: list[str] = []
@@ -957,12 +969,16 @@ class SituatingLLM(RecordingLLM):
     ) -> str:
         if self.fail_after is not None and len(self.asked) >= self.fail_after:
             raise RuntimeError("llama.cpp went away")
+        switched = self.switch_after is not None and len(self.asked) >= self.switch_after
+        if switched:
+            self.models = [OTHER_MODEL]
         super().generate(messages, max_tokens=max_tokens, temperature=temperature, verbose=verbose)
         label, index = self._chunk_of[messages[0]["content"]]
         chunk = f"{label}_chunk_{index}"
         self.asked.append(chunk)
         self.timeline.append(f"blurb {chunk}")
-        return self.answers.get(chunk, f"Chunk {index} of {label}.")
+        blurb = self.answers.get(chunk, f"Chunk {index} of {label}.")
+        return f"{OTHER_MODEL} says: {blurb}" if switched else blurb
 
     def served_models(self) -> list[str]:
         self.models_asked += 1
@@ -1041,6 +1057,9 @@ class TestFillBlurbCache:
         assert llm.asked == ALL_CHUNKS[3:]
         assert (done.reused, done.generated) == (3, 2)
         assert cache.blurbs() == blurbs_for(corpus)
+        # Asked for its model up front and after each blurb it generated: a
+        # reused blurb costs no request.
+        assert llm.models_asked == 1 + 2
 
     def test_a_torn_last_line_is_generated_again(
         self, tmp_path: Path, corpus: CookbookCorpus
@@ -1156,15 +1175,66 @@ class TestFillBlurbCache:
         assert llm.models_asked == 0
         assert written.path.read_bytes() == before
 
-    def test_the_server_is_asked_for_its_model_once_before_the_first_generation(
+    def test_the_server_is_asked_for_its_model_before_the_first_generation_and_after_each(
         self, tmp_path: Path, corpus: CookbookCorpus
     ) -> None:
         llm = SituatingLLM(corpus)
+        cache = blurb_cache(tmp_path)
+        append = cache.append
 
-        fill(corpus, blurb_cache(tmp_path), llm)
+        def appending(doc_uuid: str, index: int, *rest: Any) -> None:
+            llm.timeline.append(f"append {corpus.by_uuid[doc_uuid].label}_chunk_{index}")
+            append(doc_uuid, index, *rest)
 
-        assert llm.timeline[:2] == ["served models", "blurb doc_1_chunk_0"]
-        assert llm.models_asked == 1
+        cache.append = appending  # type: ignore[method-assign]
+
+        fill(corpus, cache, llm)
+
+        # Once up front, then once per blurb: after its generation, before its append.
+        assert llm.timeline == [
+            "served models",
+            *(
+                event
+                for chunk in ALL_CHUNKS
+                for event in (f"blurb {chunk}", "served models", f"append {chunk}")
+            ),
+        ]
+        assert llm.models_asked == 1 + len(ALL_CHUNKS)
+
+    def test_a_server_restarted_with_another_model_inside_a_document_stops_the_fill(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        """Its first blurb from the other model is never written, and nothing after it.
+
+        The restart falls between doc_2's two chunks and the client's own
+        retries bridge it, so the document's fill never fails: only the
+        check after each generation can see it.
+        """
+        llm = SituatingLLM(corpus, switch_after=3)
+        cache = blurb_cache(tmp_path)
+
+        with pytest.raises(RuntimeError) as stopped:
+            fill(corpus, cache, llm)
+
+        assert SERVES_OTHER_MODEL in str(stopped.value)
+        # The other model wrote doc_2's second blurb, and the fill stopped on it.
+        assert llm.asked == ALL_CHUNKS[:4]
+        before_the_switch = {
+            (UUID_A, 0): "Chunk 0 of doc_1.",
+            (UUID_A, 1): "Chunk 1 of doc_1.",
+            (UUID_B, 0): "Chunk 0 of doc_2.",
+        }
+        assert cache.blurbs() == before_the_switch
+        assert blurb_cache(tmp_path).load() == before_the_switch
+        assert OTHER_MODEL.encode() not in cache.path.read_bytes()
+
+        # With BASE_MODEL loaded again, a later run generates just what is missing.
+        again = SituatingLLM(corpus)
+        done = fill(corpus, blurb_cache(tmp_path), again)
+
+        assert again.asked == ALL_CHUNKS[3:]
+        assert (done.reused, done.generated) == (3, 2)
+        assert blurb_cache(tmp_path).load() == blurbs_for(corpus)
 
     def test_another_served_model_refuses_the_fill_before_any_blurb_is_written(
         self, tmp_path: Path, corpus: CookbookCorpus
@@ -1292,6 +1362,28 @@ class TestFillDocumentBlurbs:
             (UUID_A, 0): "Chunk 0 of doc_1.",
             (UUID_A, 1): "Chunk 1 of doc_1.",
         }
+
+    def test_a_blurb_generated_after_a_switch_to_another_model_is_not_appended(
+        self, tmp_path: Path, corpus: CookbookCorpus
+    ) -> None:
+        """The server is checked after each generation: one asked before it would pass here."""
+        llm = SituatingLLM(corpus, switch_after=1)  # restarted between doc_1's two chunks
+        cache = blurb_cache(tmp_path)
+
+        with pytest.raises(RuntimeError) as stopped:
+            fill_one(corpus.documents[0], cache, llm)
+
+        assert SERVES_OTHER_MODEL in str(stopped.value)
+        assert llm.timeline == [
+            "blurb doc_1_chunk_0",
+            "served models",
+            "blurb doc_1_chunk_1",
+            "served models",
+        ]
+        # The first blurb is kept, in memory and on disk; the other model's is in neither.
+        assert cache.blurbs() == {(UUID_A, 0): "Chunk 0 of doc_1."}
+        assert blurb_cache(tmp_path).load() == {(UUID_A, 0): "Chunk 0 of doc_1."}
+        assert OTHER_MODEL.encode() not in cache.path.read_bytes()
 
     def test_a_long_document_is_fitted_once_for_all_of_its_chunks(self, tmp_path: Path) -> None:
         sections = [f"section {n}\n" + "alpha beta gamma delta\n" * 190 for n in range(3)]
@@ -1730,10 +1822,10 @@ class TestRunCookbookEval:
     ) -> None:
         harness.run()
 
-        assert harness.timeline[:9] == [
+        assert harness.timeline[: 4 + 2 * len(ALL_CHUNKS)] == [
             "rerank",
             "served models",
-            *(f"blurb {chunk}" for chunk in ALL_CHUNKS),
+            *(event for chunk in ALL_CHUNKS for event in (f"blurb {chunk}", "served models")),
             "stores open",
             "create index",
         ]
@@ -1767,6 +1859,19 @@ class TestRunCookbookEval:
         assert other.timeline == ["rerank", "served models"]
         assert not other.cache_path.exists()
         assert not other.results_dir.exists()
+
+    def test_a_server_restarted_with_another_model_mid_fill_fails_the_run_before_any_store(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No results document names BASE_MODEL for blurbs that another model wrote."""
+        switched = Harness(tmp_path, monkeypatch, switch_after=1)
+
+        with pytest.raises(RuntimeError, match=re.escape(SERVES_OTHER_MODEL)):
+            switched.run()
+
+        assert "stores open" not in switched.timeline
+        assert blurb_cache(switched.cache_path.parent).load() == {(UUID_A, 0): "Chunk 0 of doc_1."}
+        assert not switched.results_dir.exists()
 
     def test_the_document_reports_the_fill(self, harness: Harness) -> None:
         document = harness.run()

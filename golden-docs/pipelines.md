@@ -832,11 +832,16 @@ and every later line is one chunk's blurb:
   `fill_document_blurbs` task run. It carries retries (`retries=2` with
   exponential backoff, like the ingest's model tasks), and a retry loses
   nothing: it starts at the first chunk the file still lacks.
-- **The served-model check.** Before the first generation,
-  `check_served_model` asks the LLM server which model it has loaded
-  (`GET /v1/models`) and refuses the fill unless it is `BASE_MODEL`, so a
-  file is never named for a model that did not write it. A run with nothing
-  to generate skips the check.
+- **The served-model check.** `check_served_model` asks the LLM server
+  which model it has loaded (`GET /v1/models`) and refuses the fill unless
+  it is `BASE_MODEL`: once before the first generation, then again after
+  each generation, before its blurb is written. llama.cpp ignores a
+  request's `model` field, so the check after each generation is what
+  notices a server restarted with another model mid-fill, even when the
+  retries bridge the restart. The fill gets no further than that model's
+  first blurb, which is not written, and the blurbs written before the
+  switch stay. So a file is never named for a model that did not write it.
+  A run with nothing to generate skips the check.
 - **What a file is trusted for.** A file whose header is not this run's
   (another `LLM_TEMPERATURE`, `LLM_CONTEXT_TOKENS`,
   `CONTEXTUALIZE_MAX_TOKENS` or dataset commit) is refused, and the error

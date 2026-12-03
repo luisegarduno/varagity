@@ -250,7 +250,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
 
     # ── the fill: every blurb generated once, into the file the document names ──
     assert llm.asked == [chunk["chunk_id"] for raw in DOCUMENTS for chunk in raw["chunks"]]
-    assert llm.models_asked == 1
+    assert llm.models_asked == 1 + N_CHUNKS  # up front, then after each generation
     prompt_sha256 = hashlib.sha256(CONTEXTUAL_PROMPT.encode()).hexdigest()
     cache_path = cookbook_dir / "blurbs" / f"{BASE_MODEL}.{prompt_sha256[:8]}.jsonl"
     assert document["chat_model"] == BASE_MODEL
