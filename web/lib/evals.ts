@@ -398,12 +398,22 @@ function fieldsTable(doc: RunDocument): RunTable {
 }
 
 /**
- * The tables a run opens as, in order: its configs table, as the CLI prints
- * a matrix or cookbook run; otherwise a table of the file's top-level
- * fields.
+ * The tables the CLI prints for a run, rebuilt from its file: a matrix or
+ * cookbook run's configs table. `null` when the page rebuilds none for the
+ * file, which then opens as its top-level fields. {@link chartNotice} reads
+ * this too, so the notice names whichever of the two the page shows.
+ */
+function cliTables(doc: RunDocument): RunTable[] | null {
+  const configs = configsTable(doc);
+  return configs === null ? null : [configs];
+}
+
+/**
+ * The tables a run opens as, in order: the ones the CLI prints for it
+ * ({@link cliTables}), else a table of the file's top-level fields.
  */
 export function runTables(doc: RunDocument): RunTable[] {
-  return [configsTable(doc) ?? fieldsTable(doc)];
+  return cliTables(doc) ?? [fieldsTable(doc)];
 }
 
 /**
@@ -703,6 +713,12 @@ export function allZeroNotice(model: ChartModel): Notice {
  * Why the page draws no chart for a run, as the notice above its tables
  * says it; `null` for a run it charts: one the API calls `chartable`, with
  * k values to draw at.
+ *
+ * For a kind the page doesn't chart, the notice also says what the tables
+ * below are, from the same {@link cliTables} that {@link runTables} draws
+ * them by: the CLI's tables once the page rebuilds them for that kind, and
+ * the file's top-level fields until then. The sentence therefore changes
+ * with the tables, and needs no edit of its own.
  */
 export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
   if (run.chartable) {
@@ -721,6 +737,9 @@ export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
   }
   return {
     lead: `${runTag(run)} runs have no chart.`,
-    body: "Showing its top-level fields.",
+    body:
+      cliTables(doc) === null
+        ? "Showing this run's top-level fields."
+        : "Showing the tables the CLI prints for this kind.",
   };
 }
