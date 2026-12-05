@@ -956,9 +956,16 @@ fixtures corpus does. Any other run says why it has no chart and keeps its
 table: a file from before the strategy table carries no labels or groups,
 and the other kinds have no configs to chart.
 
-The URL is the page's whole state. `/evals?run=20261203T224004Z-cookbook&k=5`
-opens that run at k = 5. Picking a run or a k rewrites the URL without
-adding a history entry, so a reload or a copied link opens the same view.
+**Compare with** sets another charted run of the same kind beside the
+picked one: each config's bar pairs with that run's by config key, a
+config only one of them measured is marked new or dropped, and the table
+shows both runs' recall@k and pass@k with the Δ between them.
+
+The URL is the page's whole state.
+`/evals?run=20261203T224004Z-cookbook&compare=20261202T215456Z-cookbook&k=5`
+opens that run at k = 5, compared with an earlier cookbook run. Picking a
+run, a comparison or a k rewrites the URL without adding a history entry,
+so a reload or a copied link opens the same view.
 
 ## CLI entry points
 

@@ -1,5 +1,21 @@
-import { tableSections, type RunTable } from "@/lib/evals";
+import {
+  cellText,
+  cellTone,
+  tableSections,
+  type CellTone,
+  type RunTable,
+} from "@/lib/evals";
 import { cn } from "@/lib/utils";
+
+/**
+ * A toned cell's color: a score that rose reads as a success, one that fell
+ * as destructive (the badges' and the step list's pairs). The sign in the
+ * cell says the same, so the color is never the only cue.
+ */
+const TONES: Record<CellTone, string> = {
+  better: "text-emerald-700 dark:text-emerald-400",
+  worse: "text-destructive",
+};
 
 /**
  * One run table (`lib/evals.ts` builds it), drawn as a plain semantic
@@ -10,7 +26,8 @@ import { cn } from "@/lib/utils";
  * Each index group is its own `<tbody>` whose heading is a `rowgroup`
  * header, so assistive tech hears "contextual index" with a row, and the
  * two groups' identically named configs ("semantic" in both) stay apart.
- * Rows and columns the CLI prints dim are muted here.
+ * Rows and columns the CLI prints dim are muted here, and a toned cell (a
+ * comparison's Δ) takes its tone's color.
  */
 export function ScoreTable({ table }: { table: RunTable }) {
   const span = table.columns.length;
@@ -60,7 +77,7 @@ export function ScoreTable({ table }: { table: RunTable }) {
                       colSpan={span}
                       className="px-3 py-1.5 text-xs font-semibold text-foreground"
                     >
-                      {row.cells[0]}
+                      {cellText(row.cells[0] ?? "")}
                     </th>
                   </tr>
                 ) : (
@@ -71,19 +88,24 @@ export function ScoreTable({ table }: { table: RunTable }) {
                       row.dim && "text-muted-foreground",
                     )}
                   >
-                    {table.columns.map((column, cell) =>
-                      cell === 0 ? (
-                        <th
-                          key={cell}
-                          scope="row"
-                          className={cn(
-                            "px-3 py-2 font-normal",
-                            row.indent && "pl-7",
-                          )}
-                        >
-                          {row.cells[cell]}
-                        </th>
-                      ) : (
+                    {table.columns.map((column, cell) => {
+                      const value = row.cells[cell] ?? "";
+                      if (cell === 0) {
+                        return (
+                          <th
+                            key={cell}
+                            scope="row"
+                            className={cn(
+                              "px-3 py-2 font-normal",
+                              row.indent && "pl-7",
+                            )}
+                          >
+                            {cellText(value)}
+                          </th>
+                        );
+                      }
+                      const tone = cellTone(value);
+                      return (
                         <td
                           key={cell}
                           className={cn(
@@ -91,12 +113,13 @@ export function ScoreTable({ table }: { table: RunTable }) {
                             column.numeric &&
                               "whitespace-nowrap text-right font-mono text-xs tabular-nums",
                             column.dim && "text-muted-foreground",
+                            tone !== undefined && TONES[tone],
                           )}
                         >
-                          {row.cells[cell]}
+                          {cellText(value)}
                         </td>
-                      ),
-                    )}
+                      );
+                    })}
                   </tr>
                 ),
               )}

@@ -12,13 +12,21 @@ import { ApiError, type EvalRun } from "@/lib/api";
 import {
   chartModel,
   chartNotice,
+  compareCandidates,
+  compareNote,
+  compareTable,
   docBadges,
   evalsHref,
+  keptCompare,
+  pickCompare,
   pickK,
   pickRun,
   readEvalsParams,
   runTables,
   UNREADABLE_KIND,
+  type ChartModel,
+  type EvalsParams,
+  type RunDocument,
 } from "@/lib/evals";
 import { evalRunQuery, evalRunsQuery } from "@/lib/queries";
 
@@ -31,15 +39,16 @@ const UNREADABLE_CODE = "eval_run_unreadable";
 /**
  * The `/evals` page: the saved eval runs, with the one the URL picks open
  * as its failed-retrievals chart (when the API calls it `chartable`) above
- * its tables.
+ * its tables, or, given a run to compare it with, the two runs side by
+ * side.
  *
- * Holds no state of its own. `?run=` and `?k=` are read with
+ * Holds no state of its own. `?run=`, `?compare=` and `?k=` are read with
  * `useSearchParams` (hence the page's Suspense boundary), the run list
- * comes from `evalRunsQuery` and the picked run's file from `evalRunQuery`,
- * and everything else is derived from those on every render. Picking
- * another run or k rewrites the URL with `router.replace`, which adds no
- * history entry, and a reload or a copied link opens the same view. A run
- * the page doesn't chart says why above its tables.
+ * comes from `evalRunsQuery` and the runs' files from `evalRunQuery`, and
+ * everything else is derived from those on every render. Picking another
+ * run, comparison or k rewrites the URL with `router.replace`, which adds
+ * no history entry, and a reload or a copied link opens the same view. A
+ * run the page doesn't chart says why above its tables.
  */
 export function EvalsView() {
   const router = useRouter();
@@ -48,20 +57,39 @@ export function EvalsView() {
   const run = runs === undefined ? null : pickRun(runs, params.run);
   const missing =
     run !== null && params.run !== null && run.name !== params.run;
+  // What the run can be compared with (charted runs of its kind), and the
+  // one ?compare= picks among them; any other ?compare= is ignored.
+  const candidates =
+    runs === undefined || run === null ? [] : compareCandidates(runs, run);
+  const baseline =
+    runs === undefined || run === null
+      ? null
+      : pickCompare(runs, run, params.compare);
   // The picked run's file: not asked for while no run is picked, nor for a
   // run the list already calls unreadable, which could only answer 422.
   const detail = useQuery({
     ...evalRunQuery(run?.name ?? ""),
     enabled: run !== null && run.kind !== UNREADABLE_KIND,
   });
+  // The baseline's file, asked for beside the run's rather than after it.
+  const baselineDetail = useQuery({
+    ...evalRunQuery(baseline?.name ?? ""),
+    enabled: baseline !== null,
+  });
   const doc = detail.data?.document;
+  const baselineDoc =
+    baseline === null ? undefined : baselineDetail.data?.document;
   // What the run shows above its tables: the notice that says why it has no
   // chart, else its chart at the URL's k when the run has it (else at its
-  // largest).
+  // largest), alone or beside the baseline's once that file is in.
   const notice =
     run !== null && doc !== undefined ? chartNotice(run, doc) : null;
   const k = doc !== undefined && notice === null ? pickK(doc, params.k) : null;
-  const chart = doc !== undefined && k !== null ? chartModel(doc, k) : null;
+  const chart =
+    doc !== undefined && k !== null ? chartModel(doc, k, baselineDoc) : null;
+  // The page's next URL, written without a history entry.
+  const go = (next: EvalsParams) =>
+    router.replace(evalsHref(next), { scroll: false });
 
   let body: React.ReactNode;
   if (runs === undefined) {
@@ -77,10 +105,26 @@ export function EvalsView() {
     let tables: React.ReactNode;
     if (run.kind === UNREADABLE_KIND) {
       tables = <Unreadable run={run} />;
-    } else if (doc !== undefined) {
+    } else if (doc === undefined) {
+      if (detail.error === null) {
+        tables = (
+          <>
+            {run.chartable && <ChartSkeleton />}
+            <TablesSkeleton />
+          </>
+        );
+      } else {
+        tables =
+          detail.error instanceof ApiError &&
+          detail.error.code === UNREADABLE_CODE ? (
+            <Unreadable run={run} />
+          ) : (
+            <LoadError title="Could not open this run." error={detail.error} />
+          );
+      }
+    } else if (chart === null) {
       tables = (
         <>
-          {chart !== null && <FailedRetrievalsChart model={chart} />}
           {notice !== null && (
             <Notice>
               <span className="font-medium">{notice.lead}</span> {notice.body}
@@ -89,20 +133,22 @@ export function EvalsView() {
           <RunTables tables={runTables(doc)} />
         </>
       );
-    } else if (detail.error !== null) {
-      tables =
-        detail.error instanceof ApiError &&
-        detail.error.code === UNREADABLE_CODE ? (
-          <Unreadable run={run} />
-        ) : (
-          <LoadError title="Could not open this run." error={detail.error} />
-        );
-    } else {
+    } else if (baseline === null) {
       tables = (
         <>
-          {run.chartable && <ChartSkeleton />}
-          <TablesSkeleton />
+          <FailedRetrievalsChart model={chart} />
+          <RunTables tables={runTables(doc)} />
         </>
+      );
+    } else {
+      tables = (
+        <Comparison
+          note={compareNote(run, baseline)}
+          doc={doc}
+          chart={chart}
+          baselineDoc={baselineDoc}
+          baselineError={baselineDetail.error}
+        />
       );
     }
     body = (
@@ -119,18 +165,24 @@ export function EvalsView() {
           run={run}
           details={doc === undefined ? [] : docBadges(doc)}
           // A new run keeps the URL's k, which applies when that run has
-          // it; a new k pins the run it was picked for.
+          // it, and the comparison while it is still a candidate for it.
           onRun={(name) =>
-            router.replace(evalsHref({ run: name, k: params.k }), {
-              scroll: false,
+            go({
+              run: name,
+              compare: keptCompare(runs, name, baseline?.name ?? null),
+              k: params.k,
             })
+          }
+          candidates={candidates}
+          compare={baseline}
+          // A new comparison or k pins the run it was picked for.
+          onCompare={(name) =>
+            go({ run: run.name, compare: name, k: params.k })
           }
           kValues={chart?.kValues ?? []}
           k={chart?.k ?? null}
           onK={(next) =>
-            router.replace(evalsHref({ run: run.name, k: next }), {
-              scroll: false,
-            })
+            go({ run: run.name, compare: baseline?.name ?? null, k: next })
           }
         />
         {tables}
@@ -139,6 +191,61 @@ export function EvalsView() {
   }
 
   return <EvalsShell>{body}</EvalsShell>;
+}
+
+/**
+ * Two runs side by side: the line that says when they aren't like for
+ * like, then, once the baseline's file is in, the paired chart (`chart`,
+ * drawn with it) and the baseline · selected · Δ table in place of the
+ * run's own. Until then their outlines stand in. A baseline that can't be
+ * opened says so, and the selected run shows alone under it.
+ */
+function Comparison({
+  note,
+  doc,
+  chart,
+  baselineDoc,
+  baselineError,
+}: {
+  note: string | null;
+  doc: RunDocument;
+  chart: ChartModel;
+  baselineDoc: RunDocument | undefined;
+  baselineError: Error | null;
+}) {
+  let shown: React.ReactNode;
+  if (baselineDoc !== undefined) {
+    shown = (
+      <>
+        <FailedRetrievalsChart model={chart} />
+        <RunTables tables={[compareTable(doc, baselineDoc, chart.k)]} />
+      </>
+    );
+  } else if (baselineError !== null) {
+    shown = (
+      <>
+        <LoadError
+          title="Could not open the run to compare with."
+          error={baselineError}
+        />
+        <FailedRetrievalsChart model={chart} />
+        <RunTables tables={runTables(doc)} />
+      </>
+    );
+  } else {
+    shown = (
+      <>
+        <ChartSkeleton />
+        <TablesSkeleton />
+      </>
+    );
+  }
+  return (
+    <>
+      {note !== null && <Notice>{note}</Notice>}
+      {shown}
+    </>
+  );
 }
 
 /**
