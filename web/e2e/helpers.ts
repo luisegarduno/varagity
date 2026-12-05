@@ -143,6 +143,41 @@ export async function graphSkipReason(
     : "the live graph is empty — upload a message archive and run a build first";
 }
 
+/**
+ * Why the evals specs that need saved runs cannot run here, or `null` when
+ * they can.
+ *
+ * A spec never saves a run: the evals run from the host's CLI against the
+ * live GPU services, for minutes to hours. So these specs read the live run
+ * list and skip cleanly when it is too short — a fresh clone's
+ * `data/eval/results/` holds only its `.gitkeep`, which is a legitimate
+ * state, not a failure of the page. An API older than `/api/evals` (a
+ * container not rebuilt since) skips too, naming the status it answered.
+ *
+ * @param opts.minimum How many saved runs the spec needs (default 1;
+ *   picking *another* run needs two).
+ * @returns The skip reason, or `null` when enough runs are saved.
+ */
+export async function evalRunsSkipReason(
+  request: APIRequestContext,
+  opts: { minimum?: number } = {},
+): Promise<string | null> {
+  const minimum = opts.minimum ?? 1;
+  let runs: unknown;
+  try {
+    const response = await request.get(`${API_URL}/api/evals`);
+    if (!response.ok()) return `GET /api/evals → ${response.status()}`;
+    runs = await response.json();
+  } catch {
+    return `the API at ${API_URL} is unreachable — is the stack up?`;
+  }
+  const count = Array.isArray(runs) ? runs.length : 0;
+  if (count >= minimum) return null;
+  return count === 0
+    ? "no eval run is saved — run `uv run --group eval main.py eval cookbook` first"
+    : `this spec needs ${minimum} saved eval runs, and the stack has ${count}`;
+}
+
 /** Assert the html element reflects the forced theme (next-themes class strategy). */
 export async function expectTheme(page: Page, theme: ThemeName): Promise<void> {
   const html = page.locator("html");

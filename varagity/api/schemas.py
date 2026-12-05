@@ -1441,3 +1441,40 @@ class BackupLogEvent(BaseModel):
 
     level: str
     message: str
+
+
+class EvalRunOut(BaseModel):
+    """One saved eval run in ``GET /api/evals`` — a row of the ``/evals`` picker.
+
+    Mirrors :class:`varagity.eval.runs.RunSummary` field for field: the
+    route reads each file in ``data/eval/results/`` through
+    :func:`varagity.eval.runs.list_runs` and returns what it found, so a run
+    the evals saved a moment ago lists at once, and one caught half-written
+    lists too (as ``unreadable``) instead of going missing.
+
+    Attributes:
+        name: The file's stem (``20261203T224004Z-cookbook``) — the run's id
+            in the page's URL.
+        kind: The document's own ``kind`` (``retrieval_matrix``,
+            ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
+            ``graph_eval``); ``unreadable`` when the file is not a JSON
+            object, ``unknown`` when it is one that names no kind.
+        timestamp: When the run was saved (UTC): the document's
+            ``timestamp``, else the stamp in its name.
+        corpus: What the run measured, when the file says: a cookbook run's
+            dataset as ``repo@commit``, else the corpus path, else the
+            conversation fixtures folder, else a graph run's corpus stem.
+        n_queries: How many questions it asked: ``n_queries``, else a chat
+            run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
+        chartable: Whether the page can chart it — a matrix or cookbook run
+            whose every config carries its label and index group.
+        size_bytes: The file's size.
+    """
+
+    name: str
+    kind: str
+    timestamp: datetime
+    corpus: str | None
+    n_queries: int | None
+    chartable: bool
+    size_bytes: int

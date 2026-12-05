@@ -27,6 +27,7 @@ import {
   listBackups,
   listConversations,
   listDocuments,
+  listEvalRuns,
   listGroups,
   locatePreview,
   type TargetCorpus,
@@ -73,6 +74,12 @@ export const queryKeys = {
    * keys — nor the other corpus's bundle list.
    */
   backups: (corpus: TargetCorpus) => ["backups", corpus] as const,
+  /**
+   * The saved eval runs (`/evals`' picker). A `list` leaf under its own
+   * `evals` prefix, so a run's own key can sit beside it without either
+   * prefix-matching the other.
+   */
+  evalRuns: ["evals", "list"] as const,
 };
 
 /** The conversation list, most recently updated first (the sidebar, ⌘K). */
@@ -190,6 +197,19 @@ export function backupsQuery(corpus: TargetCorpus) {
   return queryOptions({
     queryKey: queryKeys.backups(corpus),
     queryFn: () => listBackups(corpus),
+  });
+}
+
+/**
+ * The saved eval runs, newest first (the `/evals` picker). Nothing in the
+ * app writes a run — the evals save them from the host's CLI — so there is
+ * nothing to invalidate on: the default staleness refetches on mount and
+ * window focus, which is how a run saved meanwhile appears.
+ */
+export function evalRunsQuery() {
+  return queryOptions({
+    queryKey: queryKeys.evalRuns,
+    queryFn: () => listEvalRuns(),
   });
 }
 

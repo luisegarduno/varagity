@@ -17,6 +17,16 @@ export interface PaletteCommand {
   hint?: string;
 }
 
+/**
+ * The commands that open developer pages (the codebase map, the eval
+ * results). They hide while developer mode is off, as the sidebar's
+ * developer row does.
+ */
+export const DEVELOPER_COMMAND_IDS: ReadonlySet<string> = new Set([
+  "navigate:map",
+  "navigate:evals",
+]);
+
 /** One display group of commands, as produced by {@link groupCommands}. */
 export interface PaletteGroup<T extends PaletteCommand = PaletteCommand> {
   group: string;
@@ -89,4 +99,17 @@ export function groupCommands<T extends PaletteCommand>(
     bucket.items.push(command);
   }
   return groups;
+}
+
+/**
+ * The commands the palette offers under the current developer-mode setting:
+ * all of them while it is on, and all but {@link DEVELOPER_COMMAND_IDS}
+ * while it is off. The list given is returned as is when nothing hides.
+ */
+export function visibleCommands<T extends PaletteCommand>(
+  commands: T[],
+  devMode: boolean,
+): T[] {
+  if (devMode) return commands;
+  return commands.filter((command) => !DEVELOPER_COMMAND_IDS.has(command.id));
 }

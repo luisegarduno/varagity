@@ -1179,6 +1179,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Eval Runs
+         * @description List every saved eval run, newest first.
+         *
+         *     A file that is not a JSON object still lists, as kind ``unreadable``
+         *     (a run caught half-written stays visible); only files named like a run
+         *     (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list at all.
+         *
+         *     Args:
+         *         results_dir: The folder the evals save their runs in.
+         *
+         *     Returns:
+         *         One entry per run, newest first (empty when the folder is missing).
+         */
+        get: operations["list_eval_runs_api_evals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -1767,6 +1797,53 @@ export interface components {
          */
         ErrorResponse: {
             error: components["schemas"]["ErrorBody"];
+        };
+        /**
+         * EvalRunOut
+         * @description One saved eval run in ``GET /api/evals`` — a row of the ``/evals`` picker.
+         *
+         *     Mirrors :class:`varagity.eval.runs.RunSummary` field for field: the
+         *     route reads each file in ``data/eval/results/`` through
+         *     :func:`varagity.eval.runs.list_runs` and returns what it found, so a run
+         *     the evals saved a moment ago lists at once, and one caught half-written
+         *     lists too (as ``unreadable``) instead of going missing.
+         *
+         *     Attributes:
+         *         name: The file's stem (``20261203T224004Z-cookbook``) — the run's id
+         *             in the page's URL.
+         *         kind: The document's own ``kind`` (``retrieval_matrix``,
+         *             ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
+         *             ``graph_eval``); ``unreadable`` when the file is not a JSON
+         *             object, ``unknown`` when it is one that names no kind.
+         *         timestamp: When the run was saved (UTC): the document's
+         *             ``timestamp``, else the stamp in its name.
+         *         corpus: What the run measured, when the file says: a cookbook run's
+         *             dataset as ``repo@commit``, else the corpus path, else the
+         *             conversation fixtures folder, else a graph run's corpus stem.
+         *         n_queries: How many questions it asked: ``n_queries``, else a chat
+         *             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
+         *         chartable: Whether the page can chart it — a matrix or cookbook run
+         *             whose every config carries its label and index group.
+         *         size_bytes: The file's size.
+         */
+        EvalRunOut: {
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+            /** Corpus */
+            corpus: string | null;
+            /** N Queries */
+            n_queries: number | null;
+            /** Chartable */
+            chartable: boolean;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /**
          * GraphBuildRequest
@@ -4521,6 +4598,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_eval_runs_api_evals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunOut"][];
                 };
             };
         };

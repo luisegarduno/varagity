@@ -22,6 +22,7 @@ import {
   groupCommands,
   type PaletteCommand,
   type PaletteGroup,
+  visibleCommands,
 } from "@/lib/palette";
 import { conversationsQuery } from "@/lib/queries";
 import {
@@ -89,6 +90,12 @@ const STATIC_COMMANDS: PaletteCommand[] = [
     label: "Codebase Map",
     group: "Navigate",
     keywords: ["architecture", "graph", "diagram", "developer", "system"],
+  },
+  {
+    id: "navigate:evals",
+    label: "Eval results",
+    group: "Navigate",
+    keywords: ["evals", "recall", "benchmark", "strategies", "chart"],
   },
   {
     id: "navigate:settings",
@@ -232,6 +239,8 @@ export function CommandPalette() {
             router.push("/graph");
           } else if (argument === "map") {
             router.push("/map");
+          } else if (argument === "evals") {
+            router.push("/evals");
           } else if (argument === "settings") {
             notifyOpenSettings();
           }
@@ -281,15 +290,13 @@ export function CommandPalette() {
     [conversations],
   );
 
-  // Developer mode (default on) hides the Codebase Map command. It must drop
-  // from *both* memos below — Base UI keeps its own item registry from
-  // `items`, so filtering only `filteredItems` would leave the hidden command
-  // matchable via the autocomplete.
+  // Developer mode (default on) hides the developer pages' commands (the
+  // codebase map, the eval results). They must drop from *both* memos below
+  // — Base UI keeps its own item registry from `items`, so filtering only
+  // `filteredItems` would leave a hidden command matchable via the
+  // autocomplete.
   const staticCommands = React.useMemo(
-    () =>
-      devMode
-        ? STATIC_COMMANDS
-        : STATIC_COMMANDS.filter((command) => command.id !== "navigate:map"),
+    () => visibleCommands(STATIC_COMMANDS, devMode),
     [devMode],
   );
 

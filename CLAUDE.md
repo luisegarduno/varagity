@@ -81,7 +81,10 @@ over the same Prefect flows:
    the graph corpus/build/status/export routes, corpus backup export/restore routes,
    health/config, `/metrics`; invokes the flows in-process. Also the **single writer** of the graph: mounts `./graph-docs`
    (bind, the message archives) and the `graphdata` volume (`/app/graph-data`, the
-   extracted graph) — the eleventh storage surface, api-only.
+   extracted graph) — the eleventh storage surface, api-only. And it **reads** the saved
+   eval runs through a read-only bind of `./data/eval/results` (`/api/evals`, the
+   `/evals` page): the host's `main.py eval*` writes them, so a new run lists without a
+   rebuild, and `.dockerignore` keeps runs out of both images.
 7. **web** (`:3000`) — the Next.js GUI (`web/`); the only browser-facing surface, talks
    only to `api`.
 8. **prometheus** (`:9090`) — scrapes `api:8000/metrics` every 15 s; optional extra

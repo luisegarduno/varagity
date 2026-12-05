@@ -18,8 +18,11 @@
 # is the `graphdata` volume; host-mode runs write it here)
 /graph-data/
 
-# Timestamped eval results (the golden set and OCR ground truth ARE tracked)
-/data/eval/results/
+# Timestamped eval results (the golden set and OCR ground truth ARE tracked).
+# The folder itself is kept (.gitkeep): the api's read-only bind mounts it, and
+# a bind whose host folder is missing gets created root-owned by Docker
+/data/eval/results/*
+!/data/eval/results/.gitkeep
 
 # `eval graph` scratch: the generated fixture chat.db corpora and each graph
 # engine's self-stored working directory (spec_graphrag §12)

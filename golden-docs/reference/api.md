@@ -35,6 +35,8 @@ schema served at `/openapi.json`; these are the Python internals.
 
 ::: varagity.api.routes.backups
 
+::: varagity.api.routes.evals
+
 ::: varagity.api.runtime_settings
 
 ::: varagity.api.ingest_runner

@@ -338,9 +338,10 @@ previous package manager
 ## The opt-in e2e harness
 
 `web/e2e/` holds Playwright specs (smoke, keyboard, chat flow, groups, page
-previews, the codebase map, the corpus tabs, graph chat, the graph view, and
-axe accessibility) that exercise the **real stack** — deliberately no
-`webServer` block in `playwright.config.ts`, so nothing is started for you:
+previews, the codebase map, the corpus tabs, graph chat, the graph view, the
+eval results page, and axe accessibility) that exercise the **real stack** —
+deliberately no `webServer` block in `playwright.config.ts`, so nothing is
+started for you:
 
 ```bash
 docker compose up -d --wait
@@ -364,6 +365,14 @@ bun --cwd web run e2e         # or: cd web && bun run e2e
   `graph-chat`, `graph-view`): they read `GET /api/graph/status` first and
   skip with a reason when the subsystem is off or nothing has been
   extracted, so a fresh stack reports skips rather than failures.
+- **The evals specs that need saved runs skip cleanly without them**
+  (`evals`): a spec never saves a run (the evals run from the host's CLI
+  against the live GPUs), so the picker and `?run=` tests read
+  `GET /api/evals` first and skip with a reason when the list is too short —
+  picking *another* run needs two. A fresh clone's `data/eval/results/`
+  holds only its `.gitkeep`; copy runs in from another checkout to exercise
+  them. An `api` container built before the route answers `404` there, and
+  the specs skip naming it. The sidebar and palette tests need no runs.
 - Testing a **dev build**: the dev server must own `:3000` (stop the compose
   `web` first) — `API_CORS_ORIGINS` allows only that origin, so any other
   port fails CORS before it fails a test.
@@ -1080,6 +1089,16 @@ single-user host account. This matters twice:
 
 - **`api` and `app` share the `model_cache` volume**, so their uids must
   agree — always override both images together.
+
+**`./data/eval/results` is the one bind the API only reads** (`:ro`): the runs
+the host's `main.py eval*` saved, which `/evals` lists. The folder is tracked
+(`data/eval/results/.gitkeep`) while the runs in it stay gitignored, because
+Docker creates a missing bind source as an empty **root-owned** directory,
+and the next host eval, running as you, could not save into it. The runs are
+also in `.dockerignore`: they reach the API only through the bind, so a new
+run appears without a rebuild, and no image bakes in whatever runs its build
+host had. Read-only access needs no uid match under the usual umask (the
+evals save their runs world-readable).
 
 Both images also ship the `tesseract` binary (EasyOCR arrives as a Python
 dependency of Docling), so either OCR engine works from either front-end.
