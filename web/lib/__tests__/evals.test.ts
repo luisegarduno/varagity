@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { EvalRun } from "@/lib/api";
 import {
+  allZeroNotice,
+  axisTick,
+  chartModel,
+  chartNotice,
+  chartSubtitle,
   configsTable,
   DASH,
   docBadges,
@@ -9,6 +14,8 @@ import {
   evalsHref,
   fixed,
   formatRunTime,
+  percent,
+  pickK,
   pickRun,
   readEvalsParams,
   runBadges,
@@ -16,6 +23,8 @@ import {
   runTables,
   runTag,
   tableSections,
+  type ChartBar,
+  type ChartModel,
   type RunDocument,
   type RunRow,
   type RunTable,
@@ -66,46 +75,96 @@ const UNREADABLE = run({
 describe("readEvalsParams", () => {
   it("reads the picked run", () => {
     const search = new URLSearchParams("run=20261203T224004Z-cookbook");
-    expect(readEvalsParams(search)).toEqual({ run: COOKBOOK.name });
+    expect(readEvalsParams(search)).toEqual({ run: COOKBOOK.name, k: null });
   });
 
   it("reads an absent or empty run as no pick", () => {
-    expect(readEvalsParams(new URLSearchParams(""))).toEqual({ run: null });
-    expect(readEvalsParams(new URLSearchParams("run="))).toEqual({ run: null });
+    expect(readEvalsParams(new URLSearchParams(""))).toEqual({
+      run: null,
+      k: null,
+    });
+    expect(readEvalsParams(new URLSearchParams("run="))).toEqual({
+      run: null,
+      k: null,
+    });
   });
 
   it("keeps a name it does not know, for pickRun to judge", () => {
     expect(readEvalsParams(new URLSearchParams("run=nope"))).toEqual({
       run: "nope",
+      k: null,
     });
   });
 
   it("ignores parameters it has no use for", () => {
     const search = new URLSearchParams("tab=graph&run=x");
-    expect(readEvalsParams(search)).toEqual({ run: "x" });
+    expect(readEvalsParams(search)).toEqual({ run: "x", k: null });
+  });
+
+  it("reads the chart's k, with or without a run", () => {
+    expect(readEvalsParams(new URLSearchParams("run=x&k=5"))).toEqual({
+      run: "x",
+      k: 5,
+    });
+    expect(readEvalsParams(new URLSearchParams("k=20"))).toEqual({
+      run: null,
+      k: 20,
+    });
+    // A k the run doesn't have is still read: whether it applies is pickK's call.
+    expect(readEvalsParams(new URLSearchParams("k=7")).k).toBe(7);
+  });
+
+  it("reads a k that is not a whole number above zero, in digits, as none", () => {
+    // `+` and `%20` decode to spaces; the last is past a safe integer.
+    for (const k of [
+      "",
+      "0",
+      "-5",
+      "2.5",
+      "20.0",
+      "1e1",
+      "0x14",
+      "abc",
+      "+5",
+      "%205",
+      "5%20",
+      "99999999999999999999",
+    ]) {
+      expect(readEvalsParams(new URLSearchParams(`k=${k}`)).k, k).toBeNull();
+    }
   });
 });
 
 describe("evalsHref", () => {
   it("is the bare route with nothing picked", () => {
-    expect(evalsHref({ run: null })).toBe(EVALS_PATH);
-    expect(evalsHref({ run: "" })).toBe("/evals");
+    expect(evalsHref({ run: null, k: null })).toBe(EVALS_PATH);
+    expect(evalsHref({ run: "", k: null })).toBe("/evals");
   });
 
   it("names the picked run", () => {
-    expect(evalsHref({ run: COOKBOOK.name })).toBe(
+    expect(evalsHref({ run: COOKBOOK.name, k: null })).toBe(
       "/evals?run=20261203T224004Z-cookbook",
     );
   });
 
+  it("writes the chart's k after the run", () => {
+    expect(evalsHref({ run: COOKBOOK.name, k: 5 })).toBe(
+      "/evals?run=20261203T224004Z-cookbook&k=5",
+    );
+    expect(evalsHref({ run: null, k: 20 })).toBe("/evals?k=20");
+  });
+
   it("round-trips through readEvalsParams, odd characters included", () => {
     for (const name of [COOKBOOK.name, "a b&c=d/e?f#g", "nope"]) {
-      const href = evalsHref({ run: name });
-      const search = new URL(href, "http://web").searchParams;
-      expect(readEvalsParams(search)).toEqual({ run: name });
+      for (const k of [null, 5, 20]) {
+        const href = evalsHref({ run: name, k });
+        const search = new URL(href, "http://web").searchParams;
+        expect(readEvalsParams(search)).toEqual({ run: name, k });
+      }
     }
-    const bare = new URL(evalsHref({ run: null }), "http://web").searchParams;
-    expect(readEvalsParams(bare)).toEqual({ run: null });
+    const bare = new URL(evalsHref({ run: null, k: null }), "http://web")
+      .searchParams;
+    expect(readEvalsParams(bare)).toEqual({ run: null, k: null });
   });
 });
 
@@ -736,5 +795,405 @@ describe("docBadges", () => {
   it("keeps a name with no owner whole, and never shows an empty badge", () => {
     expect(docBadges({ embedding_model: "local-e5" })).toEqual(["local-e5"]);
     expect(docBadges({ rerank_model: "BAAI/" })).toEqual(["BAAI/"]);
+  });
+});
+
+// ── The failed-retrievals chart ───────────────────────────────────────────
+
+/** Each facet's bars as the chart prints them: label, value, and the best marked. */
+function printed(model: ChartModel): string[][] {
+  return model.facets.map((facet) =>
+    facet.bars.map(
+      (bar) =>
+        `${bar.label} ${percent(bar.failed)}${bar.best ? " (best)" : ""}`,
+    ),
+  );
+}
+
+/** A run whose configs are these, keyed by label, in one `contextual` group. */
+function oneGroup(
+  configs: Record<string, Record<string, unknown>>,
+): RunDocument {
+  return {
+    kind: "retrieval_matrix",
+    k_values: [5, 10, 20],
+    indexes: [{ key: "contextual", label: "contextual index" }],
+    configs: Object.fromEntries(
+      Object.entries(configs).map(([label, config]) => [
+        label,
+        { label, index: "contextual", six: true, ...config },
+      ]),
+    ),
+  };
+}
+
+/** Recall at all three k, for a config that fails `failed`% at each. */
+function failing(failed: number) {
+  const recall = 1 - failed / 100;
+  return { recall: at(recall, recall, recall) };
+}
+
+/**
+ * A labelled matrix run on the fixture corpus, as `20261202T195022Z-matrix`
+ * was: 16 chunks, 20 questions, and every config scoring 1.000 at every k.
+ */
+const SATURATED_DOC: RunDocument = {
+  ...COOKBOOK_DOC,
+  kind: "retrieval_matrix",
+  n_queries: 20,
+  chunks_ingested: 16,
+  configs: Object.fromEntries(
+    Object.entries(COOKBOOK_DOC.configs as Record<string, object>).map(
+      ([key, config]) => [
+        key,
+        { ...config, recall: at(1, 1, 1), pass: at(1, 1, 1) },
+      ],
+    ),
+  ),
+};
+
+describe("pickK", () => {
+  it("draws at the requested k when the run has it", () => {
+    expect(pickK(COOKBOOK_DOC, 5)).toBe(5);
+    expect(pickK(COOKBOOK_DOC, 10)).toBe(10);
+    expect(pickK(COOKBOOK_DOC, 20)).toBe(20);
+  });
+
+  it("falls back to the run's largest k, not its last", () => {
+    expect(pickK(COOKBOOK_DOC, null)).toBe(20);
+    expect(pickK(COOKBOOK_DOC, 7)).toBe(20);
+    expect(pickK({ k_values: [20, 5, 10] }, null)).toBe(20);
+    expect(pickK({ k_values: [1, 3, 5] }, 20)).toBe(5);
+  });
+
+  it("has no k for a run without k values", () => {
+    expect(pickK({}, null)).toBeNull();
+    expect(pickK({ k_values: [] }, 5)).toBeNull();
+    expect(pickK({ k_values: ["5", null] }, 5)).toBeNull();
+  });
+});
+
+describe("chartModel", () => {
+  it("draws one facet per index group, in file order, its configs as bars in file order", () => {
+    const model = chartModel(COOKBOOK_DOC, 20);
+    expect(model.facets.map((facet) => [facet.key, facet.label])).toEqual([
+      ["noncontextual", "non-contextual index"],
+      ["contextual", "contextual index"],
+    ]);
+    expect(
+      model.facets.map((facet) => facet.bars.map((bar) => bar.key)),
+    ).toEqual([
+      [
+        "semantic_noncontextual",
+        "hybrid_noncontextual",
+        "hybrid_rerank_noncontextual",
+      ],
+      [
+        "semantic_contextual",
+        "bm25_contextual",
+        "hybrid_contextual",
+        "hybrid_rerank_contextual",
+        "hybrid_rerank_content_only_contextual",
+      ],
+    ]);
+  });
+
+  it("fails (1 − recall@k) × 100 at each k, and labels each facet's lowest bar", () => {
+    // The numbers the page's manual check reads off the newest cookbook run.
+    expect(printed(chartModel(COOKBOOK_DOC, 20))).toEqual([
+      ["semantic 15.7%", "hybrid 10.7%", "hybrid + rerank 9.1% (best)"],
+      [
+        "semantic 11.3%",
+        "BM25 10.9%",
+        "hybrid 6.5%",
+        "hybrid + rerank 4.4% (best)",
+        "hybrid + rerank, content only 6.7%",
+      ],
+    ]);
+    expect(printed(chartModel(COOKBOOK_DOC, 10))).toEqual([
+      ["semantic 22.1%", "hybrid 18.3%", "hybrid + rerank 10.1% (best)"],
+      [
+        "semantic 17.3%",
+        "BM25 15.4%",
+        "hybrid 12.8%",
+        "hybrid + rerank 6.9% (best)",
+        "hybrid + rerank, content only 9.0%",
+      ],
+    ]);
+    expect(printed(chartModel(COOKBOOK_DOC, 5))).toEqual([
+      ["semantic 30.0%", "hybrid 25.7%", "hybrid + rerank 12.9% (best)"],
+      [
+        "semantic 22.8%",
+        "BM25 24.5%",
+        "hybrid 18.4%",
+        "hybrid + rerank 10.0% (best)",
+        "hybrid + rerank, content only 12.0%",
+      ],
+    ]);
+    const [semantic] = chartModel(COOKBOOK_DOC, 20).facets[0].bars;
+    expect(semantic.failed).toBeCloseTo(15.7402, 4);
+  });
+
+  it("keeps a bar's own numbers for its tooltip", () => {
+    const [semantic] = chartModel(COOKBOOK_DOC, 20).facets[0].bars;
+    expect(semantic).toEqual<ChartBar>({
+      key: "semantic_noncontextual",
+      label: "semantic",
+      six: true,
+      failed: expect.closeTo(15.7402, 4),
+      recall: 0.8425979262672812,
+      pass: 0.8064516129032258,
+      perQuestion: 11.07 / 248,
+      best: false,
+      fill: "var(--color-six)",
+    });
+  });
+
+  it("draws the six in their color and every other config in the other", () => {
+    const bars = chartModel(COOKBOOK_DOC, 20).facets.flatMap(
+      (facet) => facet.bars,
+    );
+    expect(
+      bars.filter((bar) => !bar.six).map((bar) => [bar.label, bar.fill]),
+    ).toEqual([
+      ["BM25", "var(--color-other)"],
+      ["hybrid + rerank, content only", "var(--color-other)"],
+    ]);
+    expect(bars.filter((bar) => bar.six)).toHaveLength(6);
+    expect(
+      bars.every((bar) => bar.six === (bar.fill === "var(--color-six)")),
+    ).toBe(true);
+  });
+
+  it("needs a legend only when some config is outside the six", () => {
+    expect(chartModel(COOKBOOK_DOC, 20).others).toBe(true);
+    // The first cookbook run measured only the non-contextual index.
+    const firstCookbook = {
+      ...COOKBOOK_DOC,
+      indexes: [{ key: "noncontextual", label: "non-contextual index" }],
+    };
+    expect(chartModel(firstCookbook, 20).others).toBe(false);
+  });
+
+  it("marks every bar that prints the lowest value best, and only those", () => {
+    const doc = oneGroup({
+      a: failing(4.44),
+      b: failing(4.36),
+      c: failing(4.46),
+      d: failing(12),
+    });
+    expect(printed(chartModel(doc, 20))).toEqual([
+      ["a 4.4% (best)", "b 4.4% (best)", "c 4.5%", "d 12.0%"],
+    ]);
+  });
+
+  it("puts every facet on one value axis, with a round ceiling", () => {
+    // The tallest bar across both facets sets it: semantic, non-contextual.
+    const at20 = chartModel(COOKBOOK_DOC, 20);
+    expect([at20.max, at20.ticks]).toEqual([20, [0, 5, 10, 15, 20]]);
+    const at10 = chartModel(COOKBOOK_DOC, 10);
+    expect([at10.max, at10.ticks]).toEqual([25, [0, 5, 10, 15, 20, 25]]);
+    const at5 = chartModel(COOKBOOK_DOC, 5);
+    expect([at5.max, at5.ticks]).toEqual([40, [0, 10, 20, 30, 40]]);
+  });
+
+  it("counts the axis in the finest step that needs no more than six ticks above zero", () => {
+    const axis = (failed: number) => {
+      const { max, ticks } = chartModel(oneGroup({ a: failing(failed) }), 20);
+      return [max, ticks.length];
+    };
+    expect(axis(3.2)).toEqual([4, 5]);
+    expect(axis(11)).toEqual([12, 7]);
+    expect(axis(13)).toEqual([15, 7]);
+    expect(axis(42)).toEqual([50, 6]);
+    // Past 12%, steps of 2 would need seven ticks: 2.5 takes over.
+    const quarter = chartModel(oneGroup({ a: failing(13) }), 20);
+    expect(quarter.ticks).toEqual([0, 2.5, 5, 7.5, 10, 12.5, 15]);
+  });
+
+  it("adds a step of headroom when the tallest bar nearly touches the top, never past 100%", () => {
+    const top = (failed: number) =>
+      chartModel(oneGroup({ a: failing(failed) }), 20).max;
+    expect(top(18)).toBe(20);
+    expect(top(19)).toBe(25);
+    expect(top(5.6)).toBe(7);
+    expect(top(97)).toBe(100);
+    expect(top(100)).toBe(100);
+  });
+
+  it("keeps a config with no recall@k as a slot with no bar", () => {
+    const doc = oneGroup({
+      a: failing(10),
+      b: { recall: { "5": 0.5 } },
+      c: { recall: "n/a" },
+    });
+    const [, b, c] = chartModel(doc, 20).facets[0].bars;
+    for (const bar of [b, c]) {
+      expect(bar).toMatchObject({ failed: null, recall: null, best: false });
+    }
+    expect(printed(chartModel(doc, 20))).toEqual([
+      ["a 10.0% (best)", "b —", "c —"],
+    ]);
+    // No bar has a number: nothing is best, and the axis keeps one step.
+    const blank = chartModel(oneGroup({ a: { recall: {} } }), 20);
+    expect(blank.facets[0].bars[0].best).toBe(false);
+    expect([blank.max, blank.ticks]).toEqual([1, [0, 1]]);
+  });
+
+  it("keeps a failed share within 0–100%, and floating-point dust at zero", () => {
+    const doc = oneGroup({
+      dust: { recall: at(0.9999999999999999, 1, 1) },
+      over: { recall: at(1.2, 1, 1) },
+      under: { recall: at(-0.5, 1, 1) },
+    });
+    expect(chartModel(doc, 5).facets[0].bars.map((bar) => bar.failed)).toEqual([
+      0, 0, 100,
+    ]);
+  });
+
+  it("says when every config found every golden chunk", () => {
+    expect(chartModel(SATURATED_DOC, 20).allZero).toBe(true);
+    expect(chartModel(COOKBOOK_DOC, 20).allZero).toBe(false);
+    // A config without a number isn't a zero.
+    const gap = oneGroup({ a: failing(0), b: { recall: {} } });
+    expect(chartModel(gap, 20).allZero).toBe(false);
+    // Nothing to draw isn't all zero either.
+    expect(chartModel({ ...COOKBOOK_DOC, indexes: [] }, 20).allZero).toBe(
+      false,
+    );
+  });
+
+  it("skips a group with no configs, a repeated group, and a config that names no listed group", () => {
+    const doc = {
+      ...COOKBOOK_DOC,
+      indexes: [
+        { key: "late_chunking", label: "late-chunking index" },
+        { key: "contextual", label: "contextual index" },
+        { key: "contextual", label: "again" },
+      ],
+    };
+    const model = chartModel(doc, 20);
+    expect(model.facets.map((facet) => facet.label)).toEqual([
+      "contextual index",
+    ]);
+    expect(model.facets[0].bars).toHaveLength(5);
+  });
+
+  it("charts a file from before the strategy table as nothing: it names no groups", () => {
+    expect(chartModel(OLD_MATRIX_DOC, 20).facets).toEqual([]);
+  });
+
+  it("offers the run's own k values, in file order, each once", () => {
+    expect(chartModel(COOKBOOK_DOC, 20).kValues).toEqual([5, 10, 20]);
+    const odd = { ...COOKBOOK_DOC, k_values: [20, 5, 20, "10"] };
+    expect(chartModel(odd, 5)).toMatchObject({ k: 5, kValues: [20, 5] });
+  });
+
+  it("carries the counts its sentences need", () => {
+    expect(chartModel(COOKBOOK_DOC, 20)).toMatchObject({
+      questions: 248,
+      chunks: 737,
+    });
+    expect(chartModel(oneGroup({ a: failing(1) }), 20)).toMatchObject({
+      questions: null,
+      chunks: null,
+    });
+  });
+});
+
+describe("percent", () => {
+  it("prints one decimal and a percent sign, as the CLI rounds", () => {
+    expect(percent(15.740207373271875)).toBe("15.7%");
+    expect(percent(9.975038402457749)).toBe("10.0%");
+    expect(percent(0)).toBe("0.0%");
+    expect(percent(100)).toBe("100.0%");
+    // An exact tie keeps the even digit, as Python's format does.
+    expect(percent(0.25)).toBe("0.2%");
+  });
+
+  it("prints a dash for no number", () => {
+    expect(percent(null)).toBe(DASH);
+  });
+});
+
+describe("axisTick", () => {
+  it("prints a whole percent bare and a half step with its decimal", () => {
+    expect([0, 5, 20, 100].map(axisTick)).toEqual(["0%", "5%", "20%", "100%"]);
+    expect([2.5, 7.5].map(axisTick)).toEqual(["2.5%", "7.5%"]);
+  });
+});
+
+describe("chartSubtitle", () => {
+  it("says what a bar measures, over how many questions, and which way is better", () => {
+    expect(chartSubtitle(chartModel(COOKBOOK_DOC, 20))).toBe(
+      "Share of golden chunks missing from each configuration's top 20, averaged over 248 questions (1 − recall@20). Lower is better.",
+    );
+    expect(chartSubtitle(chartModel(COOKBOOK_DOC, 5))).toContain(
+      "top 5, averaged over 248 questions (1 − recall@5)",
+    );
+  });
+
+  it("leaves out a question count the file doesn't hold, and counts one in the singular", () => {
+    const noCount = { ...COOKBOOK_DOC, n_queries: null };
+    expect(chartSubtitle(chartModel(noCount, 20))).toBe(
+      "Share of golden chunks missing from each configuration's top 20 (1 − recall@20). Lower is better.",
+    );
+    const one = { ...COOKBOOK_DOC, n_queries: 1 };
+    expect(chartSubtitle(chartModel(one, 20))).toContain(
+      "averaged over 1 question (",
+    );
+  });
+});
+
+describe("allZeroNotice", () => {
+  it("says why a run that found everything draws no bars", () => {
+    expect(allZeroNotice(chartModel(SATURATED_DOC, 20))).toEqual({
+      lead: "Every configuration found every golden chunk in its top 20.",
+      body: "Failed retrievals are 0.0% for all 8 configs, so this run can't tell the strategies apart. It asked 20 questions over 16 chunks.",
+    });
+  });
+
+  it("leaves the run's size out when the file doesn't hold it", () => {
+    const unsized = { ...SATURATED_DOC, chunks_ingested: undefined };
+    expect(allZeroNotice(chartModel(unsized, 5)).body).toBe(
+      "Failed retrievals are 0.0% for all 8 configs, so this run can't tell the strategies apart.",
+    );
+  });
+});
+
+describe("chartNotice", () => {
+  const GRAPH_DOC: RunDocument = {
+    kind: "graph_eval",
+    corpus_stem: "full",
+    engines: { lightrag: {} },
+  };
+
+  it("has nothing to say for a run the page charts", () => {
+    expect(chartNotice(COOKBOOK, COOKBOOK_DOC)).toBeNull();
+  });
+
+  it("says a run from before the strategy table opens as its raw-key table", () => {
+    expect(chartNotice(OLD_MATRIX, OLD_MATRIX_DOC)).toEqual({
+      lead: "No chart for this run.",
+      body: "It was saved before the strategy table, so its configs carry no label or index group. Showing the table, keyed by raw config key.",
+    });
+  });
+
+  it("says another kind has no chart, by the tag in its name", () => {
+    expect(chartNotice(GRAPH, GRAPH_DOC)).toEqual({
+      lead: "graph runs have no chart.",
+      body: "Showing its top-level fields.",
+    });
+    const ocr = run({ name: "20260711T172924Z-ocr", kind: "ocr_benchmark" });
+    expect(chartNotice(ocr, { kind: "ocr_benchmark" })?.lead).toBe(
+      "ocr runs have no chart.",
+    );
+  });
+
+  it("says a chartable run with no k values has nothing to draw", () => {
+    expect(chartNotice(COOKBOOK, { ...COOKBOOK_DOC, k_values: [] })).toEqual({
+      lead: "No chart for this run.",
+      body: "Its file records no k values, so there is no recall@k to draw.",
+    });
   });
 });
