@@ -22,8 +22,8 @@ infinity.
 
 Every target saves its run as one JSON document in ``data/eval/results/``
 (:func:`~varagity.eval.evaluate.write_results`). :mod:`varagity.eval.runs`
-is the read side: what counts as a run, and the summary of each that the
-``/evals`` page lists through the API.
+is the read side: what counts as a run, the summary of each that the
+``/evals`` page lists through the API, and the read that opens one.
 
 Heavy eval-only dependencies (``testcontainers``, ``jiwer`` — the ``eval``
 dependency group) are imported at call time, so importing this package

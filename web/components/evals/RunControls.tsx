@@ -19,15 +19,19 @@ import { runBadges, runOptionLabel } from "@/lib/evals";
  *
  * Holds no state. The picked run comes from the URL through the page, and
  * `onRun` is how a pick gets back into the URL, so the picker always shows
- * what the address bar says.
+ * what the address bar says. `details` are the badges only the run's file
+ * knows (`docBadges`); they arrive with the file, after the run's own, so
+ * nothing already shown moves when they do.
  */
 export function RunControls({
   runs,
   run,
+  details,
   onRun,
 }: {
   runs: EvalRun[];
   run: EvalRun;
+  details: string[];
   onRun: (name: string) => void;
 }) {
   const pickerId = React.useId();
@@ -77,7 +81,7 @@ export function RunControls({
             {kind}
           </Badge>
         </li>
-        {facts.map((fact, index) => (
+        {[...facts, ...details].map((fact, index) => (
           <li key={`${index}:${fact}`}>
             <Badge size="md" variant="outline" className="text-muted-foreground">
               {fact}

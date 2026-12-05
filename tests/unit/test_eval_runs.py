@@ -22,8 +22,11 @@ from varagity.eval.runs import (
     UNKNOWN_KIND,
     UNREADABLE_KIND,
     RunSummary,
+    RunUnreadableError,
     is_chartable,
     list_runs,
+    load_run,
+    run_path,
     summarize_run,
 )
 
@@ -319,6 +322,111 @@ class TestUnreadableRuns:
             listed = list_runs(tmp_path)
         assert [summary.name for summary in listed] == ["20261203T230000Z-chat"]
         assert f"skipping eval run {COOKBOOK_RUN}.json" in caplog.text
+
+
+class TestRunPath:
+    def test_finds_a_saved_run(self, tmp_path: Path) -> None:
+        path = write_run(tmp_path, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})
+        assert run_path(tmp_path, COOKBOOK_RUN) == path.resolve()
+
+    def test_every_listed_run_opens(self, tmp_path: Path) -> None:
+        """The name rule is the listing's: whatever lists, opens."""
+        write_run(tmp_path, COOKBOOK_RUN, stamped(cookbook_doc(), COOKBOOK_RUN))
+        write_run(tmp_path, "20260711T172924Z-ocr", ocr_doc())
+        (tmp_path / "20261203T230000Z-cookbook.json").write_text("{", encoding="utf-8")
+        (tmp_path / ".gitkeep").write_bytes(b"")
+        listed = list_runs(tmp_path)
+        assert len(listed) == 3
+        for summary in listed:
+            assert run_path(tmp_path, summary.name) == (tmp_path / f"{summary.name}.json").resolve()
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "secrets",
+            ".env",
+            f"{COOKBOOK_RUN}.json",  # the file's name, not the run's
+            "20261203T224004Z-Cookbook",  # the tag is lower case
+            "20261203T224004Z-cookbook-copy",
+            "20261399T999999Z-matrix",  # stamp-shaped, but no such moment
+        ],
+    )
+    def test_a_name_the_list_would_not_show_never_opens(self, tmp_path: Path, name: str) -> None:
+        """Even with a file of exactly that name in the folder."""
+        write_run(tmp_path, name, {"kind": "chat_eval"})
+        assert list_runs(tmp_path) == []
+        assert run_path(tmp_path, name) is None
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "",
+            f"../{COOKBOOK_RUN}",
+            f"results/{COOKBOOK_RUN}",
+            f"{COOKBOOK_RUN}\n",
+            f"{COOKBOOK_RUN}/",
+        ],
+    )
+    def test_a_path_is_not_a_run_name(self, tmp_path: Path, name: str) -> None:
+        results_dir = tmp_path / "results"
+        write_run(results_dir, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})
+        write_run(tmp_path, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})  # beside the folder
+        assert run_path(results_dir, name) is None
+
+    def test_a_run_that_was_never_saved_is_none(self, tmp_path: Path) -> None:
+        write_run(tmp_path, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})
+        assert run_path(tmp_path, "20261203T224005Z-cookbook") is None
+
+    def test_a_missing_folder_holds_no_run(self, tmp_path: Path) -> None:
+        assert run_path(tmp_path / "results", COOKBOOK_RUN) is None
+
+    def test_a_directory_named_like_a_run_is_none(self, tmp_path: Path) -> None:
+        (tmp_path / f"{COOKBOOK_RUN}.json").mkdir()
+        assert run_path(tmp_path, COOKBOOK_RUN) is None
+
+    def test_a_symlink_out_of_the_folder_is_none(self, tmp_path: Path) -> None:
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        outside = write_run(tmp_path, "20261203T224004Z-elsewhere", {"kind": "chat_eval"})
+        (results_dir / f"{COOKBOOK_RUN}.json").symlink_to(outside)
+        assert run_path(results_dir, COOKBOOK_RUN) is None
+
+    def test_a_symlink_inside_the_folder_opens_its_target(self, tmp_path: Path) -> None:
+        target = write_run(tmp_path, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})
+        (tmp_path / "20261203T230000Z-chat.json").symlink_to(target)
+        assert run_path(tmp_path, "20261203T230000Z-chat") == target.resolve()
+
+
+class TestLoadRun:
+    def test_reads_the_document_as_written(self, tmp_path: Path) -> None:
+        document = stamped(cookbook_doc(), COOKBOOK_RUN)
+        path = write_run(tmp_path, COOKBOOK_RUN, document)
+        assert load_run(path) == document
+
+    def test_a_half_written_run_is_unreadable(self, tmp_path: Path) -> None:
+        full = json.dumps(stamped(cookbook_doc(), COOKBOOK_RUN), indent=2)
+        path = tmp_path / f"{COOKBOOK_RUN}.json"
+        path.write_text(full[:100], encoding="utf-8")
+        with pytest.raises(RunUnreadableError, match=f"{COOKBOOK_RUN}.json is not a JSON object"):
+            load_run(path)
+
+    @pytest.mark.parametrize(
+        "content",
+        [b"", b"[1, 2, 3]", b'"a string"', b"null", b"\xff\xfe\x00garbage", b"[" * 100_000],
+    )
+    def test_anything_but_a_json_object_is_unreadable(self, tmp_path: Path, content: bytes) -> None:
+        path = tmp_path / f"{COOKBOOK_RUN}.json"
+        path.write_bytes(content)
+        with pytest.raises(RunUnreadableError):
+            load_run(path)
+
+    def test_unreadable_is_a_value_error(self) -> None:
+        """Callers that only tell good input from bad can catch ValueError."""
+        assert issubclass(RunUnreadableError, ValueError)
+
+    def test_a_file_that_is_gone_raises_file_not_found(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            load_run(tmp_path / f"{COOKBOOK_RUN}.json")
 
 
 class TestRunName:

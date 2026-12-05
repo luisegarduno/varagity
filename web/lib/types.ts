@@ -1209,6 +1209,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evals/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Eval Run
+         * @description Return one saved eval run: its list row and its file as written.
+         *
+         *     The document comes back whole and uninterpreted — the run file is the
+         *     source of truth, and the page reads it the way the CLI's renderers do.
+         *     A name opens exactly when the list would show it
+         *     (:func:`~varagity.eval.runs.run_path`).
+         *
+         *     Args:
+         *         run: The run's name (``20261203T224004Z-cookbook``), as the list
+         *             gives it.
+         *         results_dir: The folder the evals save their runs in.
+         *
+         *     Returns:
+         *         The run's summary (the row the list shows for it) and its document.
+         *
+         *     Raises:
+         *         HTTPException: ``404 eval_run_not_found`` for any name that is not a
+         *             run saved in the folder — names not shaped like a run, and names
+         *             or symlinks leading out of the folder, included;
+         *             ``422 eval_run_unreadable`` when the run's file is there but is
+         *             not a JSON object (a run caught half-written, or damaged by
+         *             hand).
+         */
+        get: operations["get_eval_run_api_evals__run__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -1844,6 +1885,29 @@ export interface components {
             chartable: boolean;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /**
+         * EvalRunResponse
+         * @description One saved eval run in ``GET /api/evals/{run}``: its list row and its file.
+         *
+         *     The document is the run file as written, returned whole and typed no
+         *     deeper than its top level, as ``MessageSourceOut.trace`` is: the file
+         *     stays the source of truth, each eval kind has its own shape (and older
+         *     files lack fields newer ones carry), and ``web/lib/evals.ts`` reads it
+         *     the way the CLI's ``_show_*`` renderers do. A field a future eval adds
+         *     reaches the page with no API change.
+         *
+         *     Attributes:
+         *         run: The run's summary — the same row ``GET /api/evals`` lists for
+         *             it.
+         *         document: The run file's JSON object, as written.
+         */
+        EvalRunResponse: {
+            run: components["schemas"]["EvalRunOut"];
+            /** Document */
+            document: {
+                [key: string]: unknown;
+            };
         };
         /**
          * GraphBuildRequest
@@ -4618,6 +4682,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvalRunOut"][];
+                };
+            };
+        };
+    };
+    get_eval_run_api_evals__run__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

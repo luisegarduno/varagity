@@ -73,6 +73,7 @@ export type BackupStatusEvent = Schemas["BackupStatusEvent"];
 export type BackupProgressEvent = Schemas["BackupProgressEvent"];
 export type BackupLogEvent = Schemas["BackupLogEvent"];
 export type EvalRun = Schemas["EvalRunOut"];
+export type EvalRunResponse = Schemas["EvalRunResponse"];
 
 /** Which corpus a chat turn targets (`ChatRequest.corpus`, spec_graphrag §4.2). */
 export type TargetCorpus = NonNullable<ChatRequest["corpus"]>;
@@ -454,6 +455,18 @@ export function backupFileUrl(corpus: TargetCorpus, name: string): string {
  */
 export function listEvalRuns(): Promise<EvalRun[]> {
   return request("/api/evals");
+}
+
+/**
+ * Open one saved eval run: the row the list shows for it, and its file as
+ * written (`document`, which `lib/evals.ts` interprets).
+ *
+ * `404 eval_run_not_found` for a name that is no saved run, and
+ * `422 eval_run_unreadable` for a run whose file is not a JSON object — one
+ * caught half-written, which the list shows as kind `unreadable`.
+ */
+export function getEvalRun(name: string): Promise<EvalRunResponse> {
+  return request(`/api/evals/${encodeURIComponent(name)}`);
 }
 
 /**

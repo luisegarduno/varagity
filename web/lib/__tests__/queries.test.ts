@@ -7,6 +7,7 @@ import {
   conversationQuery,
   conversationsQuery,
   documentsQuery,
+  evalRunQuery,
   evalRunsQuery,
   graphDocumentsQuery,
   graphStatusQuery,
@@ -33,6 +34,9 @@ describe("query keys", () => {
     );
     expect(backupsQuery("rag").queryKey).toEqual(queryKeys.backups("rag"));
     expect(evalRunsQuery().queryKey).toEqual(queryKeys.evalRuns);
+    expect(evalRunQuery("20261203T224004Z-cookbook").queryKey).toEqual(
+      queryKeys.evalRun("20261203T224004Z-cookbook"),
+    );
   });
 
   it("keeps the group list disjoint from the conversation keys", () => {
@@ -182,9 +186,11 @@ describe("eval queries", () => {
 
   it("keeps the run list out of every other dataset's prefix", () => {
     // Nothing the app does invalidates the run list (only the CLI writes
-    // runs), and no other key's invalidation may reach it either.
+    // runs), and no other key's invalidation may reach it either. Nor may
+    // it reach an opened run.
     const client = new QueryClient();
     client.setQueryData(queryKeys.evalRuns, []);
+    client.setQueryData(queryKeys.evalRun("a"), {});
     for (const key of [
       queryKeys.conversations,
       queryKeys.documents,
@@ -197,6 +203,36 @@ describe("eval queries", () => {
         .findAll({ queryKey: key })
         .map((query) => query.queryKey);
       expect(matched).not.toContainEqual(queryKeys.evalRuns);
+      expect(matched).not.toContainEqual(queryKeys.evalRun("a"));
     }
+  });
+
+  it("keys each opened run by name, beside the list under the evals prefix", () => {
+    expect(queryKeys.evalRun("a")).toEqual(["evals", "run", "a"]);
+    expect(queryKeys.evalRun("a")).not.toEqual(queryKeys.evalRun("b"));
+    // A run named like the list's leaf is still a run.
+    expect(queryKeys.evalRun("list")).not.toEqual(queryKeys.evalRuns);
+  });
+
+  it("keeps the run list and an opened run disjoint", () => {
+    // The list refetches on focus to find new runs; an opened run is final.
+    // Invalidation is prefix-matched, so neither key may prefix the other.
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.evalRuns, []);
+    client.setQueryData(queryKeys.evalRun("a"), {});
+    client.setQueryData(queryKeys.evalRun("b"), {});
+
+    const find = (queryKey: readonly unknown[]) =>
+      client
+        .getQueryCache()
+        .findAll({ queryKey })
+        .map((query) => query.queryKey);
+
+    expect(find(queryKeys.evalRuns)).toEqual([queryKeys.evalRuns]);
+    expect(find(queryKeys.evalRun("a"))).toEqual([queryKeys.evalRun("a")]);
+  });
+
+  it("never re-asks for an opened run, since a saved run never changes", () => {
+    expect(evalRunQuery("20261203T224004Z-cookbook").staleTime).toBe(Infinity);
   });
 });

@@ -1087,6 +1087,25 @@
         "title": "EvalRunOut",
         "type": "object"
       },
+      "EvalRunResponse": {
+        "description": "One saved eval run in ``GET /api/evals/{run}``: its list row and its file.\n\nThe document is the run file as written, returned whole and typed no\ndeeper than its top level, as ``MessageSourceOut.trace`` is: the file\nstays the source of truth, each eval kind has its own shape (and older\nfiles lack fields newer ones carry), and ``web/lib/evals.ts`` reads it\nthe way the CLI's ``_show_*`` renderers do. A field a future eval adds\nreaches the page with no API change.\n\nAttributes:\n    run: The run's summary \u2014 the same row ``GET /api/evals`` lists for\n        it.\n    document: The run file's JSON object, as written.",
+        "properties": {
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "run": {
+            "$ref": "#/components/schemas/EvalRunOut"
+          }
+        },
+        "required": [
+          "run",
+          "document"
+        ],
+        "title": "EvalRunResponse",
+        "type": "object"
+      },
       "GraphBuildLogEvent": {
         "description": "Payload of the graph-build SSE ``log`` event.\n\nRelayed ``varagity.graph`` log records (the parse summaries, the build\ndiff's new/changed/unchanged counts, per-document failures), so the\nbrowser sees what the server log would show.\n\nAttributes:\n    level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).\n    message: The formatted log message.",
         "properties": {
@@ -4118,6 +4137,59 @@
           }
         },
         "summary": "List Eval Runs",
+        "tags": [
+          "evals"
+        ]
+      }
+    },
+    "/api/evals/{run}": {
+      "get": {
+        "description": "Return one saved eval run: its list row and its file as written.\n\nThe document comes back whole and uninterpreted \u2014 the run file is the\nsource of truth, and the page reads it the way the CLI's renderers do.\nA name opens exactly when the list would show it\n(:func:`~varagity.eval.runs.run_path`).\n\nArgs:\n    run: The run's name (``20261203T224004Z-cookbook``), as the list\n        gives it.\n    results_dir: The folder the evals save their runs in.\n\nReturns:\n    The run's summary (the row the list shows for it) and its document.\n\nRaises:\n    HTTPException: ``404 eval_run_not_found`` for any name that is not a\n        run saved in the folder \u2014 names not shaped like a run, and names\n        or symlinks leading out of the folder, included;\n        ``422 eval_run_unreadable`` when the run's file is there but is\n        not a JSON object (a run caught half-written, or damaged by\n        hand).",
+        "operationId": "get_eval_run_api_evals__run__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "title": "Run",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Get Eval Run",
         "tags": [
           "evals"
         ]
