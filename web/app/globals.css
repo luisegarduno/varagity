@@ -120,9 +120,12 @@
   --input: oklch(0.9205 0.004 var(--accent-hue));
   --ring: oklch(0.55 var(--accent-chroma) var(--accent-hue));
   --selection: oklch(0.55 var(--accent-chroma) var(--accent-hue) / 0.2);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
+  /* The /evals chart: the six (and the selected run), the baseline run, the
+     configs outside the six. In sRGB at every accent; --chart-1 holds
+     ≥ 5.8:1 on the card in both modes. */
+  --chart-1: oklch(0.495 var(--accent-chroma) var(--accent-hue));
+  --chart-2: oklch(0.72 calc(var(--accent-chroma) * 0.58) var(--accent-hue));
+  --chart-3: oklch(0.799 0.008 var(--accent-hue));
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
@@ -156,9 +159,9 @@
   --input: oklch(0.93 0.01 var(--accent-hue) / 15%);
   --ring: oklch(0.62 calc(var(--accent-chroma) * 0.85) var(--accent-hue));
   --selection: oklch(0.6 var(--accent-chroma) var(--accent-hue) / 0.4);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
+  --chart-1: oklch(0.68 calc(var(--accent-chroma) * 0.93) var(--accent-hue));
+  --chart-2: oklch(0.45 calc(var(--accent-chroma) * 0.51) var(--accent-hue));
+  --chart-3: oklch(0.399 0.008 var(--accent-hue));
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --sidebar: oklch(0.1758 0.006 var(--accent-hue));

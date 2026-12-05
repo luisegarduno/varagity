@@ -1,19 +1,22 @@
 /**
  * The `/evals` page's pure half: what its URL says, which saved run it
- * shows, how that run's header reads, and the tables the run opens as.
+ * shows, how that run's header reads, the tables the run opens as, and the
+ * failed-retrievals chart a labelled run draws.
  *
  * The page keeps no state of its own. The URL is the state (`?run=` names
- * the picked run), and everything on screen is derived from it, the run
- * list and the picked run's file (`evalRunsQuery`, `evalRunQuery` in
- * {@link file://./queries.ts}), so a copied link opens the same view.
- * React-free on purpose: Vitest covers `lib/`, not the components that draw
- * what this computes.
+ * the picked run, `?k=` the chart's k), and everything on screen is derived
+ * from it, the run list and the picked run's file (`evalRunsQuery`,
+ * `evalRunQuery` in {@link file://./queries.ts}), so a copied link opens
+ * the same view. React-free on purpose: Vitest covers `lib/`, not the
+ * components that draw what this computes.
  *
  * The tables are the browser counterpart of the CLI's `_show_*` renderers
  * (`varagity/cli/app.py`), kept format-compatible so `/evals` prints what
  * the terminal printed: groups from the run's `indexes`, labels from each
  * config, and, for files from before the strategy table, raw config keys
- * and a dash for the time.
+ * and a dash for the time. The chart reads the same fields, so a strategy
+ * added to the table charts under its own label and group with no change
+ * here.
  */
 import type { EvalRun } from "@/lib/api";
 
@@ -30,24 +33,37 @@ export const UNREADABLE_KIND = "unreadable";
 export interface EvalsParams {
   /** The picked run's name (`?run=`), or `null` for the default run. */
   run: string | null;
+  /** The chart's k (`?k=`), or `null` for the run's default ({@link pickK}). */
+  k: number | null;
 }
 
 /**
  * Read the page's state from its query string. An absent or empty `?run=`
  * is no pick; any other value is kept as it is, since whether it names a
- * listed run is {@link pickRun}'s call.
+ * listed run is {@link pickRun}'s call. `?k=` counts only as a whole number
+ * above zero written in digits (`20`, not `20.0` or `2e1`); anything else
+ * is no k, and whether the run has the k is {@link pickK}'s call.
  */
 export function readEvalsParams(search: URLSearchParams): EvalsParams {
-  return { run: search.get("run") || null };
+  return { run: search.get("run") || null, k: readK(search.get("k")) };
+}
+
+/** `?k=` as a whole number above zero, or `null` for anything else. */
+function readK(value: string | null): number | null {
+  if (value === null || !/^[0-9]+$/.test(value)) return null;
+  const k = Number(value);
+  return Number.isSafeInteger(k) && k > 0 ? k : null;
 }
 
 /**
- * The URL of one state of the page: `/evals?run=…`, or bare `/evals` when
- * nothing is picked. The inverse of {@link readEvalsParams}.
+ * The URL of one state of the page: `/evals?run=…&k=…`, each part only
+ * when it is set, so nothing picked is bare `/evals`. The inverse of
+ * {@link readEvalsParams}.
  */
 export function evalsHref(params: EvalsParams): string {
   const search = new URLSearchParams();
   if (params.run) search.set("run", params.run);
+  if (params.k !== null) search.set("k", String(params.k));
   const query = search.toString();
   return query === "" ? EVALS_PATH : `${EVALS_PATH}?${query}`;
 }
@@ -213,9 +229,43 @@ function kValues(doc: RunDocument): number[] {
   });
 }
 
+/** One score of a `{"5": …, "10": …}` block, or `null` when the block has none for `k`. */
+function scoreAt(block: unknown, k: number): number | null {
+  return finite(record(block)?.[String(k)]);
+}
+
 /** One score of a `{"5": …, "10": …}` block, to three decimals. */
-function score(block: Record<string, unknown> | null, k: number): string {
-  return fixed(finite(block?.[String(k)]), 3);
+function score(block: unknown, k: number): string {
+  return fixed(scoreAt(block, k), 3);
+}
+
+/** One config of a run: its key in `configs`, and its fields. */
+interface ConfigEntry {
+  key: string;
+  config: Record<string, unknown>;
+}
+
+/** The run's configs, in file order; an entry that isn't an object is skipped. */
+function configEntries(doc: RunDocument): ConfigEntry[] {
+  return Object.entries(record(doc.configs) ?? {}).flatMap(([key, value]) => {
+    const config = record(value);
+    return config === null ? [] : [{ key, config }];
+  });
+}
+
+/**
+ * A config's time per question (the CLI's `s/question`): its `seconds`
+ * over the run's question count, or `null` without both, or without a
+ * question to divide by.
+ */
+function perQuestion(
+  config: Record<string, unknown>,
+  queries: number | null,
+): number | null {
+  const seconds = finite(config.seconds);
+  return seconds === null || queries === null || queries <= 0
+    ? null
+    : seconds / queries;
 }
 
 /** The index groups a run names (`indexes`), in its order; an entry without a key groups nothing. */
@@ -273,37 +323,23 @@ function configsTitle(doc: RunDocument): string {
  */
 export function configsTable(doc: RunDocument): RunTable | null {
   const ks = kValues(doc);
-  const configs = Object.entries(record(doc.configs) ?? {}).flatMap(
-    ([key, value]) => {
-      const config = record(value);
-      return config === null ? [] : [{ key, config }];
-    },
-  );
+  const configs = configEntries(doc);
   if (ks.length === 0 || configs.length === 0) return null;
   const queries = finite(doc.n_queries);
 
   const configRow = (
-    { key, config }: (typeof configs)[number],
+    { key, config }: ConfigEntry,
     indent: boolean,
-  ): RunRow => {
-    const recall = record(config.recall);
-    const pass = record(config.pass);
-    const seconds = finite(config.seconds);
-    const perQuestion =
-      seconds === null || queries === null || queries <= 0
-        ? null
-        : seconds / queries;
-    return {
-      cells: [
-        text(config.label) ?? key,
-        ...ks.map((k) => score(recall, k)),
-        ...ks.map((k) => score(pass, k)),
-        fixed(perQuestion, 2),
-      ],
-      indent,
-      dim: config.six === false,
-    };
-  };
+  ): RunRow => ({
+    cells: [
+      text(config.label) ?? key,
+      ...ks.map((k) => score(config.recall, k)),
+      ...ks.map((k) => score(config.pass, k)),
+      fixed(perQuestion(config, queries), 2),
+    ],
+    indent,
+    dim: config.six === false,
+  });
 
   const rows: RunRow[] = [];
   const grouped = new Set<string>();
@@ -410,4 +446,281 @@ export function docBadges(doc: RunDocument): string[] {
     if (model !== null) badges.push(modelName(model));
   }
   return badges;
+}
+
+// ── The failed-retrievals chart ───────────────────────────────────────────
+
+/** An aside the page shows in place of something: a bold lead, then the rest. */
+export interface Notice {
+  lead: string;
+  body: string;
+}
+
+/** One bar of the chart: one config, at the chart's k. */
+export interface ChartBar {
+  /** The config's key in the file (`hybrid_rerank_contextual`): the bar's identity. */
+  key: string;
+  /** The config's own label (`hybrid + rerank`), else its key. */
+  label: string;
+  /** In Anthropic's six: every config the file doesn't mark `six: false`, as in the table. */
+  six: boolean;
+  /**
+   * Failed retrievals @k, in percent: (1 − recall@k) × 100, the share of
+   * golden chunks missing from the config's top k. `null` when the file has
+   * no recall@k for it, which draws no bar: not reported, never zero.
+   */
+  failed: number | null;
+  /** recall@k as the file has it (0–1), for the tooltip. */
+  recall: number | null;
+  /** pass@k as the file has it (0–1), for the tooltip. */
+  pass: number | null;
+  /** Seconds per question, the table's `s/question`, for the tooltip. */
+  perQuestion: number | null;
+  /**
+   * The facet's lowest bar, and any bar that prints the same value: the
+   * only bars with a value label.
+   */
+  best: boolean;
+  /** The bar's color: the six's (`--color-six`) or the others' (`--color-other`). */
+  fill: string;
+}
+
+/** One facet of the chart: an index group the run names, its configs as bars in file order. */
+export interface ChartFacet {
+  /** The group's key (`contextual`). */
+  key: string;
+  /** The group's label (`contextual index`), the facet's caption. */
+  label: string;
+  bars: ChartBar[];
+}
+
+/** A run's failed-retrievals chart at one k. */
+export interface ChartModel {
+  /** The k the chart is drawn at. */
+  k: number;
+  /** The run's own k values, in file order, each once: the k control's choices. */
+  kValues: number[];
+  /** One per index group the run names (`indexes`), in file order; a group with no configs has none. */
+  facets: ChartFacet[];
+  /** The value axis' ceiling, in percent: one for every facet, so bars compare across them. */
+  max: number;
+  /** The value axis' ticks, from 0 up to {@link ChartModel.max}. */
+  ticks: number[];
+  /** Every bar failed 0.0% at this k, so the run can't tell its configs apart. */
+  allZero: boolean;
+  /** Some config is outside the six: the chart has two colors, and so a legend. */
+  others: boolean;
+  /** How many questions the run asked (`n_queries`), when its file says. */
+  questions: number | null;
+  /** How many chunks it ingested (`chunks_ingested`), when its file says. */
+  chunks: number | null;
+}
+
+/** A bar's color in the six: the chart container's `six` series. */
+const SIX_FILL = "var(--color-six)";
+
+/** A bar's color outside the six: the chart container's `other` series. */
+const OTHER_FILL = "var(--color-other)";
+
+/** The steps a value axis may count in, finest first. */
+const AXIS_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50];
+
+/**
+ * The k the chart is drawn at: the requested one when the run has it, else
+ * the run's largest (recall@20, the cookbook's headline), else `null` for a
+ * run with no k values, which has nothing to chart.
+ */
+export function pickK(
+  doc: RunDocument,
+  requested: number | null,
+): number | null {
+  const ks = kValues(doc);
+  if (requested !== null && ks.includes(requested)) return requested;
+  return ks.length === 0 ? null : Math.max(...ks);
+}
+
+/**
+ * A run's failed-retrievals chart at `k`, from its file alone.
+ *
+ * One facet per index group the run names (`indexes`), in file order, each
+ * with its configs as bars in file order. Labels, groups and membership in
+ * the six all come from the file, so the page holds no strategy names. A
+ * config that names no listed group is in the table, not the chart. Every
+ * facet shares one value axis, so a bar compares across facets as well as
+ * within its own.
+ *
+ * Whether a run is charted at all is the API's `chartable`, never this
+ * function's call: it draws whatever the file holds.
+ */
+export function chartModel(doc: RunDocument, k: number): ChartModel {
+  const queries = finite(doc.n_queries);
+  const configs = configEntries(doc);
+  const seen = new Set<string>();
+  const facets: ChartFacet[] = [];
+  for (const index of indexGroups(doc)) {
+    if (seen.has(index.key)) continue;
+    seen.add(index.key);
+    const bars = configs
+      .filter(({ config }) => config.index === index.key)
+      .map((entry) => chartBar(entry, k, queries));
+    if (bars.length > 0) {
+      facets.push({ key: index.key, label: index.label, bars: markBest(bars) });
+    }
+  }
+
+  const bars = facets.flatMap((facet) => facet.bars);
+  const highest = Math.max(0, ...bars.map((bar) => bar.failed ?? 0));
+  const { top, step } = valueAxis(highest);
+  return {
+    k,
+    kValues: [...new Set(kValues(doc))],
+    facets,
+    max: top,
+    ticks: Array.from(
+      { length: Math.round(top / step) + 1 },
+      (_, tick) => tick * step,
+    ),
+    allZero: bars.length > 0 && bars.every((bar) => bar.failed === 0),
+    others: bars.some((bar) => !bar.six),
+    questions: queries,
+    chunks: finite(doc.chunks_ingested),
+  };
+}
+
+/** One config as a bar at `k`; {@link markBest} decides `best`. */
+function chartBar(
+  { key, config }: ConfigEntry,
+  k: number,
+  queries: number | null,
+): ChartBar {
+  const recall = scoreAt(config.recall, k);
+  const six = config.six !== false;
+  return {
+    key,
+    label: text(config.label) ?? key,
+    six,
+    failed: failedPercent(recall),
+    recall,
+    pass: scoreAt(config.pass, k),
+    perQuestion: perQuestion(config, queries),
+    best: false,
+    fill: six ? SIX_FILL : OTHER_FILL,
+  };
+}
+
+/**
+ * (1 − recall) × 100, kept within 0–100, with floating-point dust snapped
+ * to zero: a recall of 1 that averaged to 0.9999999999999999 still reads as
+ * nothing failed.
+ */
+function failedPercent(recall: number | null): number | null {
+  if (recall === null) return null;
+  const failed = Math.min(100, Math.max(0, (1 - recall) * 100));
+  return failed < 1e-9 ? 0 : failed;
+}
+
+/**
+ * A facet's bars with the lowest marked best, and with it every bar that
+ * prints the same value: two bars that both read 4.4% are tied, whatever
+ * their next digit says.
+ */
+function markBest(bars: ChartBar[]): ChartBar[] {
+  const drawn = bars.flatMap((bar) =>
+    bar.failed === null ? [] : [bar.failed],
+  );
+  if (drawn.length === 0) return bars;
+  const lowest = percent(Math.min(...drawn));
+  return bars.map((bar) => ({
+    ...bar,
+    best: bar.failed !== null && percent(bar.failed) === lowest,
+  }));
+}
+
+/**
+ * A value axis for bars up to `highest` percent: the finest step that
+ * reaches it in at most six ticks above zero, plus a step of headroom when
+ * the tallest bar would all but touch the top (never past 100%).
+ */
+function valueAxis(highest: number): { top: number; step: number } {
+  for (const step of AXIS_STEPS) {
+    const top = Math.max(step, Math.ceil(highest / step) * step);
+    if (top / step <= 6) {
+      const crowded = highest / top > 0.92 && top + step <= 100;
+      return { top: crowded ? top + step : top, step };
+    }
+  }
+  // Not reached: a failed share is at most 100%, five steps of 20.
+  return { top: 100, step: 20 };
+}
+
+/** A failed share as the chart prints it, to one decimal (`15.7%`), or {@link DASH}. */
+export function percent(value: number | null): string {
+  return value === null ? DASH : `${fixed(value, 1)}%`;
+}
+
+/** A value-axis tick: a whole percent bare (`20%`), a half step with its decimal (`7.5%`). */
+export function axisTick(value: number): string {
+  return Number.isInteger(value) ? `${value}%` : `${value.toFixed(1)}%`;
+}
+
+/** `1 question`, `248 questions`. */
+function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** The chart's subtitle: what a bar measures, over how many questions, and which way is better. */
+export function chartSubtitle(model: ChartModel): string {
+  const { k, questions } = model;
+  const over =
+    questions === null
+      ? ""
+      : `, averaged over ${counted(questions, "question")}`;
+  return `Share of golden chunks missing from each configuration's top ${k}${over} (1 − recall@${k}). Lower is better.`;
+}
+
+/**
+ * What the chart says instead of drawing bars when every config failed
+ * 0.0% ({@link ChartModel.allZero}): a run whose corpus is too small to
+ * tell the strategies apart, as the fixture corpus's matrix runs are.
+ */
+export function allZeroNotice(model: ChartModel): Notice {
+  const configs = model.facets.reduce(
+    (sum, facet) => sum + facet.bars.length,
+    0,
+  );
+  const { questions, chunks } = model;
+  const size =
+    questions === null || chunks === null
+      ? ""
+      : ` It asked ${counted(questions, "question")} over ${counted(chunks, "chunk")}.`;
+  return {
+    lead: `Every configuration found every golden chunk in its top ${model.k}.`,
+    body: `Failed retrievals are 0.0% for all ${counted(configs, "config")}, so this run can't tell the strategies apart.${size}`,
+  };
+}
+
+/**
+ * Why the page draws no chart for a run, as the notice above its tables
+ * says it; `null` for a run it charts: one the API calls `chartable`, with
+ * k values to draw at.
+ */
+export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
+  if (run.chartable) {
+    return kValues(doc).length > 0
+      ? null
+      : {
+          lead: "No chart for this run.",
+          body: "Its file records no k values, so there is no recall@k to draw.",
+        };
+  }
+  if (configsTable(doc) !== null) {
+    return {
+      lead: "No chart for this run.",
+      body: "It was saved before the strategy table, so its configs carry no label or index group. Showing the table, keyed by raw config key.",
+    };
+  }
+  return {
+    lead: `${runTag(run)} runs have no chart.`,
+    body: "Showing its top-level fields.",
+  };
 }

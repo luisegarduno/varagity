@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import {
   expect,
   test,
@@ -7,13 +8,19 @@ import {
 
 import type { EvalRun, EvalRunResponse } from "../lib/api";
 import {
+  allZeroNotice,
+  chartModel,
+  chartNotice,
   docBadges,
   evalsHref,
+  percent,
+  pickK,
   pickRun,
   runBadges,
   runOptionLabel,
   runTables,
   UNREADABLE_KIND,
+  type ChartModel,
 } from "../lib/evals";
 import {
   API_URL,
@@ -21,19 +28,27 @@ import {
   gotoApp,
   isMobileProject,
   primeAppState,
+  type ThemeName,
 } from "./helpers";
 
 /**
  * The `/evals` page's e2e coverage: the heading, the run picker and the URL
- * that drives it, the picked run's tables, and the developer entry points
- * (the sidebar's developer row, the ⌘K command) with developer mode on and
- * off.
+ * that drives it, the picked run's chart (or why it has none) and its
+ * tables, the k control, an axe pass over the charted page, and the
+ * developer entry points (the sidebar's developer row, the ⌘K command) with
+ * developer mode on and off.
  *
  * Read-only by construction: the page writes nothing, and a spec never saves
  * a run. The specs that need saved runs read the live list and skip cleanly
  * when it is too short (`evalRunsSkipReason`), and derive what they expect
  * from that same list through `lib/evals.ts`, so no run name is hard-coded.
  */
+
+// The chart's bars and value labels draw at once, rather than after
+// Recharts' entry animation.
+test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+const THEMES: readonly ThemeName[] = ["light", "dark"];
 
 /** The saved runs, newest first, as the live API lists them. */
 async function savedRuns(request: APIRequestContext): Promise<EvalRun[]> {
@@ -72,6 +87,34 @@ function heading(page: Page) {
 /** The run picker: a Base UI select trigger labelled "Run". */
 function picker(page: Page) {
   return page.getByRole("combobox", { name: "Run" });
+}
+
+/** The chart's card: a region named by its title. */
+function chartRegion(page: Page, k: number) {
+  return page.getByRole("region", {
+    name: `Failed retrievals @${k}`,
+    exact: true,
+  });
+}
+
+/**
+ * The newest charted run and its chart at the run's default k, or a skip
+ * naming the eval that saves one.
+ */
+async function chartedRun(
+  request: APIRequestContext,
+): Promise<{ run: EvalRun; model: ChartModel }> {
+  const reason = await evalRunsSkipReason(request);
+  test.skip(reason !== null, reason ?? "");
+  const run = (await savedRuns(request)).find((entry) => entry.chartable);
+  test.skip(
+    run === undefined,
+    "no saved run is charted — run `uv run --group eval main.py eval cookbook` first",
+  );
+  const { document } = await openedRun(request, run!);
+  const k = pickK(document, null);
+  test.skip(k === null, `${run!.name} records no k values`);
+  return { run: run!, model: chartModel(document, k!) };
 }
 
 /** Assert the header says what `run` is: its picker line and its badges. */
@@ -167,7 +210,7 @@ test("a picked run opens as its tables, each under its title", async ({
 
   await primeAppState(page);
   for (const run of picks) {
-    await page.goto(evalsHref({ run: run.name }));
+    await page.goto(evalsHref({ run: run.name, k: null }));
     await expectShowing(page, run);
     if (run.kind === UNREADABLE_KIND) {
       // Its file is not a JSON object: a notice stands in for the tables.
@@ -198,6 +241,139 @@ test("a picked run opens as its tables, each under its title", async ({
     }
   }
 });
+
+test("a charted run draws failed retrievals @k, one facet per index group, above its table", async ({
+  page,
+  request,
+}) => {
+  const { run, model } = await chartedRun(request);
+
+  await primeAppState(page);
+  await page.goto(evalsHref({ run: run.name, k: null }));
+  const chart = chartRegion(page, model.k);
+  await expect(chart).toBeVisible();
+
+  if (model.allZero) {
+    // Every config found every golden chunk: a sentence, not empty bars.
+    await expect(chart.getByText(allZeroNotice(model).lead)).toBeVisible();
+    await expect(chart.locator(".recharts-surface")).toHaveCount(0);
+  } else {
+    for (const facet of model.facets) {
+      const figure = chart.getByRole("figure", {
+        name: facet.label,
+        exact: true,
+      });
+      await expect(figure).toBeVisible();
+      // Every config is drawn under its own label, in file order.
+      await expect(figure.getByRole("listitem")).toHaveText(
+        facet.bars.map((bar) => bar.label),
+      );
+      // Only the facet's best bar carries its value.
+      await expect(figure.locator(".recharts-label-list text")).toHaveText(
+        facet.bars.filter((bar) => bar.best).map((bar) => percent(bar.failed)),
+      );
+    }
+    // Two colors need their legend; one doesn't.
+    await expect(chart.getByRole("list", { name: "Legend" })).toHaveCount(
+      model.others ? 1 : 0,
+    );
+  }
+  // The chart's twin, the table, follows it.
+  await expect(page.getByRole("region", { name: "Run tables" })).toBeVisible();
+});
+
+test("the k control redraws the chart, rewriting ?k= without a history entry, and a reload keeps it", async ({
+  page,
+  request,
+}) => {
+  const { run, model } = await chartedRun(request);
+  const other = model.kValues.find((k) => k !== model.k);
+  test.skip(other === undefined, `${run.name} has one k value`);
+
+  await primeAppState(page);
+  await page.goto(evalsHref({ run: run.name, k: null }));
+  const control = page.getByRole("radiogroup", { name: "k" });
+  const radio = (k: number) =>
+    control.getByRole("radio", { name: String(k), exact: true });
+  await expect(control.getByRole("radio")).toHaveText(
+    model.kValues.map(String),
+  );
+  await expect(radio(model.k)).toBeChecked();
+  await expect(chartRegion(page, model.k)).toBeVisible();
+  const entries = await page.evaluate(() => window.history.length);
+
+  await radio(other!).click();
+  await page.waitForURL(
+    (url) =>
+      url.searchParams.get("run") === run.name &&
+      url.searchParams.get("k") === String(other),
+  );
+  await expect(radio(other!)).toBeChecked();
+  await expect(chartRegion(page, other!)).toBeVisible();
+  expect(await page.evaluate(() => window.history.length)).toBe(entries);
+
+  await page.reload();
+  await expect(radio(other!)).toBeChecked();
+  await expect(chartRegion(page, other!)).toBeVisible();
+});
+
+test("a run without a chart says why above its table, and has no k control", async ({
+  page,
+  request,
+}) => {
+  const reason = await evalRunsSkipReason(request);
+  test.skip(reason !== null, reason ?? "");
+  const plain = (await savedRuns(request)).find(
+    (run) => !run.chartable && run.kind !== UNREADABLE_KIND,
+  );
+  test.skip(plain === undefined, "every saved run is charted or unreadable");
+  const { document } = await openedRun(request, plain!);
+  const notice = chartNotice(plain!, document)!;
+
+  await primeAppState(page);
+  await page.goto(evalsHref({ run: plain!.name, k: null }));
+  await expect(
+    page.getByRole("status").filter({ hasText: notice.lead }),
+  ).toContainText(notice.body);
+  await expect(page.getByRole("region", { name: "Run tables" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: /^Failed retrievals @/ }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("radiogroup", { name: "k" })).toHaveCount(0);
+});
+
+for (const theme of THEMES) {
+  test(`axe: the charted page has no critical violations (${theme})`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    const { run, model } = await chartedRun(request);
+
+    await primeAppState(page, { theme });
+    await page.goto(evalsHref({ run: run.name, k: null }));
+    await expect(chartRegion(page, model.k)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Run tables" }),
+    ).toBeVisible();
+
+    // Gate on CRITICAL only (the house criterion, as /map's spec does);
+    // anything less is attached for the global a11y sweep.
+    const results = await new AxeBuilder({ page }).analyze();
+    if (results.violations.length > 0) {
+      await testInfo.attach(`axe-evals-${theme}-${testInfo.project.name}`, {
+        body: JSON.stringify(results.violations, null, 2),
+        contentType: "application/json",
+      });
+    }
+    const critical = results.violations.filter(
+      (violation) => violation.impact === "critical",
+    );
+    expect(
+      critical,
+      `critical axe violations on /evals (${theme}):\n${JSON.stringify(critical, null, 2)}`,
+    ).toEqual([]);
+  });
+}
 
 test("desktop: the developer row's Evals button opens /evals", async ({
   page,

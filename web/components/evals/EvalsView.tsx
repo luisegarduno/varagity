@@ -4,13 +4,17 @@ import { useQuery } from "@tanstack/react-query";
 import { ChartColumnIcon, CircleAlertIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { FailedRetrievalsChart } from "@/components/evals/FailedRetrievalsChart";
 import { RunControls } from "@/components/evals/RunControls";
 import { RunTables } from "@/components/evals/RunTables";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, type EvalRun } from "@/lib/api";
 import {
+  chartModel,
+  chartNotice,
   docBadges,
   evalsHref,
+  pickK,
   pickRun,
   readEvalsParams,
   runTables,
@@ -26,14 +30,16 @@ const UNREADABLE_CODE = "eval_run_unreadable";
 
 /**
  * The `/evals` page: the saved eval runs, with the one the URL picks open
- * as its tables.
+ * as its failed-retrievals chart (when the API calls it `chartable`) above
+ * its tables.
  *
- * Holds no state of its own. `?run=` is read with `useSearchParams` (hence
- * the page's Suspense boundary), the run list comes from `evalRunsQuery`
- * and the picked run's file from `evalRunQuery`, and everything else is
- * derived from those on every render. Picking another run rewrites `?run=`
- * with `router.replace`, which adds no history entry, and a reload or a
- * copied link opens the same run.
+ * Holds no state of its own. `?run=` and `?k=` are read with
+ * `useSearchParams` (hence the page's Suspense boundary), the run list
+ * comes from `evalRunsQuery` and the picked run's file from `evalRunQuery`,
+ * and everything else is derived from those on every render. Picking
+ * another run or k rewrites the URL with `router.replace`, which adds no
+ * history entry, and a reload or a copied link opens the same view. A run
+ * the page doesn't chart says why above its tables.
  */
 export function EvalsView() {
   const router = useRouter();
@@ -49,6 +55,13 @@ export function EvalsView() {
     enabled: run !== null && run.kind !== UNREADABLE_KIND,
   });
   const doc = detail.data?.document;
+  // What the run shows above its tables: the notice that says why it has no
+  // chart, else its chart at the URL's k when the run has it (else at its
+  // largest).
+  const notice =
+    run !== null && doc !== undefined ? chartNotice(run, doc) : null;
+  const k = doc !== undefined && notice === null ? pickK(doc, params.k) : null;
+  const chart = doc !== undefined && k !== null ? chartModel(doc, k) : null;
 
   let body: React.ReactNode;
   if (runs === undefined) {
@@ -65,7 +78,17 @@ export function EvalsView() {
     if (run.kind === UNREADABLE_KIND) {
       tables = <Unreadable run={run} />;
     } else if (doc !== undefined) {
-      tables = <RunTables tables={runTables(doc)} />;
+      tables = (
+        <>
+          {chart !== null && <FailedRetrievalsChart model={chart} />}
+          {notice !== null && (
+            <Notice>
+              <span className="font-medium">{notice.lead}</span> {notice.body}
+            </Notice>
+          )}
+          <RunTables tables={runTables(doc)} />
+        </>
+      );
     } else if (detail.error !== null) {
       tables =
         detail.error instanceof ApiError &&
@@ -75,7 +98,12 @@ export function EvalsView() {
           <LoadError title="Could not open this run." error={detail.error} />
         );
     } else {
-      tables = <TablesSkeleton />;
+      tables = (
+        <>
+          {run.chartable && <ChartSkeleton />}
+          <TablesSkeleton />
+        </>
+      );
     }
     body = (
       <>
@@ -90,8 +118,19 @@ export function EvalsView() {
           runs={runs}
           run={run}
           details={doc === undefined ? [] : docBadges(doc)}
+          // A new run keeps the URL's k, which applies when that run has
+          // it; a new k pins the run it was picked for.
           onRun={(name) =>
-            router.replace(evalsHref({ run: name }), { scroll: false })
+            router.replace(evalsHref({ run: name, k: params.k }), {
+              scroll: false,
+            })
+          }
+          kValues={chart?.kValues ?? []}
+          k={chart?.k ?? null}
+          onK={(next) =>
+            router.replace(evalsHref({ run: run.name, k: next }), {
+              scroll: false,
+            })
           }
         />
         {tables}
@@ -160,6 +199,20 @@ function RunSkeleton() {
         <Skeleton className="h-6 w-24" />
         <Skeleton className="h-6 w-36" />
       </div>
+    </div>
+  );
+}
+
+/** The chart's frame, before a charted run's file arrives. */
+function ChartSkeleton() {
+  return (
+    <div
+      aria-hidden
+      className="flex flex-col gap-3 rounded-xl p-4 ring-1 ring-foreground/10"
+    >
+      <Skeleton className="h-4 w-44" />
+      <Skeleton className="h-3 w-full max-w-prose" />
+      <Skeleton className="mt-2 h-60 w-full" />
     </div>
   );
 }
