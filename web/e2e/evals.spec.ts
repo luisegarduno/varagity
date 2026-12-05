@@ -11,6 +11,9 @@ import {
   allZeroNotice,
   chartModel,
   chartNotice,
+  compareCandidates,
+  compareOptions,
+  compareTable,
   docBadges,
   evalsHref,
   percent,
@@ -21,6 +24,7 @@ import {
   runTables,
   UNREADABLE_KIND,
   type ChartModel,
+  type RunDocument,
 } from "../lib/evals";
 import {
   API_URL,
@@ -34,9 +38,9 @@ import {
 /**
  * The `/evals` page's e2e coverage: the heading, the run picker and the URL
  * that drives it, the picked run's chart (or why it has none) and its
- * tables, the k control, an axe pass over the charted page, and the
- * developer entry points (the sidebar's developer row, the ⌘K command) with
- * developer mode on and off.
+ * tables, the k control, two runs compared (`?compare=`), axe passes over
+ * the charted page and the comparison, and the developer entry points (the
+ * sidebar's developer row, the ⌘K command) with developer mode on and off.
  *
  * Read-only by construction: the page writes nothing, and a spec never saves
  * a run. The specs that need saved runs read the live list and skip cleanly
@@ -89,6 +93,11 @@ function picker(page: Page) {
   return page.getByRole("combobox", { name: "Run" });
 }
 
+/** The "Compare with" select: a Base UI select trigger with that label. */
+function comparePicker(page: Page) {
+  return page.getByRole("combobox", { name: "Compare with" });
+}
+
 /** The chart's card: a region named by its title. */
 function chartRegion(page: Page, k: number) {
   return page.getByRole("region", {
@@ -115,6 +124,32 @@ async function chartedRun(
   const k = pickK(document, null);
   test.skip(k === null, `${run!.name} records no k values`);
   return { run: run!, model: chartModel(document, k!) };
+}
+
+/**
+ * Two charted runs of one kind and their files: the newest charted run that
+ * has a candidate, compared with its newest candidate. Skips, naming the
+ * eval to run again, when no two charted runs share a kind.
+ */
+async function comparedRuns(request: APIRequestContext): Promise<{
+  runs: EvalRun[];
+  run: EvalRun;
+  baseline: EvalRun;
+  doc: RunDocument;
+  baselineDoc: RunDocument;
+}> {
+  const reason = await evalRunsSkipReason(request, { minimum: 2 });
+  test.skip(reason !== null, reason ?? "");
+  const runs = await savedRuns(request);
+  const run = runs.find((entry) => compareCandidates(runs, entry).length > 0);
+  test.skip(
+    run === undefined,
+    "no two charted runs share a kind — run `uv run --group eval main.py eval cookbook` twice first",
+  );
+  const [baseline] = compareCandidates(runs, run!);
+  const { document: doc } = await openedRun(request, run!);
+  const { document: baselineDoc } = await openedRun(request, baseline);
+  return { runs, run: run!, baseline, doc, baselineDoc };
 }
 
 /** Assert the header says what `run` is: its picker line and its badges. */
@@ -210,7 +245,7 @@ test("a picked run opens as its tables, each under its title", async ({
 
   await primeAppState(page);
   for (const run of picks) {
-    await page.goto(evalsHref({ run: run.name, k: null }));
+    await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
     await expectShowing(page, run);
     if (run.kind === UNREADABLE_KIND) {
       // Its file is not a JSON object: a notice stands in for the tables.
@@ -249,7 +284,7 @@ test("a charted run draws failed retrievals @k, one facet per index group, above
   const { run, model } = await chartedRun(request);
 
   await primeAppState(page);
-  await page.goto(evalsHref({ run: run.name, k: null }));
+  await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
   const chart = chartRegion(page, model.k);
   await expect(chart).toBeVisible();
 
@@ -291,7 +326,7 @@ test("the k control redraws the chart, rewriting ?k= without a history entry, an
   test.skip(other === undefined, `${run.name} has one k value`);
 
   await primeAppState(page);
-  await page.goto(evalsHref({ run: run.name, k: null }));
+  await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
   const control = page.getByRole("radiogroup", { name: "k" });
   const radio = (k: number) =>
     control.getByRole("radio", { name: String(k), exact: true });
@@ -331,7 +366,7 @@ test("a run without a chart says why above its table, and has no k control", asy
   const notice = chartNotice(plain!, document)!;
 
   await primeAppState(page);
-  await page.goto(evalsHref({ run: plain!.name, k: null }));
+  await page.goto(evalsHref({ run: plain!.name, compare: null, k: null }));
   await expect(
     page.getByRole("status").filter({ hasText: notice.lead }),
   ).toContainText(notice.body);
@@ -340,6 +375,184 @@ test("a run without a chart says why above its table, and has no k control", asy
     page.getByRole("region", { name: /^Failed retrievals @/ }),
   ).toHaveCount(0);
   await expect(page.getByRole("radiogroup", { name: "k" })).toHaveCount(0);
+  // Only charted runs compare.
+  await expect(comparePicker(page)).toHaveCount(0);
+});
+
+test("?compare= pairs a second run's bars with the picked run's, and the table sets them side by side", async ({
+  page,
+  request,
+}) => {
+  const { run, baseline, doc, baselineDoc } = await comparedRuns(request);
+  const k = pickK(doc, null);
+  test.skip(k === null, `${run.name} records no k values`);
+  const model = chartModel(doc, k!, baselineDoc);
+
+  await primeAppState(page);
+  await page.goto(
+    evalsHref({ run: run.name, compare: baseline.name, k: null }),
+  );
+  await expectShowing(page, run);
+  await expect(comparePicker(page)).toHaveText(runOptionLabel(baseline));
+  const chart = chartRegion(page, model.k);
+  await expect(chart).toBeVisible();
+
+  if (model.allZero) {
+    await expect(chart.getByText(allZeroNotice(model).lead)).toBeVisible();
+  } else {
+    // The legend names the two runs, in the order each pair is drawn.
+    await expect(
+      chart.getByRole("list", { name: "Legend" }).getByRole("listitem"),
+    ).toHaveText([model.comparison!.baseline, model.comparison!.selected]);
+    for (const facet of model.facets) {
+      const figure = chart.getByRole("figure", {
+        name: facet.label,
+        exact: true,
+      });
+      await expect(figure).toBeVisible();
+      // Every config under its label; one only a run measured says which.
+      await expect(figure.getByRole("listitem")).toHaveText(
+        facet.bars.map((bar) =>
+          bar.status === "new" || bar.status === "dropped"
+            ? `${bar.label} ${bar.status}`
+            : bar.label,
+        ),
+      );
+      // Two series, the baseline's then the selected run's, each drawing a
+      // bar wherever its run has a number.
+      const series = figure.locator(".recharts-bar");
+      await expect(series).toHaveCount(2);
+      await expect(
+        series.nth(0).locator(".recharts-bar-rectangle"),
+      ).toHaveCount(facet.bars.filter((bar) => bar.baseline != null).length);
+      await expect(
+        series.nth(1).locator(".recharts-bar-rectangle"),
+      ).toHaveCount(facet.bars.filter((bar) => bar.failed !== null).length);
+      // The value label stays on the selected run's best bar.
+      await expect(figure.locator(".recharts-label-list text")).toHaveText(
+        facet.bars.filter((bar) => bar.best).map((bar) => percent(bar.failed)),
+      );
+    }
+  }
+
+  // One table, in place of the run's own: baseline, selected and Δ at k.
+  const tables = page.getByRole("region", { name: "Run tables" });
+  const table = compareTable(doc, baselineDoc, model.k);
+  await expect(tables.getByRole("table")).toHaveCount(1);
+  const drawn = tables.getByRole("table", { name: table.title, exact: true });
+  await expect(drawn).toBeVisible();
+  await expect(drawn.getByRole("columnheader")).toHaveText(
+    table.columns.map((column) => column.label),
+  );
+  await expect(drawn.getByRole("row")).toHaveCount(1 + table.rows.length);
+});
+
+test("Compare with offers the run's candidates: a pick writes ?compare=, None drops it, neither adds a history entry", async ({
+  page,
+  request,
+}) => {
+  const { runs, run, baseline } = await comparedRuns(request);
+  const options = compareOptions(run, compareCandidates(runs, run));
+
+  await primeAppState(page);
+  await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
+  await expectShowing(page, run);
+  await expect(comparePicker(page)).toHaveText("None");
+  const entries = await page.evaluate(() => window.history.length);
+
+  await comparePicker(page).click();
+  await expect(page.getByRole("option")).toHaveText(
+    options.map((option) => option.label),
+  );
+  await page
+    .getByRole("option", { name: runOptionLabel(baseline), exact: true })
+    .click();
+  await page.waitForURL(
+    (url) =>
+      url.searchParams.get("run") === run.name &&
+      url.searchParams.get("compare") === baseline.name,
+  );
+  await expect(comparePicker(page)).toHaveText(runOptionLabel(baseline));
+  await expect(page.getByRole("region", { name: "Run tables" })).toBeVisible();
+
+  await comparePicker(page).click();
+  await page.getByRole("option", { name: "None", exact: true }).click();
+  await page.waitForURL(
+    (url) =>
+      url.searchParams.get("run") === run.name &&
+      !url.searchParams.has("compare"),
+  );
+  await expect(comparePicker(page)).toHaveText("None");
+  expect(await page.evaluate(() => window.history.length)).toBe(entries);
+});
+
+test("picking another run keeps the comparison only while it is a candidate", async ({
+  page,
+  request,
+}) => {
+  const { runs, run, baseline } = await comparedRuns(request);
+  // Runs whose picker line no other run shares, so each click is exact.
+  const unique = (entry: EvalRun) =>
+    runs.filter((other) => runOptionLabel(other) === runOptionLabel(entry))
+      .length === 1;
+  test.skip(!unique(baseline), "the baseline shares its picker line");
+  const third = compareCandidates(runs, run).find(
+    (entry) => entry.name !== baseline.name && unique(entry),
+  );
+
+  await primeAppState(page);
+  if (third !== undefined) {
+    // Another run of the kind still compares with the same baseline.
+    await page.goto(
+      evalsHref({ run: run.name, compare: baseline.name, k: null }),
+    );
+    await expectShowing(page, run);
+    await picker(page).click();
+    await page
+      .getByRole("option", { name: runOptionLabel(third), exact: true })
+      .click();
+    await page.waitForURL((url) => url.searchParams.get("run") === third.name);
+    expect(new URL(page.url()).searchParams.get("compare")).toBe(
+      baseline.name,
+    );
+    await expect(comparePicker(page)).toHaveText(runOptionLabel(baseline));
+  }
+
+  // The baseline itself can't be compared with itself: the comparison goes.
+  await page.goto(evalsHref({ run: run.name, compare: baseline.name, k: null }));
+  await expectShowing(page, run);
+  await picker(page).click();
+  await page
+    .getByRole("option", { name: runOptionLabel(baseline), exact: true })
+    .click();
+  await page.waitForURL((url) => url.searchParams.get("run") === baseline.name);
+  expect(new URL(page.url()).searchParams.has("compare")).toBe(false);
+  await expect(comparePicker(page)).toHaveText("None");
+});
+
+test("a charted run with no other charted run of its kind has nothing to compare with", async ({
+  page,
+  request,
+}) => {
+  const reason = await evalRunsSkipReason(request);
+  test.skip(reason !== null, reason ?? "");
+  const runs = await savedRuns(request);
+  const lone = runs.find(
+    (run) => run.chartable && compareCandidates(runs, run).length === 0,
+  );
+  test.skip(
+    lone === undefined,
+    "every charted run has another of its kind to compare with",
+  );
+
+  await primeAppState(page);
+  // A ?compare= naming no candidate is ignored.
+  await page.goto(evalsHref({ run: lone!.name, compare: "nope", k: null }));
+  await expectShowing(page, lone!);
+  await expect(comparePicker(page)).toBeDisabled();
+  await expect(comparePicker(page)).toHaveText(
+    compareOptions(lone!, [])[0].label,
+  );
 });
 
 for (const theme of THEMES) {
@@ -350,7 +563,7 @@ for (const theme of THEMES) {
     const { run, model } = await chartedRun(request);
 
     await primeAppState(page, { theme });
-    await page.goto(evalsHref({ run: run.name, k: null }));
+    await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
     await expect(chartRegion(page, model.k)).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Run tables" }),
@@ -371,6 +584,42 @@ for (const theme of THEMES) {
     expect(
       critical,
       `critical axe violations on /evals (${theme}):\n${JSON.stringify(critical, null, 2)}`,
+    ).toEqual([]);
+  });
+
+  test(`axe: the comparison has no critical violations (${theme})`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    const { run, baseline, doc } = await comparedRuns(request);
+    const k = pickK(doc, null);
+    test.skip(k === null, `${run.name} records no k values`);
+
+    await primeAppState(page, { theme });
+    await page.goto(
+      evalsHref({ run: run.name, compare: baseline.name, k: null }),
+    );
+    await expect(chartRegion(page, k!)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Run tables" }),
+    ).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).analyze();
+    if (results.violations.length > 0) {
+      await testInfo.attach(
+        `axe-evals-compare-${theme}-${testInfo.project.name}`,
+        {
+          body: JSON.stringify(results.violations, null, 2),
+          contentType: "application/json",
+        },
+      );
+    }
+    const critical = results.violations.filter(
+      (violation) => violation.impact === "critical",
+    );
+    expect(
+      critical,
+      `critical axe violations on the /evals comparison (${theme}):\n${JSON.stringify(critical, null, 2)}`,
     ).toEqual([]);
   });
 }

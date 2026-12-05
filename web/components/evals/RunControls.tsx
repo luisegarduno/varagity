@@ -13,26 +13,32 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { EvalRun } from "@/lib/api";
-import { runBadges, runOptionLabel } from "@/lib/evals";
+import { compareOptions, runBadges, runOptionLabel } from "@/lib/evals";
 
 /**
  * The picked run's header: the run picker (every saved run, newest first),
- * the chart's k for a charted run, and the badges that say what the picked
- * run is.
+ * the run it is compared with, the chart's k for a charted run, and the
+ * badges that say what the picked run is.
  *
- * Holds no state. The picked run and k come from the URL through the page,
- * and `onRun` and `onK` are how a pick gets back into the URL, so the
- * controls always show what the address bar says. `details` are the badges
- * only the run's file knows (`docBadges`); they arrive with the file, after
- * the run's own, so nothing already shown moves when they do. The k control
- * arrives with the file too, beside the picker: it offers the run's own k
- * values (`kValues`, none for a run the page doesn't chart).
+ * Holds no state. The picked run, the comparison and k come from the URL
+ * through the page, and `onRun`, `onCompare` and `onK` are how a pick gets
+ * back into the URL, so the controls always show what the address bar
+ * says. `details` are the badges only the run's file knows (`docBadges`);
+ * they arrive with the file, after the run's own, so nothing already shown
+ * moves when they do. "Compare with" shows for a run the page charts,
+ * offering the `candidates` (`compareCandidates`), and stays, disabled,
+ * saying why, when there are none. The k control arrives with the file,
+ * after the pickers: it offers the run's own k values (`kValues`, none for
+ * a run the page doesn't chart).
  */
 export function RunControls({
   runs,
   run,
   details,
   onRun,
+  candidates,
+  compare,
+  onCompare,
   kValues,
   k,
   onK,
@@ -41,16 +47,22 @@ export function RunControls({
   run: EvalRun;
   details: string[];
   onRun: (name: string) => void;
+  candidates: EvalRun[];
+  compare: EvalRun | null;
+  onCompare: (name: string | null) => void;
   kValues: number[];
   k: number | null;
   onK: (k: number) => void;
 }) {
   const pickerId = React.useId();
+  const compareId = React.useId();
   const kLabelId = React.useId();
   const items = runs.map((entry) => ({
     value: entry.name,
     label: runOptionLabel(entry),
   }));
+  const compareItems = compareOptions(run, candidates);
+  const current = compare?.name ?? null;
   // runBadges puts the run's kind first; it reads as an identifier.
   const [kind, ...facts] = runBadges(run);
 
@@ -90,6 +102,43 @@ export function RunControls({
             </SelectContent>
           </Select>
         </div>
+        {run.chartable && (
+          <div className="flex w-full max-w-sm flex-col gap-1">
+            <label
+              htmlFor={compareId}
+              className="text-xs text-muted-foreground"
+            >
+              Compare with
+            </label>
+            <Select<string | null>
+              items={compareItems}
+              value={current}
+              disabled={candidates.length === 0}
+              onValueChange={(value) => {
+                if (value !== current) onCompare(value);
+              }}
+            >
+              <SelectTrigger
+                id={compareId}
+                aria-label="Compare with"
+                className="w-full tabular-nums"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {compareItems.map((item) => (
+                  <SelectItem
+                    key={item.value ?? ""}
+                    value={item.value}
+                    className="tabular-nums"
+                  >
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {kValues.length > 0 && (
           <div className="flex flex-col gap-1">
             <span id={kLabelId} className="text-xs text-muted-foreground">

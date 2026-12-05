@@ -20,32 +20,50 @@ import {
 import {
   allZeroNotice,
   axisTick,
+  barSummary,
   chartSubtitle,
   fixed,
   percent,
   type ChartBar,
+  type ChartComparison,
   type ChartFacet,
   type ChartModel,
 } from "@/lib/evals";
 import { cn } from "@/lib/utils";
 
 /**
- * The chart's two series, by what a bar is. The colors are design tokens
- * derived from the accent per mode (`--chart-1`, `--chart-3` in
+ * The chart's series, by what a bar is. One run alone is colored by
+ * membership in the six, and a comparison by run: the baseline a lighter
+ * step of the accent, the selected run the accent itself. The colors are
+ * design tokens derived from the accent per mode (`--chart-1..3` in
  * `globals.css`), so the chart follows the appearance settings; the
- * container scopes them to the chart as `--color-six` and `--color-other`,
- * which is what each bar's `fill` names.
+ * container scopes them to the chart as `--color-six`, `--color-other`,
+ * `--color-baseline` and `--color-selected`, which is what the bars' fills
+ * name.
  */
 const SERIES = {
   six: { label: "In Anthropic's six", color: "var(--chart-1)" },
   other: { label: "Other strategies", color: "var(--chart-3)" },
+  baseline: { label: "Baseline run", color: "var(--chart-2)" },
+  selected: { label: "Selected run", color: "var(--chart-1)" },
 } satisfies ChartConfig;
+
+/** The baseline run's bars, as the container scopes `SERIES.baseline`. */
+const BASELINE_FILL = "var(--color-baseline)";
+
+/** The selected run's bars in a comparison, as the container scopes `SERIES.selected`. */
+const SELECTED_FILL = "var(--color-selected)";
 
 /** The value axis' width in px: its ticks' column, left of the first facet's plot. */
 const AXIS_WIDTH = 38;
 
 /** The plot's margin: room above for the top tick and a value label, and below for the 0% tick. */
 const PLOT_MARGIN = { top: 16, right: 0, bottom: 8, left: 0 };
+
+/** A bar at 0.0% keeps a 2px stub, so it reads as zero rather than as a config with no number (which draws nothing). */
+function stub(value: unknown): number {
+  return value === 0 ? 2 : 0;
+}
 
 // Tailwind's lg: from here the facets sit side by side and share the first
 // one's axis; below it they stack, each with its own.
@@ -69,8 +87,11 @@ function isWideServerSnapshot(): boolean {
 /**
  * Failed retrievals @k for one run, one facet per index group it names:
  * every config is a bar, the six in the accent and the rest in grey, and
- * each facet's best bar carries its value. `lib/evals.ts` (`chartModel`)
- * decides everything drawn here; this only lays it out.
+ * each facet's best bar carries its value. Given a comparison, each config
+ * is a pair instead, the baseline run's bar beside the selected run's, and
+ * a config only one run measured is a single bar marked "new" or
+ * "dropped". `lib/evals.ts` (`chartModel`) decides everything drawn here;
+ * this only lays it out.
  *
  * The facets share one value axis, so bars compare across them. Side by
  * side, each facet is as wide as its bar count and only the first draws
@@ -86,6 +107,7 @@ export function FailedRetrievalsChart({ model }: { model: ChartModel }) {
     isWideSnapshot,
     isWideServerSnapshot,
   );
+  const { comparison } = model;
 
   return (
     <Card role="region" aria-labelledby={titleId}>
@@ -98,7 +120,24 @@ export function FailedRetrievalsChart({ model }: { model: ChartModel }) {
             {chartSubtitle(model)}
           </p>
         </div>
-        {model.others && !model.allZero && <Legend />}
+        {!model.allZero &&
+          (comparison !== null ? (
+            <Legend
+              entries={[
+                { swatch: "bg-chart-2", label: comparison.baseline },
+                { swatch: "bg-chart-1", label: comparison.selected },
+              ]}
+            />
+          ) : (
+            model.others && (
+              <Legend
+                entries={[
+                  { swatch: "bg-chart-1", label: SERIES.six.label },
+                  { swatch: "bg-chart-3", label: SERIES.other.label },
+                ]}
+              />
+            )
+          ))}
       </CardHeader>
       <CardContent>
         {model.allZero ? (
@@ -128,21 +167,29 @@ export function FailedRetrievalsChart({ model }: { model: ChartModel }) {
   );
 }
 
-/** The two series, keyed as the bars are drawn: a swatch, then the name. */
-function Legend() {
+/**
+ * The chart's series, keyed as the bars are drawn: a swatch, then the
+ * name. One run's are the six and the others; a comparison's, its runs.
+ */
+function Legend({
+  entries,
+}: {
+  entries: { swatch: string; label: string }[];
+}) {
   return (
     <ul
       aria-label="Legend"
       className="flex flex-wrap gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground"
     >
-      <li className="inline-flex items-center gap-1.5">
-        <span aria-hidden className="size-2.5 rounded-[3px] bg-chart-1" />
-        {SERIES.six.label}
-      </li>
-      <li className="inline-flex items-center gap-1.5">
-        <span aria-hidden className="size-2.5 rounded-[3px] bg-chart-3" />
-        {SERIES.other.label}
-      </li>
+      {entries.map((entry) => (
+        <li key={entry.label} className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden
+            className={cn("size-2.5 rounded-[3px]", entry.swatch)}
+          />
+          {entry.label}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -163,9 +210,10 @@ function AllZero({ model }: { model: ChartModel }) {
  * them, and the group's name as the caption.
  *
  * The labels are HTML rather than axis ticks, so a long one wraps instead
- * of being dropped, and each sits under its bar: the plot and the label
- * row start at the same inset (the axis' width, when this facet draws it)
- * and split the rest into equal slots, as the chart's band scale does.
+ * of being dropped, and each sits under its bar (or pair): the plot and
+ * the label row start at the same inset (the axis' width, when this facet
+ * draws it) and split the rest into equal slots, as the chart's band scale
+ * does. In a comparison, a config one run lacks says which under its label.
  */
 function Facet({
   facet,
@@ -178,6 +226,7 @@ function Facet({
   axis: boolean;
   wide: boolean;
 }) {
+  const { comparison } = model;
   const inset = { paddingLeft: axis ? AXIS_WIDTH : 0 };
   // Side by side, a facet grows with its bar count, so every bar's slot is
   // the same width whichever facet it is in.
@@ -195,10 +244,11 @@ function Facet({
           data={facet.bars}
           accessibilityLayer
           margin={PLOT_MARGIN}
+          barGap={comparison === null ? undefined : 2}
           title={`${facet.label}: failed retrievals @${model.k}`}
           desc={facet.bars
-            .map((bar) => `${bar.label} ${percent(bar.failed)}`)
-            .join(", ")}
+            .map(barSummary)
+            .join(comparison === null ? ", " : "; ")}
         >
           <CartesianGrid vertical={false} />
           <XAxis dataKey="key" hide />
@@ -228,19 +278,35 @@ function Facet({
                     : `${bar.label} · ${facet.label}`;
                 }}
                 formatter={(_value, _name, item) => (
-                  <BarDetails bar={item.payload as ChartBar} k={model.k} />
+                  <BarDetails
+                    bar={item.payload as ChartBar}
+                    k={model.k}
+                    comparison={comparison}
+                  />
                 )}
               />
             }
           />
+          {/* The baseline's bar, left of the selected run's. Its tooltip
+              entry is hidden: the selected bar's entry tells the pair. */}
+          {comparison !== null && (
+            <Bar
+              dataKey="baseline"
+              fill={BASELINE_FILL}
+              tooltipType="none"
+              radius={[3, 3, 0, 0]}
+              maxBarSize={16}
+              minPointSize={stub}
+            />
+          )}
           <Bar
             dataKey="failed"
-            fill={SERIES.six.color}
-            radius={[4, 4, 0, 0]}
-            maxBarSize={24}
-            // A bar at 0.0% keeps a 2px stub, so it reads as zero rather
-            // than as a config with no number (which draws nothing).
-            minPointSize={(value) => (value === 0 ? 2 : 0)}
+            // Alone, each bar's own `fill` (its row's) colors it; compared,
+            // the rows carry none and this colors every selected bar.
+            fill={comparison === null ? SERIES.six.color : SELECTED_FILL}
+            radius={comparison === null ? [4, 4, 0, 0] : [3, 3, 0, 0]}
+            maxBarSize={comparison === null ? 24 : 16}
+            minPointSize={stub}
           >
             <LabelList
               dataKey={(bar: ChartBar) =>
@@ -262,6 +328,14 @@ function Facet({
             )}
           >
             {bar.label}
+            {(bar.status === "new" || bar.status === "dropped") && (
+              <>
+                {" "}
+                <span className="block pt-0.5 text-[0.65rem] text-muted-foreground italic">
+                  {bar.status}
+                </span>
+              </>
+            )}
           </li>
         ))}
       </ul>
@@ -277,17 +351,48 @@ function Facet({
 }
 
 /**
- * A bar's tooltip rows: its failed share (keyed with a stroke of its
- * color), then the scores and time the table prints for it. The value
- * leads; the label beside it is muted.
+ * A bar's tooltip rows. Alone: its failed share (keyed with a stroke of its
+ * color), then the scores and time the table prints for it. Compared: each
+ * run's failed share, keyed with its run's color, then the selected run's
+ * recall, and a line for a config one run lacks. The value leads; the label
+ * beside it is muted.
  */
-function BarDetails({ bar, k }: { bar: ChartBar; k: number }) {
-  const rows = [
-    { label: `Failed @${k}`, value: percent(bar.failed), keyed: true },
-    { label: `recall@${k}`, value: fixed(bar.recall), keyed: false },
-    { label: `pass@${k}`, value: fixed(bar.pass), keyed: false },
-    { label: "s/question", value: fixed(bar.perQuestion, 2), keyed: false },
-  ];
+function BarDetails({
+  bar,
+  k,
+  comparison,
+}: {
+  bar: ChartBar;
+  k: number;
+  comparison: ChartComparison | null;
+}) {
+  const rows: { label: string; value: string; key?: string }[] =
+    comparison === null
+      ? [
+          { label: `Failed @${k}`, value: percent(bar.failed), key: bar.fill },
+          { label: `recall@${k}`, value: fixed(bar.recall) },
+          { label: `pass@${k}`, value: fixed(bar.pass) },
+          { label: "s/question", value: fixed(bar.perQuestion, 2) },
+        ]
+      : [
+          {
+            label: comparison.baseline,
+            value: percent(bar.baseline ?? null),
+            key: BASELINE_FILL,
+          },
+          {
+            label: comparison.selected,
+            value: percent(bar.failed),
+            key: SELECTED_FILL,
+          },
+          { label: `recall@${k}`, value: fixed(bar.recall) },
+        ];
+  const notes = [
+    bar.status === "new" && "Not in the baseline run",
+    bar.status === "dropped" && "Not in the selected run",
+    !bar.six && "Outside Anthropic's six",
+  ].filter((note) => note !== false);
+
   return (
     <div className="grid w-full gap-1">
       {rows.map((row) => (
@@ -296,11 +401,11 @@ function BarDetails({ bar, k }: { bar: ChartBar; k: number }) {
           className="flex items-center justify-between gap-4 leading-none"
         >
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            {row.keyed && (
+            {row.key !== undefined && (
               <span
                 aria-hidden
                 className="h-0.5 w-3 shrink-0 rounded-full"
-                style={{ backgroundColor: bar.fill }}
+                style={{ backgroundColor: row.key }}
               />
             )}
             {row.label}
@@ -310,11 +415,11 @@ function BarDetails({ bar, k }: { bar: ChartBar; k: number }) {
           </span>
         </div>
       ))}
-      {!bar.six && (
-        <p className="mt-0.5 text-muted-foreground">
-          Outside Anthropic&apos;s six
+      {notes.map((note) => (
+        <p key={note} className="mt-0.5 text-muted-foreground">
+          {note}
         </p>
-      )}
+      ))}
     </div>
   );
 }
