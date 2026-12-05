@@ -19,6 +19,7 @@ import { queryOptions } from "@tanstack/react-query";
 import {
   getConfig,
   getConversation,
+  getEvalRun,
   getSettings,
   graphDocuments,
   graphEntity,
@@ -80,6 +81,8 @@ export const queryKeys = {
    * prefix-matching the other.
    */
   evalRuns: ["evals", "list"] as const,
+  /** One saved run, opened (`/evals`' tables): its row and its file. */
+  evalRun: (name: string) => ["evals", "run", name] as const,
 };
 
 /** The conversation list, most recently updated first (the sidebar, ⌘K). */
@@ -210,6 +213,21 @@ export function evalRunsQuery() {
   return queryOptions({
     queryKey: queryKeys.evalRuns,
     queryFn: () => listEvalRuns(),
+  });
+}
+
+/**
+ * One saved run, opened: its row and its file as written (the `/evals`
+ * tables). A run never changes once saved — the next run is a new file — so
+ * it is cached for the life of the tab, and switching back to a run is
+ * instant. A run that answered `422` (caught half-written) cached no data,
+ * so the next mount or window focus asks for it again.
+ */
+export function evalRunQuery(name: string) {
+  return queryOptions({
+    queryKey: queryKeys.evalRun(name),
+    queryFn: () => getEvalRun(name),
+    staleTime: Infinity,
   });
 }
 

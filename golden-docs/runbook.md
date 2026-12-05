@@ -367,12 +367,13 @@ bun --cwd web run e2e         # or: cd web && bun run e2e
   extracted, so a fresh stack reports skips rather than failures.
 - **The evals specs that need saved runs skip cleanly without them**
   (`evals`): a spec never saves a run (the evals run from the host's CLI
-  against the live GPUs), so the picker and `?run=` tests read
+  against the live GPUs), so the picker, `?run=` and table tests read
   `GET /api/evals` first and skip with a reason when the list is too short —
   picking *another* run needs two. A fresh clone's `data/eval/results/`
   holds only its `.gitkeep`; copy runs in from another checkout to exercise
-  them. An `api` container built before the route answers `404` there, and
-  the specs skip naming it. The sidebar and palette tests need no runs.
+  them. An `api` container built before a route answers `404` there (the
+  list's, or `GET /api/evals/{run}`'s), and the specs skip naming it. The
+  sidebar and palette tests need no runs.
 - Testing a **dev build**: the dev server must own `:3000` (stop the compose
   `web` first) — `API_CORS_ORIGINS` allows only that origin, so any other
   port fails CORS before it fails a test.

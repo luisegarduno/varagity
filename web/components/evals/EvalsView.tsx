@@ -5,22 +5,35 @@ import { ChartColumnIcon, CircleAlertIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { RunControls } from "@/components/evals/RunControls";
+import { RunTables } from "@/components/evals/RunTables";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError } from "@/lib/api";
-import { evalsHref, pickRun, readEvalsParams } from "@/lib/evals";
-import { evalRunsQuery } from "@/lib/queries";
+import { ApiError, type EvalRun } from "@/lib/api";
+import {
+  docBadges,
+  evalsHref,
+  pickRun,
+  readEvalsParams,
+  runTables,
+  UNREADABLE_KIND,
+} from "@/lib/evals";
+import { evalRunQuery, evalRunsQuery } from "@/lib/queries";
 
 /** The command that saves a run the page can chart. */
 const EVAL_COMMAND = "uv run --group eval main.py eval cookbook";
 
+/** The API's code for a run whose file is not a JSON object (`422`). */
+const UNREADABLE_CODE = "eval_run_unreadable";
+
 /**
- * The `/evals` page: the saved eval runs, with the one the URL picks.
+ * The `/evals` page: the saved eval runs, with the one the URL picks open
+ * as its tables.
  *
  * Holds no state of its own. `?run=` is read with `useSearchParams` (hence
- * the page's Suspense boundary), the run list comes from `evalRunsQuery`,
- * and the picked run is derived from both on every render. Picking another
- * run rewrites `?run=` with `router.replace`, which adds no history entry,
- * and a reload or a copied link opens the same run.
+ * the page's Suspense boundary), the run list comes from `evalRunsQuery`
+ * and the picked run's file from `evalRunQuery`, and everything else is
+ * derived from those on every render. Picking another run rewrites `?run=`
+ * with `router.replace`, which adds no history entry, and a reload or a
+ * copied link opens the same run.
  */
 export function EvalsView() {
   const router = useRouter();
@@ -29,32 +42,59 @@ export function EvalsView() {
   const run = runs === undefined ? null : pickRun(runs, params.run);
   const missing =
     run !== null && params.run !== null && run.name !== params.run;
+  // The picked run's file: not asked for while no run is picked, nor for a
+  // run the list already calls unreadable, which could only answer 422.
+  const detail = useQuery({
+    ...evalRunQuery(run?.name ?? ""),
+    enabled: run !== null && run.kind !== UNREADABLE_KIND,
+  });
+  const doc = detail.data?.document;
 
   let body: React.ReactNode;
   if (runs === undefined) {
-    body = error === null ? <RunSkeleton /> : <ListError error={error} />;
+    body =
+      error === null ? (
+        <RunSkeleton />
+      ) : (
+        <LoadError title="Could not list the saved runs." error={error} />
+      );
   } else if (run === null) {
     body = <NoRuns />;
   } else {
+    let tables: React.ReactNode;
+    if (run.kind === UNREADABLE_KIND) {
+      tables = <Unreadable run={run} />;
+    } else if (doc !== undefined) {
+      tables = <RunTables tables={runTables(doc)} />;
+    } else if (detail.error !== null) {
+      tables =
+        detail.error instanceof ApiError &&
+        detail.error.code === UNREADABLE_CODE ? (
+          <Unreadable run={run} />
+        ) : (
+          <LoadError title="Could not open this run." error={detail.error} />
+        );
+    } else {
+      tables = <TablesSkeleton />;
+    }
     body = (
       <>
         {missing && (
-          <p
-            role="status"
-            className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm"
-          >
+          <Notice>
             No saved run is named{" "}
             <code className="font-mono text-xs">{params.run}</code>. Showing
             the default run instead.
-          </p>
+          </Notice>
         )}
         <RunControls
           runs={runs}
           run={run}
+          details={doc === undefined ? [] : docBadges(doc)}
           onRun={(name) =>
             router.replace(evalsHref({ run: name }), { scroll: false })
           }
         />
+        {tables}
       </>
     );
   }
@@ -94,6 +134,18 @@ function EvalsShell({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A one-line aside about what the page is showing, and why. */
+function Notice({ children }: { children: React.ReactNode }) {
+  return (
+    <p
+      role="status"
+      className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm"
+    >
+      {children}
+    </p>
+  );
+}
+
 /** The picker and the badges, before the run list arrives. */
 function RunSkeleton() {
   return (
@@ -108,6 +160,21 @@ function RunSkeleton() {
         <Skeleton className="h-6 w-24" />
         <Skeleton className="h-6 w-36" />
       </div>
+    </div>
+  );
+}
+
+/** A table's outline, before the picked run's file arrives. */
+function TablesSkeleton() {
+  return (
+    <div
+      aria-hidden
+      className="flex flex-col gap-2 rounded-lg border border-border p-3"
+    >
+      <Skeleton className="h-4 w-72 max-w-full" />
+      {Array.from({ length: 6 }, (_, row) => (
+        <Skeleton key={row} className="h-6 w-full" />
+      ))}
     </div>
   );
 }
@@ -138,8 +205,26 @@ function NoRuns() {
   );
 }
 
-/** The run list didn't load: say why, in the API's own words when it gave any. */
-function ListError({ error }: { error: Error }) {
+/**
+ * The picked run's file is not a JSON object, so there is nothing to
+ * tabulate. It still lists, so a run caught half-written isn't missing.
+ */
+function Unreadable({ run }: { run: EvalRun }) {
+  return (
+    <Notice>
+      <span className="font-medium">This run can&apos;t be opened.</span> Its
+      file,{" "}
+      <code className="font-mono text-xs">
+        data/eval/results/{run.name}.json
+      </code>
+      , is not a JSON object: a run caught half-written, or a file damaged by
+      hand. If its eval is still running, reload once it has finished.
+    </Notice>
+  );
+}
+
+/** Something didn't load: say what, in the API's own words when it gave any. */
+function LoadError({ title, error }: { title: string; error: Error }) {
   return (
     <div
       role="alert"
@@ -147,7 +232,7 @@ function ListError({ error }: { error: Error }) {
     >
       <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
       <p>
-        <span className="font-medium">Could not list the saved runs.</span>{" "}
+        <span className="font-medium">{title}</span>{" "}
         {error instanceof ApiError
           ? error.message
           : "API unreachable — is the stack up? (docker compose up -d)"}

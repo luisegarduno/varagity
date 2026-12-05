@@ -4,16 +4,19 @@ Every eval target saves one JSON document per run in
 :data:`~varagity.eval.evaluate.RESULTS_DIR`, named
 ``{YYYYMMDDTHHMMSSZ}-{tag}.json`` (``20261203T224004Z-cookbook.json``).
 This module reads them back for the ``/evals`` page — the API's eval
-routes list them through it — and never writes.
+routes list and open them through it — and never writes.
 
 **What counts as a run** is decided by the file name alone
 (:data:`RUN_NAME`, a real UTC date, a ``.json`` suffix), so the folder's
 ``.gitkeep`` and anything else dropped beside the runs never list. A run's
-*name* is the file's stem: the id the page puts in its URL.
+*name* is the file's stem: the id the page puts in its URL, which
+:func:`run_path` turns back into the file — by the same rule, so a name
+the list would never show never opens either.
 
 **A file that won't parse still lists**, as kind ``unreadable``: a run
 caught half-written (the eval writes its file in one go, not atomically)
-or damaged by hand is visible rather than silently missing.
+or damaged by hand is visible rather than silently missing. Opening one
+(:func:`load_run`) raises :class:`RunUnreadableError` instead.
 
 **Chartable** is one rule, :func:`is_chartable`: a matrix or cookbook run
 whose configs carry the label and index group the strategy table
@@ -49,6 +52,15 @@ UNKNOWN_KIND = "unknown"
 # The stamp at the head of every run name (``write_results``' own format).
 _STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 _STAMP_LENGTH = len("20261203T224004Z")
+
+
+class RunUnreadableError(ValueError):
+    """A run file that is there, but is not a JSON object.
+
+    A run caught half-written (the eval writes its file in one go, not
+    atomically) or damaged by hand: it still lists, as
+    :data:`UNREADABLE_KIND`, but there is no document to open.
+    """
 
 
 @dataclass(frozen=True)
@@ -119,6 +131,53 @@ def list_runs(results_dir: Path) -> list[RunSummary]:
         summaries.append(summarize_run(path.stem, _parse(raw), size_bytes=len(raw)))
     summaries.sort(key=lambda summary: summary.name, reverse=True)
     return summaries
+
+
+def run_path(results_dir: Path, name: str) -> Path | None:
+    """Find a saved run's file from the run's name.
+
+    The rule every requested name goes through, and the one that decides
+    what lists: the name must be a run name (:data:`RUN_NAME` with a real
+    date), and ``{name}.json`` must be a file inside the folder, symlinks
+    followed. So a path, a hidden name, a file name with its ``.json``, or a
+    symlink leading out of the folder is simply not a run here.
+
+    Args:
+        results_dir: The folder ``write_results`` saves into.
+        name: The requested run name (``20261203T224004Z-cookbook``).
+
+    Returns:
+        The run file's resolved path, or ``None`` when no run by that name
+        is saved there (the folder missing included).
+    """
+    if _name_stamp(name) is None or not results_dir.is_dir():
+        return None
+    target = resolve_contained(results_dir / f"{name}.json", results_dir.resolve())
+    if target is None or not target.is_file():
+        return None
+    return target
+
+
+def load_run(path: Path) -> dict[str, Any]:
+    """Read one run file whole, as written.
+
+    Args:
+        path: The run's file (:func:`run_path`).
+
+    Returns:
+        The run's document.
+
+    Raises:
+        RunUnreadableError: If the file is not a JSON object — a run caught
+            half-written, or one damaged by hand.
+        OSError: If the file can't be read at all: it vanished since it was
+            found (:class:`FileNotFoundError`), or this process may not
+            read it.
+    """
+    document = _parse(path.read_bytes())
+    if document is None:
+        raise RunUnreadableError(f"{path.name} is not a JSON object")
+    return document
 
 
 def summarize_run(name: str, document: Mapping[str, Any] | None, *, size_bytes: int) -> RunSummary:
@@ -221,7 +280,7 @@ def _name_stamp(name: str) -> datetime | None:
         return None
 
 
-def _parse(raw: bytes) -> Mapping[str, Any] | None:
+def _parse(raw: bytes) -> dict[str, Any] | None:
     """Parse a run file, or ``None`` when it is not a JSON object.
 
     Args:

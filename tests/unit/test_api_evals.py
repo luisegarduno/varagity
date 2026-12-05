@@ -5,6 +5,7 @@ dependency; the run files are the documents ``test_cli_eval.py`` builds,
 saved as the evals save them.
 """
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tests.unit.test_cli_eval import chat_doc, cookbook_doc, graph_doc
+from tests.unit.test_cli_eval import chat_doc, cookbook_doc, graph_doc, matrix_doc, ocr_doc
 from tests.unit.test_eval_runs import COOKBOOK_RUN, stamped, write_run
 from varagity.api.deps import get_results_dir
 from varagity.api.main import create_app
@@ -99,6 +100,158 @@ class TestListEvalRuns:
         assert "Permission denied" in error["message"]
 
 
+class TestGetEvalRun:
+    async def test_returns_the_row_the_list_shows_and_the_file_as_written(
+        self, tmp_path: Path
+    ) -> None:
+        document = stamped(cookbook_doc(), COOKBOOK_RUN)
+        path = write_run(tmp_path, COOKBOOK_RUN, document)
+        app = make_app(tmp_path)
+
+        response = await request(app, "GET", f"/api/evals/{COOKBOOK_RUN}")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["document"] == document
+        assert body["run"] == (await request(app, "GET", "/api/evals")).json()[0]
+        assert body["run"]["size_bytes"] == path.stat().st_size
+        assert body["run"]["chartable"] is True
+
+    @pytest.mark.parametrize(
+        ("name", "document"),
+        [
+            ("20261202T195022Z-matrix", matrix_doc()),
+            ("20260719T081214Z-chat", chat_doc()),
+            ("20260711T172924Z-ocr", ocr_doc()),
+            ("20260803T142803Z-graph", graph_doc()),
+        ],
+    )
+    async def test_every_kind_opens_whole(
+        self, tmp_path: Path, name: str, document: dict[str, Any]
+    ) -> None:
+        write_run(tmp_path, name, document)
+        response = await request(make_app(tmp_path), "GET", f"/api/evals/{name}")
+        assert response.status_code == 200
+        assert response.json()["document"] == document
+        assert response.json()["run"]["kind"] == document["kind"]
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            "secrets",
+            ".env",
+            f"{COOKBOOK_RUN}.json",  # the file's name, not the run's
+            "20261203T224005Z-cookbook",  # shaped like a run, never saved
+            "20261399T999999Z-matrix",  # stamp-shaped, but no such moment
+        ],
+    )
+    async def test_a_name_that_is_no_saved_run_is_a_structured_404(
+        self, tmp_path: Path, run: str
+    ) -> None:
+        write_run(tmp_path, COOKBOOK_RUN, stamped(cookbook_doc(), COOKBOOK_RUN))
+        (tmp_path / "secrets.json").write_text('{"token": "s3cret"}', encoding="utf-8")
+
+        response = await request(make_app(tmp_path), "GET", f"/api/evals/{run}")
+
+        assert response.status_code == 404
+        error = response.json()["error"]
+        assert error["code"] == "eval_run_not_found"
+        assert repr(run) in error["message"]
+        assert "s3cret" not in response.text
+
+    @pytest.mark.parametrize("path", ["/api/evals/../secrets", "/api/evals/..%2Fsecrets"])
+    async def test_a_path_escaping_the_folder_never_reaches_a_file(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        """★ Containment: a "../" never makes it to the route at all."""
+        results_dir = tmp_path / "results"
+        write_run(results_dir, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})
+        (tmp_path / "secrets.json").write_text('{"token": "s3cret"}', encoding="utf-8")
+
+        response = await request(make_app(results_dir), "GET", path)
+
+        assert response.status_code == 404
+        assert "s3cret" not in response.text
+
+    async def test_a_symlink_out_of_the_folder_is_not_found(self, tmp_path: Path) -> None:
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        outside = write_run(tmp_path, "20261203T224004Z-elsewhere", {"token": "s3cret"})
+        (results_dir / f"{COOKBOOK_RUN}.json").symlink_to(outside)
+
+        response = await request(make_app(results_dir), "GET", f"/api/evals/{COOKBOOK_RUN}")
+
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "eval_run_not_found"
+        assert "s3cret" not in response.text
+
+    async def test_a_missing_folder_holds_no_run(self, tmp_path: Path) -> None:
+        response = await request(
+            make_app(tmp_path / "results"), "GET", f"/api/evals/{COOKBOOK_RUN}"
+        )
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "eval_run_not_found"
+
+    async def test_a_half_written_run_is_a_422_and_still_lists(self, tmp_path: Path) -> None:
+        name = "20261203T230000Z-cookbook"
+        full = json.dumps(stamped(cookbook_doc(), name), indent=2)
+        (tmp_path / f"{name}.json").write_text(full[:100], encoding="utf-8")
+        app = make_app(tmp_path)
+
+        response = await request(app, "GET", f"/api/evals/{name}")
+
+        assert response.status_code == 422
+        error = response.json()["error"]
+        assert error["code"] == "eval_run_unreadable"
+        assert repr(name) in error["message"]
+        listed = (await request(app, "GET", "/api/evals")).json()
+        assert [(run["name"], run["kind"]) for run in listed] == [(name, "unreadable")]
+
+    async def test_a_run_removed_after_it_was_found_is_not_found(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_run(tmp_path, COOKBOOK_RUN, stamped(cookbook_doc(), COOKBOOK_RUN))
+
+        def gone(path: Path) -> dict[str, Any]:
+            raise FileNotFoundError(2, "No such file or directory", str(path))
+
+        monkeypatch.setattr(evals_routes, "load_run", gone)
+        response = await request(make_app(tmp_path), "GET", f"/api/evals/{COOKBOOK_RUN}")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "eval_run_not_found"
+
+    async def test_a_run_it_cannot_read_answers_the_error_envelope(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not a 404: the run is there, and saying otherwise would be a lie."""
+        write_run(tmp_path, COOKBOOK_RUN, stamped(cookbook_doc(), COOKBOOK_RUN))
+
+        def denied(path: Path) -> dict[str, Any]:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(evals_routes, "load_run", denied)
+        response = await request(make_app(tmp_path), "GET", f"/api/evals/{COOKBOOK_RUN}")
+        assert response.status_code == 500
+        error = response.json()["error"]
+        assert error["code"] == "internal_error"
+        assert "Permission denied" in error["message"]
+
+    async def test_a_number_json_cannot_carry_reads_as_null(self, tmp_path: Path) -> None:
+        """Python's json writes NaN and Infinity; the wire can't carry them."""
+        path = tmp_path / f"{COOKBOOK_RUN}.json"
+        path.write_text(
+            '{"kind": "cookbook_retrieval", "configs": {"semantic_contextual": '
+            '{"recall": {"5": NaN}, "pass": {"5": Infinity}}}}\n',
+            encoding="utf-8",
+        )
+
+        response = await request(make_app(tmp_path), "GET", f"/api/evals/{COOKBOOK_RUN}")
+
+        assert response.status_code == 200
+        config = response.json()["document"]["configs"]["semantic_contextual"]
+        assert config == {"recall": {"5": None}, "pass": {"5": None}}
+
+
 class TestContract:
     def test_the_folder_defaults_to_where_the_evals_save(self) -> None:
         assert get_results_dir() == RESULTS_DIR == Path("data/eval/results")
@@ -108,3 +261,15 @@ class TestContract:
         assert operation["tags"] == ["evals"]
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
         assert schema["items"] == {"$ref": "#/components/schemas/EvalRunOut"}
+
+    def test_the_detail_route_is_tagged_typed_and_declares_its_errors(self) -> None:
+        operation = create_app().openapi()["paths"]["/api/evals/{run}"]["get"]
+        assert operation["tags"] == ["evals"]
+        responses = operation["responses"]
+        assert responses["200"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/EvalRunResponse"
+        }
+        for status in ("404", "422"):
+            assert responses[status]["content"]["application/json"]["schema"] == {
+                "$ref": "#/components/schemas/ErrorResponse"
+            }

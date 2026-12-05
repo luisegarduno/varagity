@@ -1478,3 +1478,23 @@ class EvalRunOut(BaseModel):
     n_queries: int | None
     chartable: bool
     size_bytes: int
+
+
+class EvalRunResponse(BaseModel):
+    """One saved eval run in ``GET /api/evals/{run}``: its list row and its file.
+
+    The document is the run file as written, returned whole and typed no
+    deeper than its top level, as ``MessageSourceOut.trace`` is: the file
+    stays the source of truth, each eval kind has its own shape (and older
+    files lack fields newer ones carry), and ``web/lib/evals.ts`` reads it
+    the way the CLI's ``_show_*`` renderers do. A field a future eval adds
+    reaches the page with no API change.
+
+    Attributes:
+        run: The run's summary — the same row ``GET /api/evals`` lists for
+            it.
+        document: The run file's JSON object, as written.
+    """
+
+    run: EvalRunOut
+    document: dict[str, Any]
