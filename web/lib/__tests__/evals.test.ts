@@ -1182,7 +1182,7 @@ describe("chartNotice", () => {
   it("says another kind has no chart, by the tag in its name", () => {
     expect(chartNotice(GRAPH, GRAPH_DOC)).toEqual({
       lead: "graph runs have no chart.",
-      body: "Showing its top-level fields.",
+      body: "Showing this run's top-level fields.",
     });
     const ocr = run({ name: "20260711T172924Z-ocr", kind: "ocr_benchmark" });
     expect(chartNotice(ocr, { kind: "ocr_benchmark" })?.lead).toBe(
@@ -1195,5 +1195,29 @@ describe("chartNotice", () => {
       lead: "No chart for this run.",
       body: "Its file records no k values, so there is no recall@k to draw.",
     });
+  });
+
+  it("names the tables the page draws under it, by the same rule", () => {
+    // The page has no tables of its own for these kinds yet, so each opens
+    // as its top-level fields, and the notice says exactly that.
+    const cases: [EvalRun, RunDocument][] = [
+      [GRAPH, GRAPH_DOC],
+      [
+        run({ name: "20260719T081214Z-chat", kind: "chat_eval" }),
+        { kind: "chat_eval", n_turns: 24 },
+      ],
+      [
+        run({ name: "20261204T000000Z-novel", kind: "novel_eval" }),
+        { kind: "novel_eval" },
+      ],
+    ];
+    for (const [entry, doc] of cases) {
+      expect(runTables(doc).map((table) => table.title)).toEqual([
+        "Top-level fields",
+      ]);
+      expect(chartNotice(entry, doc)?.body).toBe(
+        "Showing this run's top-level fields.",
+      );
+    }
   });
 });
