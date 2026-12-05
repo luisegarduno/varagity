@@ -7,6 +7,7 @@ import {
   conversationQuery,
   conversationsQuery,
   documentsQuery,
+  evalRunsQuery,
   graphDocumentsQuery,
   graphStatusQuery,
   groupsQuery,
@@ -31,6 +32,7 @@ describe("query keys", () => {
       queryKeys.preview("d0", "d0::3"),
     );
     expect(backupsQuery("rag").queryKey).toEqual(queryKeys.backups("rag"));
+    expect(evalRunsQuery().queryKey).toEqual(queryKeys.evalRuns);
   });
 
   it("keeps the group list disjoint from the conversation keys", () => {
@@ -170,5 +172,31 @@ describe("the graph prefix", () => {
         queryKeys.graphEntity("BOB"),
       ]),
     );
+  });
+});
+
+describe("eval queries", () => {
+  it("keys the run list under its own evals prefix", () => {
+    expect(queryKeys.evalRuns).toEqual(["evals", "list"]);
+  });
+
+  it("keeps the run list out of every other dataset's prefix", () => {
+    // Nothing the app does invalidates the run list (only the CLI writes
+    // runs), and no other key's invalidation may reach it either.
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.evalRuns, []);
+    for (const key of [
+      queryKeys.conversations,
+      queryKeys.documents,
+      queryKeys.graph,
+      queryKeys.backups("rag"),
+      queryKeys.settings,
+    ]) {
+      const matched = client
+        .getQueryCache()
+        .findAll({ queryKey: key })
+        .map((query) => query.queryKey);
+      expect(matched).not.toContainEqual(queryKeys.evalRuns);
+    }
   });
 });

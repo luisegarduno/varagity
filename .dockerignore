@@ -16,4 +16,9 @@ graph-data/
 # so neither image needs it
 data/eval/cookbook/
 
+# Saved eval runs — the api reads them through a read-only bind
+# (./data/eval/results:/app/data/eval/results:ro), so a new run shows up
+# without a rebuild and no image bakes in whatever runs the host had
+data/eval/results/
+
 .git/

@@ -34,6 +34,7 @@ from varagity.api.routes import (
     chat,
     conversations,
     documents,
+    evals,
     graph,
     groups,
     ingest,
@@ -394,6 +395,7 @@ def create_app() -> FastAPI:
     app.include_router(ingest.router)
     app.include_router(graph.router)
     app.include_router(backups.router)
+    app.include_router(evals.router)
     if settings.METRICS_ENABLED:
         # The corpus and graph gauges are collected at scrape time, so they
         # only need to exist when something can scrape them (spec_v3 §6.1a;

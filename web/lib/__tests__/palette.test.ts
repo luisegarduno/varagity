@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DEVELOPER_COMMAND_IDS,
   filterCommands,
   groupCommands,
   type PaletteCommand,
+  visibleCommands,
 } from "@/lib/palette";
 
 function command(
@@ -151,5 +153,55 @@ describe("groupCommands", () => {
 
   it("returns an empty list for no commands", () => {
     expect(groupCommands([])).toEqual([]);
+  });
+});
+
+describe("visibleCommands", () => {
+  const MAP = command({
+    id: "navigate:map",
+    label: "Codebase Map",
+    group: "Navigate",
+  });
+  const EVALS = command({
+    id: "navigate:evals",
+    label: "Eval results",
+    group: "Navigate",
+    keywords: ["evals", "recall", "benchmark"],
+  });
+  const WITH_DEVELOPER_PAGES = [NEW_CHAT, CORPUS, MAP, EVALS, SETTINGS];
+
+  it("offers every command while developer mode is on", () => {
+    expect(visibleCommands(WITH_DEVELOPER_PAGES, true)).toEqual(
+      WITH_DEVELOPER_PAGES,
+    );
+  });
+
+  it("hides both developer pages while it is off, the rest in order", () => {
+    expect(ids(visibleCommands(WITH_DEVELOPER_PAGES, false))).toEqual([
+      "action:new-chat",
+      "navigate:corpus",
+      "navigate:settings",
+    ]);
+  });
+
+  it("names exactly the map and the eval results as developer pages", () => {
+    expect([...DEVELOPER_COMMAND_IDS].sort()).toEqual([
+      "navigate:evals",
+      "navigate:map",
+    ]);
+  });
+
+  it("keeps a hidden command out of the search as well", () => {
+    // The palette filters what this returns, so a query can't reach it.
+    const hidden = visibleCommands(WITH_DEVELOPER_PAGES, false);
+    const shown = visibleCommands(WITH_DEVELOPER_PAGES, true);
+    expect(filterCommands(hidden, "recall")).toEqual([]);
+    expect(ids(filterCommands(shown, "recall"))).toEqual(["navigate:evals"]);
+  });
+
+  it("does not mutate the input list", () => {
+    const input = [...WITH_DEVELOPER_PAGES];
+    visibleCommands(input, false);
+    expect(input).toEqual(WITH_DEVELOPER_PAGES);
   });
 });

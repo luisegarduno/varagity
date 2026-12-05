@@ -72,6 +72,7 @@ export type BackupSummary = Schemas["BackupSummaryOut"];
 export type BackupStatusEvent = Schemas["BackupStatusEvent"];
 export type BackupProgressEvent = Schemas["BackupProgressEvent"];
 export type BackupLogEvent = Schemas["BackupLogEvent"];
+export type EvalRun = Schemas["EvalRunOut"];
 
 /** Which corpus a chat turn targets (`ChatRequest.corpus`, spec_graphrag §4.2). */
 export type TargetCorpus = NonNullable<ChatRequest["corpus"]>;
@@ -444,6 +445,15 @@ export function startRestore(corpus: TargetCorpus, name: string): Promise<Backup
  */
 export function backupFileUrl(corpus: TargetCorpus, name: string): string {
   return `${API_URL}/api/backups/${corpus}/files/${encodeURIComponent(name)}`;
+}
+
+/**
+ * List the saved eval runs in `data/eval/results/`, newest first — the
+ * `/evals` picker. A run file that won't parse still lists, as kind
+ * `unreadable`; only files named like a run list at all.
+ */
+export function listEvalRuns(): Promise<EvalRun[]> {
+  return request("/api/evals");
 }
 
 /**

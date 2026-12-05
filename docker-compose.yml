@@ -191,6 +191,9 @@ services:
       # process may ever open them — which is why graph builds are
       # API-only and there is deliberately no CLI graph build.
       - graphdata:/app/graph-data
+      # Saved eval runs, written on the host by `main.py eval*`. Read-only:
+      # /evals lists and reads them, and nothing in the API writes here.
+      - ./data/eval/results:/app/data/eval/results:ro
       # POST /api/ingest runs the same parsers as the CLI, so the
       # API shares the model cache: Docling layout/table models and EasyOCR
       # weights download once and survive container recreation.

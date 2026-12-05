@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
+  ChartColumnIcon,
   ChevronRightIcon,
   DatabaseIcon,
   EllipsisVerticalIcon,
@@ -453,7 +454,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             Corpus
           </Button>
           {/* The message graph is a product surface, not a developer one —
-              deliberately ungated, unlike the codebase Map beside it. */}
+              deliberately ungated, unlike the developer row below. */}
           <Button
             variant="ghost"
             size="sm"
@@ -467,7 +468,12 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             <WaypointsIcon aria-hidden />
             Graph
           </Button>
-          {devMode && (
+        </div>
+        {/* Developer pages get a row of their own, behind developer mode: the
+            codebase map and the saved eval runs. Two more labelled buttons
+            would overflow the row above in the 240 px rail. */}
+        {devMode && (
+          <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
@@ -481,8 +487,21 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               <NetworkIcon aria-hidden />
               Map
             </Button>
-          )}
-        </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "justify-start",
+                pathname === "/evals" &&
+                  "bg-sidebar-accent text-sidebar-accent-foreground",
+              )}
+              onClick={() => go("/evals")}
+            >
+              <ChartColumnIcon aria-hidden />
+              Evals
+            </Button>
+          </div>
+        )}
         <div className="flex items-center justify-between pr-1 pl-0.5">
           <div className="flex items-center gap-1">
             <ThemeToggle />

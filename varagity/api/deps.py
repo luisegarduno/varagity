@@ -17,6 +17,7 @@ dependency, for every route that queries ``documents``/``chunks``.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Iterator
+from pathlib import Path
 from typing import Annotated
 
 import httpx
@@ -28,6 +29,7 @@ from varagity.api.schemas import ServiceHealth
 from varagity.chat import get_chat_engine
 from varagity.chat.base import ChatEngine
 from varagity.config import get_settings
+from varagity.eval.evaluate import RESULTS_DIR
 from varagity.models.llm import LLMClient
 from varagity.models.registry import get_model
 from varagity.observability import metrics
@@ -179,6 +181,20 @@ def get_conversation_store_factory() -> Callable[[], ConversationStore]:
         A zero-argument :class:`ConversationStore` constructor.
     """
     return ConversationStore
+
+
+def get_results_dir() -> Path:
+    """Provide the folder the evals save their runs in (override seam for tests).
+
+    Relative to the working directory, as every eval path is:
+    ``/app/data/eval/results`` in the container (a read-only bind of the
+    host's folder) and the checkout's own folder for a host-mode API
+    started at the repo root.
+
+    Returns:
+        :data:`varagity.eval.evaluate.RESULTS_DIR`.
+    """
+    return RESULTS_DIR
 
 
 async def _probe_http(

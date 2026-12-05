@@ -17,3 +17,5 @@
 ::: varagity.eval.graph_eval
 
 ::: varagity.eval.ocr_benchmark
+
+::: varagity.eval.runs

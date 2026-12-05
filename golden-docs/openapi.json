@@ -1028,6 +1028,65 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "EvalRunOut": {
+        "description": "One saved eval run in ``GET /api/evals`` \u2014 a row of the ``/evals`` picker.\n\nMirrors :class:`varagity.eval.runs.RunSummary` field for field: the\nroute reads each file in ``data/eval/results/`` through\n:func:`varagity.eval.runs.list_runs` and returns what it found, so a run\nthe evals saved a moment ago lists at once, and one caught half-written\nlists too (as ``unreadable``) instead of going missing.\n\nAttributes:\n    name: The file's stem (``20261203T224004Z-cookbook``) \u2014 the run's id\n        in the page's URL.\n    kind: The document's own ``kind`` (``retrieval_matrix``,\n        ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,\n        ``graph_eval``); ``unreadable`` when the file is not a JSON\n        object, ``unknown`` when it is one that names no kind.\n    timestamp: When the run was saved (UTC): the document's\n        ``timestamp``, else the stamp in its name.\n    corpus: What the run measured, when the file says: a cookbook run's\n        dataset as ``repo@commit``, else the corpus path, else the\n        conversation fixtures folder, else a graph run's corpus stem.\n    n_queries: How many questions it asked: ``n_queries``, else a chat\n        run's ``n_turns``, else an OCR run's ``n_scanned_queries``.\n    chartable: Whether the page can chart it \u2014 a matrix or cookbook run\n        whose every config carries its label and index group.\n    size_bytes: The file's size.",
+        "properties": {
+          "chartable": {
+            "title": "Chartable",
+            "type": "boolean"
+          },
+          "corpus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corpus"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "n_queries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Queries"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "timestamp",
+          "corpus",
+          "n_queries",
+          "chartable",
+          "size_bytes"
+        ],
+        "title": "EvalRunOut",
+        "type": "object"
+      },
       "GraphBuildLogEvent": {
         "description": "Payload of the graph-build SSE ``log`` event.\n\nRelayed ``varagity.graph`` log records (the parse summaries, the build\ndiff's new/changed/unchanged counts, per-document failures), so the\nbrowser sees what the server log would show.\n\nAttributes:\n    level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).\n    message: The formatted log message.",
         "properties": {
@@ -4035,6 +4094,32 @@
         "summary": "Preview Page",
         "tags": [
           "documents"
+        ]
+      }
+    },
+    "/api/evals": {
+      "get": {
+        "description": "List every saved eval run, newest first.\n\nA file that is not a JSON object still lists, as kind ``unreadable``\n(a run caught half-written stays visible); only files named like a run\n(``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list at all.\n\nArgs:\n    results_dir: The folder the evals save their runs in.\n\nReturns:\n    One entry per run, newest first (empty when the folder is missing).",
+        "operationId": "list_eval_runs_api_evals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvalRunOut"
+                  },
+                  "title": "Response List Eval Runs Api Evals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Eval Runs",
+        "tags": [
+          "evals"
         ]
       }
     },
