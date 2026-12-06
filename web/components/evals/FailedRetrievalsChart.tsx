@@ -34,7 +34,8 @@ import { cn } from "@/lib/utils";
 /**
  * The chart's series, by what a bar is. One run alone is colored by
  * membership in the six, and a comparison by run: the baseline a lighter
- * step of the accent, the selected run the accent itself. The colors are
+ * step of the accent (a darker one in dark mode), the selected run the
+ * accent itself. The colors are
  * design tokens derived from the accent per mode (`--chart-1..3` in
  * `globals.css`), so the chart follows the appearance settings; the
  * container scopes them to the chart as `--color-six`, `--color-other`,

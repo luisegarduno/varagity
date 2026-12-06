@@ -122,10 +122,12 @@
   --selection: oklch(0.55 var(--accent-chroma) var(--accent-hue) / 0.2);
   /* The /evals chart: the six (and the selected run), the baseline run, the
      configs outside the six. In sRGB at every accent; on the card in both
-     modes, --chart-1 holds ≥ 5.8:1 and --chart-3 ≥ 3.1:1 (the 3:1 floor for
-     graphics, with a margin). */
+     modes, --chart-1 holds ≥ 5.8:1, and --chart-2 and --chart-3 ≥ 3.1:1 (the
+     3:1 floor for graphics, with a margin). --chart-2 is a lighter step of
+     --chart-1 here and a darker one in dark mode, a lightness gap of 0.15–0.17
+     either way, so the baseline still reads apart from the selected run. */
   --chart-1: oklch(0.495 var(--accent-chroma) var(--accent-hue));
-  --chart-2: oklch(0.72 calc(var(--accent-chroma) * 0.58) var(--accent-hue));
+  --chart-2: oklch(0.648 calc(var(--accent-chroma) * 0.58) var(--accent-hue));
   --chart-3: oklch(0.655 0.008 var(--accent-hue));
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
@@ -161,7 +163,7 @@
   --ring: oklch(0.62 calc(var(--accent-chroma) * 0.85) var(--accent-hue));
   --selection: oklch(0.6 var(--accent-chroma) var(--accent-hue) / 0.4);
   --chart-1: oklch(0.68 calc(var(--accent-chroma) * 0.93) var(--accent-hue));
-  --chart-2: oklch(0.45 calc(var(--accent-chroma) * 0.51) var(--accent-hue));
+  --chart-2: oklch(0.512 calc(var(--accent-chroma) * 0.51) var(--accent-hue));
   --chart-3: oklch(0.505 0.008 var(--accent-hue));
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
