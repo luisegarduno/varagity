@@ -41,7 +41,11 @@ as ingest and the graph build.
 **Eval results** (`/evals`, read-only): every run the evals saved in `data/eval/results/`
 opens as the tables the CLI printed for it — `web/lib/evals.ts` mirrors the `_show_*`
 renderers in `varagity/cli/app.py`, so change them together — and matrix and cookbook runs
-also chart failed retrievals @k and compare side by side.
+also chart failed retrievals @k and compare side by side. Per-question drill-down is left
+to Arize Phoenix, an optional compose profile: `eval phoenix` (`varagity/eval/phoenix.py`,
+no flow) uploads a charted run as one dataset plus one experiment per config, whose task
+only looks up the ranks the run saved — nothing is re-run, and the client
+(`arize-phoenix-client`, eval group) is imported inside the importer.
 
 Where things live:
 - `spec.md` / `spec_v2.md` / `spec_v3.md` — the v1/v2/v3 designs (§ references in
@@ -62,7 +66,8 @@ Where things live:
 
 ## Architecture
 
-Ten compose services on `varagity-net` (+ two optional exporter profiles); the Python
+Ten compose services on `varagity-net` (+ three optional profiles: two exporters and the
+Phoenix eval viewer, `--profile phoenix` on `:6006`); the Python
 package is a client of all the backing services, with two peer front-ends (CLI and API)
 over the same Prefect flows:
 
@@ -129,6 +134,7 @@ uv run --group eval main.py eval ocr   # OCR engine benchmark
 uv run --group eval main.py eval chat  # multi-turn chat-engine eval (the ADR-011 decision harness)
 uv run main.py eval graph              # graph-engine eval (the ADR-017 harness; live GPUs + Prefect, no stores)
                                        # note: no --group (the engine is a main dep since ADR-017)
+uv run --group eval main.py eval phoenix [RUN] [--replace]   # a saved run into Phoenix (docker compose --profile phoenix up -d)
 # graph BUILDS have no CLI command by design (single-writer storage — the API owns it):
 curl -sX POST localhost:8000/api/graph/build -H 'content-type: application/json' -d '{}'
 

@@ -26,6 +26,7 @@ from varagity.eval.runs import (
     is_chartable,
     list_runs,
     load_run,
+    newest_chartable,
     run_path,
     summarize_run,
 )
@@ -278,6 +279,29 @@ class TestListing:
             "20261203T230000Z-chat",
             COOKBOOK_RUN,
         ]
+
+
+class TestNewestChartable:
+    def test_skips_newer_runs_the_page_cannot_chart(self, tmp_path: Path) -> None:
+        write_run(
+            tmp_path, "20261202T195022Z-matrix", stamped(matrix_doc(), "20261202T195022Z-matrix")
+        )
+        write_run(tmp_path, COOKBOOK_RUN, stamped(cookbook_doc(), COOKBOOK_RUN))
+        write_run(tmp_path, "20261204T080000Z-chat", stamped(chat_doc(), "20261204T080000Z-chat"))
+        old_matrix = {key: value for key, value in matrix_doc().items() if key != "indexes"}
+        write_run(tmp_path, "20261205T080000Z-matrix", old_matrix)  # before the strategy table
+        newest = newest_chartable(tmp_path)
+        assert newest is not None
+        assert newest.name == COOKBOOK_RUN
+        assert newest == next(s for s in list_runs(tmp_path) if s.name == COOKBOOK_RUN)
+
+    def test_none_when_no_run_is_charted(self, tmp_path: Path) -> None:
+        write_run(tmp_path, "20261204T080000Z-chat", stamped(chat_doc(), "20261204T080000Z-chat"))
+        write_run(tmp_path, "20261204T090000Z-ocr", ocr_doc())
+        assert newest_chartable(tmp_path) is None
+
+    def test_none_for_a_missing_folder(self, tmp_path: Path) -> None:
+        assert newest_chartable(tmp_path / "results") is None
 
 
 class TestUnreadableRuns:

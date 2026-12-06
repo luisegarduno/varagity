@@ -2,7 +2,9 @@
 
 The eval flows themselves need Docker plus the live GPU services, so they
 are stubbed at the CLI module boundary (like ``test_cli.py`` does for the
-ingest/query flows); these tests cover the ``eval`` subcommand routing and
+ingest/query flows), and so is the Phoenix importer (``eval phoenix``,
+tested on its own in ``test_eval_phoenix.py``); these tests cover the
+``eval`` subcommand routing and
 the table renderers over faithful result documents — the exact shapes
 :func:`varagity.eval.evaluate.run_matrix`,
 :func:`varagity.eval.cookbook.run_cookbook_eval`,
@@ -28,6 +30,7 @@ from rich.console import Console
 from varagity.cli import app as cli_app
 from varagity.config import get_settings
 from varagity.debug.show import console
+from varagity.eval.phoenix import PhoenixImport, PhoenixImportError
 from varagity.eval.strategies import (
     CONTEXTUAL_INDEX,
     INDEXES,
@@ -317,6 +320,81 @@ class TestEvalDispatch:
     def test_eval_graph_rejects_a_non_numeric_message_target(self) -> None:
         with pytest.raises(SystemExit):
             cli_app.run(["eval", "graph", "--message-target", "lots"])
+
+    def test_eval_phoenix_imports_the_newest_charted_run_into_localhost(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No flow runs: the target only uploads a saved run."""
+        seen: list[tuple[str | None, dict[str, Any]]] = []
+
+        def import_run(name: str | None, **options: Any) -> PhoenixImport:
+            seen.append((name, options))
+            return PhoenixImport(
+                run="20261203T224004Z-cookbook",
+                examples=248,
+                experiments=tuple(f"config_{n}" for n in range(8)),
+                url="http://localhost:6006/datasets/RGF0YXNldDox/experiments",
+            )
+
+        monkeypatch.setattr(cli_app, "import_run", import_run)
+        monkeypatch.setattr(cli_app, "eval_flow", lambda verbose: pytest.fail("ran the matrix"))
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix"]) == 0
+        assert seen == [(None, {"base_url": "http://localhost:6006", "replace": False})]
+        out = capture.get()
+        assert "20261203T224004Z-cookbook" in out
+        assert "248 questions, 8 experiments" in out
+        assert "http://localhost:6006/datasets/RGF0YXNldDox/experiments" in out
+
+    def test_eval_phoenix_passes_the_run_and_every_flag_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[tuple[str | None, dict[str, Any]]] = []
+
+        def import_run(name: str | None, **options: Any) -> PhoenixImport:
+            seen.append((name, options))
+            return PhoenixImport(run=str(name), examples=20, experiments=("a",), url="u")
+
+        monkeypatch.setattr(cli_app, "import_run", import_run)
+        argv = ["eval", "phoenix", "20261202T195022Z-matrix", "--url", "http://phoenix:6006"]
+        with console.capture():
+            assert cli_app.run([*argv, "--replace", "-v", "0"]) == 0
+        assert seen == [
+            ("20261202T195022Z-matrix", {"base_url": "http://phoenix:6006", "replace": True})
+        ]
+
+    def test_eval_phoenix_says_why_in_one_line_and_exits_1(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A refusal is no crash."""
+
+        def import_run(name: str | None, **options: Any) -> PhoenixImport:
+            raise PhoenixImportError(
+                "Phoenix isn't answering at http://localhost:6006 "
+                "([Errno 111] Connection refused): start it with "
+                "`docker compose --profile phoenix up -d`, or name its address with --url"
+            )
+
+        monkeypatch.setattr(cli_app, "import_run", import_run)
+        console.width = 60  # narrower than the message: still one line
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix", "20260719T081214Z-chat"]) == 1
+        (line,) = capture.get().splitlines()
+        assert line.startswith("Not importing: Phoenix isn't answering")
+        assert "([Errno 111] Connection refused)" in line
+
+    def test_eval_phoenix_echoes_the_run_name_as_typed(self) -> None:
+        """The real importer refuses it before Phoenix; rich must not eat ``[red]``."""
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix", "[red]20261203T224004Z-cookbook"]) == 1
+        assert capture.get() == (
+            "Not importing: no eval run named '[red]20261203T224004Z-cookbook' is saved in "
+            "data/eval/results\n"
+        )
+
+    def test_eval_phoenix_rejects_a_second_run(self) -> None:
+        with pytest.raises(SystemExit):
+            cli_app.run(["eval", "phoenix", "20261202T195022Z-matrix", "20261203T224004Z-cookbook"])
 
 
 def _matrix_rows(doc: dict[str, Any]) -> list[list[str]]:

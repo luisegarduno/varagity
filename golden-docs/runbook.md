@@ -74,7 +74,7 @@ citing its `[SOURCE]`. `:quit` exits the CLI loop.
 ## Bring-up order & healthchecks
 
 `docker compose up -d --wait` handles ordering across the **ten default
-services** (two more are profile-gated, below): `app` and `api` declare
+services** (three more are profile-gated, below): `app` and `api` declare
 `depends_on: condition: service_healthy` on all five backing services, `web`
 waits on `api`, `grafana` on `prometheus`, and `--wait` blocks until every
 healthcheck is green. What "healthy" means per service:
@@ -104,17 +104,21 @@ flowchart LR
 | `prometheus` | busybox `wget /-/healthy` | Busybox-based image — `wget --spider`. |
 | `grafana` | busybox `wget /api/health` | Waits on `prometheus`; the datasource + dashboards are provisioned from read-only mounts at boot. |
 
-Two optional services are **profile-gated** — off by default, and enabling
-one needs no config edits ([observability](#observability-operations)):
+Three optional services are **profile-gated** — off by default, and enabling
+one needs no config edits ([observability](#observability-operations),
+[Phoenix](#the-phoenix-viewer-eval-phoenix)):
 
 ```bash
 docker compose --profile prefect-exporter up -d   # flow/task-run metrics polled from the Prefect API
 docker compose --profile gpu-metrics up -d        # dcgm-exporter: GPU VRAM/utilization
+docker compose --profile phoenix up -d            # Arize Phoenix: per-question drill-down of saved eval runs
 ```
 
 `prefect-exporter` exposes no host port (Prometheus scrapes it in-network at
 `prefect-exporter:8000`); `dcgm-exporter` reserves **all** GPUs and runs with
-`cap_add: SYS_ADMIN` (DCGM's documented posture). Profiles are **not
+`cap_add: SYS_ADMIN` (DCGM's documented posture); `phoenix` publishes one
+port, `PHOENIX_PORT` (default 6006), and probes `/healthz` with the stdlib
+(its image is distroless: no shell, no curl). Profiles are **not
 sticky** across plain compose invocations — see
 [the optional exporter profiles](#the-optional-exporter-profiles).
 
@@ -145,6 +149,7 @@ uv run --group eval main.py eval cookbook  # the same table on Anthropic's cookb
 uv run --group eval main.py eval ocr   # OCR engine benchmark
 uv run --group eval main.py eval chat  # multi-turn chat-engine eval (ADR-011)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017) — see below
+uv run --group eval main.py eval phoenix   # a saved run into the optional Phoenix viewer — see below
 ```
 
 **The browser flow** is the same pipeline without a terminal: at
@@ -900,9 +905,12 @@ you need it:
 | `prometheus_data` | scraped time-series history | metric history lost — dashboards start empty |
 | `grafana_data` | Grafana's internal state (sessions, preferences) | harmless — the datasource + dashboards re-provision at boot |
 | `graphdata` | the extracted message graph (graphml + vector indexes + document statuses + our two sidecars), api-only | the graph is gone — a full rebuild from `./graph-docs` costs [hours](#graph-corpus-operations), a [restore from a backup](#the-message-graph) seconds |
+| `phoenixdata` | Phoenix's SQLite: the eval runs imported with `eval phoenix` (the `phoenix` profile) | the imports are gone — the runs stay in `data/eval/results/`, and [re-importing](#the-phoenix-viewer-eval-phoenix) one takes minutes |
 
 `docker compose down -v` drops all of them — the full factory reset, and
-since stage 2 that **includes the message graph**. The two host binds
+since stage 2 that **includes the message graph** — except `phoenixdata`:
+compose only removes the volumes of the profiles it was given, so the
+Phoenix imports go with `docker compose --profile phoenix down -v`. The two host binds
 (`./docs`, `./graph-docs`) are not volumes and always survive — and with
 them any backup bundles in `docs/varagity-exports/` and
 `graph-docs/varagity-exports/` ([above](#backups)), which bring both corpora
@@ -1301,6 +1309,77 @@ docker compose --profile gpu-metrics up -d        # dcgm-exporter: GPU VRAM/util
   `/api/v1/targets` (or the Infra dashboard's scrape-targets panel), not
   from a sibling container.
 
+## The Phoenix viewer (`eval phoenix`)
+
+`/evals` compares configs, and two runs, in aggregate. The third profile,
+`phoenix`, runs [Arize Phoenix](https://github.com/Arize-ai/phoenix) beside
+it for the view the page leaves out: question by question, where each config
+ranked the golden chunks, and which questions two configs disagree on.
+`eval phoenix` turns one saved matrix or cookbook run into a Phoenix
+**dataset** named after the run, one example per question, and one
+**experiment** per config, named by its config key and described as
+`hybrid + rerank on the contextual index`. Nothing is re-run: each
+experiment's task looks up the ranks the run saved for its question, and its
+evaluators score `recall@k` and `pass@k` from them at the run's own k values,
+by the rules the eval scored with. So an experiment's means are its config's
+numbers in the file, and its mean `recall@20` is 1 − the page's failed
+retrievals @20.
+
+```bash
+docker compose --profile phoenix up -d --wait phoenix   # name the service: compose touches nothing else
+uv run --group eval main.py eval phoenix                 # the newest run /evals charts
+uv run --group eval main.py eval phoenix 20261203T224004Z-cookbook
+```
+
+Then open `http://localhost:6006`: **Datasets** → the run.
+
+- **Host-side, and no flow.** The command reads the run from
+  `data/eval/results/` and talks to Phoenix only: no stores, no GPUs, no
+  Prefect run. A cookbook run (248 questions, 8 configs) takes about two
+  minutes, most of it Phoenix storing each run and score. It ends with one
+  line naming the questions, the experiments and the dataset's URL; the
+  client's own progress bars come before it.
+- **Which runs import.** The runs `/evals` charts — matrix and cookbook runs
+  saved since the strategy table — with the per-question ranks every such
+  run saves. Any other run is refused in one line, before Phoenix is
+  contacted, and the command exits 1.
+- **The six come last.** Phoenix's dataset chart plots only its seven newest
+  experiments, so the configs outside Anthropic's six are created first: the
+  chart always holds the six. The experiments table and the compare view list
+  every config.
+- **Importing a run again** is refused while Phoenix has its dataset, and the
+  message names `--replace`. That flag deletes the dataset's experiments,
+  each with the project that holds its traces, then imports the run again.
+  The dataset still holds one example per question: the upload pairs each
+  question with the stored example of the same content. An import that stops
+  partway (Phoenix went away, or Ctrl-C) says so in one line: run it again
+  with `--replace`.
+- **Another address.** `--url` (default `http://localhost:6006`).
+  `PHOENIX_PORT` in `.env` moves the host port, as `PROMETHEUS_PORT` moves
+  Prometheus's; only compose reads it, so pass the same port to `--url`.
+- **Storage.** SQLite under `PHOENIX_WORKING_DIR=/mnt/data`, the `phoenixdata`
+  volume: imports survive restarts and a plain `down`/`up`. A plain
+  `docker compose down -v` leaves it too, since compose only removes the
+  volumes of the profiles it was given (`--profile phoenix down -v` takes it
+  with the rest). To start Phoenix empty:
+
+    ```bash
+    docker compose --profile phoenix rm -sf phoenix && docker volume rm varagity_phoenixdata
+    ```
+
+  The runs stay in `data/eval/results/`, ready to import again. The scoring
+  spans of every import also land in one shared Phoenix project,
+  `evaluators`, which `--replace` keeps; delete it from Phoenix's Projects
+  page if it grows.
+- **No auth, no outbound traffic.** Since 21.0 the image binds `::` and so
+  turns auth on; compose turns it off (`PHOENIX_ENABLE_AUTH=false`), the
+  Prefect UI's posture: anyone who can reach the port can read and edit the
+  imported runs. Telemetry and external resources are off as well. Only 6006
+  is published: not 4317 (OTLP gRPC, which nothing here sends), and never
+  9090 (Prometheus holds it). A Phoenix with auth on answers the import with
+  401, and the client reads `PHOENIX_API_KEY` from the environment.
+- **Profiles are not sticky**, as for [the exporters](#the-optional-exporter-profiles).
+
 ## Security posture (dev-only)
 
 This stack is a **single-user development posture** — do not expose it:
@@ -1316,6 +1395,9 @@ This stack is a **single-user development posture** — do not expose it:
   any LAN client can call `:8000` directly.
 - **Grafana** keeps the image-default `admin/admin` with anonymous read-only
   viewing enabled; **Prometheus** has no auth at all.
+- **Phoenix** (the `phoenix` profile) runs with auth off: anyone who can
+  reach `PHOENIX_PORT` can read and edit the imported eval runs
+  ([above](#the-phoenix-viewer-eval-phoenix)).
 
 ## Performance expectations
 

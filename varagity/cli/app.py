@@ -2,17 +2,19 @@
 
 Subcommands: ``ingest``, ``chat`` (the default when no subcommand is
 given), and ``eval`` / ``eval cookbook`` / ``eval ocr`` / ``eval chat`` /
-``eval graph``.
+``eval graph`` / ``eval phoenix``.
 ``chat`` follows the spec §13
 startup sequence: ingest the
 corpus first, then loop — prompt → retrieve → show matches → grounded
 answer — until ``:quit`` (or end-of-input, e.g. in a non-interactive
 container).
 
-Every subcommand runs through the Prefect flows
+Every subcommand but ``eval phoenix`` runs through the Prefect flows
 (``varagity.pipeline``), invoked directly in-process — no worker or
 deployment (spec §21 #8) — so every ingest stage and every question is a
-tracked run at the Prefect UI (``:4200``).
+tracked run at the Prefect UI (``:4200``). ``eval phoenix`` measures
+nothing: it uploads a saved run to the optional Phoenix viewer
+(:mod:`varagity.eval.phoenix`), so it is no flow.
 
 An ingest refused by the corpus lock — a backup restore holds the corpus
 (ADR-019) — is not a crash: ``ingest`` and ``chat`` say so in one line and
@@ -26,6 +28,7 @@ from typing import Any
 
 import psycopg
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
@@ -34,6 +37,7 @@ from varagity.chat.base import Turn
 from varagity.config import get_settings
 from varagity.debug.show import console, trace_badges
 from varagity.eval.datasets import CONVERSATION_KINDS
+from varagity.eval.phoenix import DEFAULT_URL, PhoenixImportError, import_run
 from varagity.ingest.loader import IngestSummary
 from varagity.logging_setup import setup_logging
 from varagity.models.registry import get_model
@@ -122,7 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
         "retrieval matrix and the chunker sweep; `eval cookbook` measures retrieval on "
         "Anthropic's Contextual Retrieval cookbook dataset; `eval ocr` benchmarks the OCR "
         "engines; `eval chat` compares the chat engines on multi-turn conversations; "
-        "`eval graph` runs the GraphRAG bake-off (no stores — engines self-store).",
+        "`eval graph` runs the GraphRAG bake-off (no stores — engines self-store); "
+        "`eval phoenix` measures nothing: it uploads a saved matrix or cookbook run to the "
+        "optional Phoenix viewer.",
     )
     _add_verbose_option(evaluate, default=argparse.SUPPRESS)
     eval_targets = evaluate.add_subparsers(dest="eval_command", metavar="TARGET")
@@ -199,6 +205,34 @@ def build_parser() -> argparse.ArgumentParser:
         "messages are always present (filler tops up to N), and a capped run uses its own "
         "corpus and working directories (`full-mt1000`), never the uncapped run's",
     )
+    eval_phoenix = eval_targets.add_parser(
+        "phoenix",
+        help="upload a saved matrix or cookbook run to the optional Phoenix viewer",
+        description="Turn a run saved in data/eval/results into a Phoenix dataset named "
+        "after it (one example per question) and one experiment per config, for the "
+        "per-question drill-down /evals leaves out. Nothing is re-run: each experiment "
+        "looks up the ranks the run saved, so no stores, GPUs or Docker containers are "
+        "needed — only Phoenix (`docker compose --profile phoenix up -d`).",
+    )
+    _add_verbose_option(eval_phoenix, default=argparse.SUPPRESS)
+    eval_phoenix.add_argument(
+        "run",
+        nargs="?",
+        metavar="RUN",
+        help="the run to import: its file name without .json (default: the newest run "
+        "/evals charts)",
+    )
+    eval_phoenix.add_argument(
+        "--url",
+        default=DEFAULT_URL,
+        help="Phoenix's address (default: %(default)s)",
+    )
+    eval_phoenix.add_argument(
+        "--replace",
+        action="store_true",
+        help="import a run Phoenix already has: delete its dataset's experiments, then "
+        "import it again",
+    )
     return parser
 
 
@@ -236,6 +270,8 @@ def run(argv: list[str] | None = None) -> int:
                 skip_build=args.skip_build,
                 message_target=args.message_target,
             )
+        if getattr(args, "eval_command", None) == "phoenix":
+            return _run_eval_phoenix(args.run, url=args.url, replace=args.replace)
         return _run_eval(verbose)
     # chat is the default subcommand (spec §13).
     return _run_chat(verbose)
@@ -462,6 +498,40 @@ def _run_eval_graph(
         verbose=verbose,
     )
     _show_graph_results(results)
+    return 0
+
+
+def _run_eval_phoenix(run: str | None, *, url: str, replace: bool) -> int:
+    """Execute the ``eval phoenix`` subcommand: upload a saved run to Phoenix.
+
+    The one ``eval`` target that is no Prefect flow: it measures nothing,
+    only reads a run file and uploads it (:func:`~varagity.eval.phoenix.import_run`).
+
+    Args:
+        run: The run's name, or ``None`` for the newest run ``/evals`` charts.
+        url: Phoenix's address (``--url``).
+        replace: Import a run Phoenix already has (``--replace``).
+
+    Returns:
+        ``0`` once the run is in Phoenix; ``1`` when the import was refused
+        or stopped partway, which is said in one line.
+    """
+    try:
+        imported = import_run(run, base_url=url, replace=replace)
+    except PhoenixImportError as error:
+        # escape: the message echoes the run name as typed and quotes errors
+        # from Phoenix, none of which rich may read as markup; soft_wrap keeps
+        # it one logical line.
+        console.print(
+            f"[bold red]Not importing:[/] {escape(str(error))}", highlight=False, soft_wrap=True
+        )
+        return 1
+    console.print(
+        f"Imported [bold]{imported.run}[/] into Phoenix: {imported.examples} questions, "
+        f"{len(imported.experiments)} experiments. Open {imported.url}",
+        highlight=False,
+        soft_wrap=True,
+    )
     return 0
 
 

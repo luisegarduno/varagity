@@ -4,7 +4,8 @@ Every eval target saves one JSON document per run in
 :data:`~varagity.eval.evaluate.RESULTS_DIR`, named
 ``{YYYYMMDDTHHMMSSZ}-{tag}.json`` (``20261203T224004Z-cookbook.json``).
 This module reads them back for the ``/evals`` page — the API's eval
-routes list and open them through it — and never writes.
+routes list and open them through it, and so does the Phoenix importer
+(:mod:`varagity.eval.phoenix`) — and never writes.
 
 **What counts as a run** is decided by the file name alone
 (:data:`RUN_NAME`, a real UTC date, a ``.json`` suffix), so the folder's
@@ -131,6 +132,19 @@ def list_runs(results_dir: Path) -> list[RunSummary]:
         summaries.append(summarize_run(path.stem, _parse(raw), size_bytes=len(raw)))
     summaries.sort(key=lambda summary: summary.name, reverse=True)
     return summaries
+
+
+def newest_chartable(results_dir: Path) -> RunSummary | None:
+    """Find the newest run the page can chart — the run bare ``/evals`` opens on.
+
+    Args:
+        results_dir: The folder ``write_results`` saves into.
+
+    Returns:
+        The newest chartable run's summary (:func:`is_chartable`), or
+        ``None`` when the folder holds none (or is missing).
+    """
+    return next((summary for summary in list_runs(results_dir) if summary.chartable), None)
 
 
 def run_path(results_dir: Path, name: str) -> Path | None:
