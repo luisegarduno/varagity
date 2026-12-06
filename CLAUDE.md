@@ -38,6 +38,11 @@ plus a BM25 index rebuilt from them; the graph gets its whole workdir swapped ba
 tab (API + GUI only, no CLI command) and stream progress over the same replaying SSE shape
 as ingest and the graph build.
 
+**Eval results** (`/evals`, read-only): every run the evals saved in `data/eval/results/`
+opens as the tables the CLI printed for it — `web/lib/evals.ts` mirrors the `_show_*`
+renderers in `varagity/cli/app.py`, so change them together — and matrix and cookbook runs
+also chart failed retrievals @k and compare side by side.
+
 Where things live:
 - `spec.md` / `spec_v2.md` / `spec_v3.md` — the v1/v2/v3 designs (§ references in
   docstrings point at them), untracked under `thoughts/shared/tasks/<feature-or-version>/`

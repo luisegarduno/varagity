@@ -258,6 +258,13 @@ test("a picked run opens as its tables, each under its title", async ({
     const { document } = await openedRun(request, run);
     const tables = page.getByRole("region", { name: "Run tables" });
     for (const table of runTables(document)) {
+      if (table.collapsed) {
+        // A table the page draws closed (a matrix run's chunker sweep) is a
+        // button named by its title until it is opened.
+        await tables
+          .getByRole("button", { name: table.title, exact: true })
+          .click();
+      }
       const drawn = tables.getByRole("table", {
         name: table.title,
         exact: true,
@@ -274,6 +281,38 @@ test("a picked run opens as its tables, each under its title", async ({
     for (const badge of docBadges(document)) {
       await expect(about.getByText(badge, { exact: true })).toBeVisible();
     }
+  }
+});
+
+test("every run's tables scroll inside the page, never the window, closed tables opened", async ({
+  page,
+  request,
+}) => {
+  // Text for screen readers only (a repeated cell, a closed table's caption)
+  // is absolutely positioned: one that escaped the page's scroll area made
+  // the window itself scroll, shell and all, on a long table.
+  const reason = await evalRunsSkipReason(request);
+  test.skip(reason !== null, reason ?? "");
+  const runs = await savedRuns(request);
+
+  await primeAppState(page);
+  for (const run of runs) {
+    await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
+    await expectShowing(page, run);
+    const tables = page.getByRole("region", { name: "Run tables" });
+    if (run.kind !== UNREADABLE_KIND) {
+      await expect(tables.getByRole("table").first()).toBeAttached();
+    }
+    for (const closed of await tables
+      .getByRole("button", { expanded: false })
+      .all()) {
+      await closed.click();
+    }
+    const scrolled = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      return window.scrollY;
+    });
+    expect(scrolled, `${run.name} scrolled the window`).toBe(0);
   }
 });
 
