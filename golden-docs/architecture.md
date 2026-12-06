@@ -536,8 +536,10 @@ the `curl` recipes and the wiped-stack drill in the
 This page explains Varagity in prose and Mermaid fragments; the web GUI also
 ships the whole system as one interactive graph at **`/map`** (and this site
 at [Codebase map](map.md)) — entry points,
-the Prefect flows, the chat engines, the pluggable registries, and the
-datastores as cards on a pan/zoom canvas (HTML cards over one SVG edge
+the Prefect flows, the chat engines, the pluggable registries, the
+datastores (among them `data/eval/results/`, the saved runs `/evals` reads),
+and the external tools and services (among them Phoenix, the optional eval
+viewer) as cards on a pan/zoom canvas (HTML cards over one SVG edge
 underlay), with the three models folded into favicon chips on the cards that
 call them, the Ingestion / Query path / Graph corpus / Observability groups
 drawn as containers, and click-to-spotlight of downstream flows

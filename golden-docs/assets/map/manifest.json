@@ -1,6 +1,6 @@
 {
   "regenerate": "bun run build:docs-map",
-  "sourceHash": "sha256:10b5c961178985b3b3fbe86b9937b415d478c154becf7261472f1b5af39d0236",
+  "sourceHash": "sha256:8b8733676637047c78d4e7cbd3f99f74ab2762805f0fd8eeaab192d269a397a4",
   "inputs": [
     "app/globals.css",
     "components/map/CodebaseMapView.tsx",
