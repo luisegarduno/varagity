@@ -138,6 +138,10 @@ uv run --group eval main.py eval ocr   # OCR engine benchmark (CER/WER, pages/s)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017)
 ```
 
+Every eval saves its run in `data/eval/results/`, and the web app's `/evals`
+page opens each one as the tables the CLI printed for it, charting and
+comparing the matrix and cookbook runs.
+
 Graph **builds** have no CLI command on purpose: the engine's storage is
 single-writer and the API process owns it (`POST /api/graph/build`, or the
 GUI's Build button).

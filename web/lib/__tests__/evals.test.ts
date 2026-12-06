@@ -5,32 +5,40 @@ import {
   allZeroNotice,
   axisTick,
   barSummary,
+  cellRepeat,
   cellText,
   cellTone,
   chartModel,
   chartNotice,
   chartSubtitle,
+  chatTables,
   compareCandidates,
   compareNote,
   compareOptions,
   compareTable,
+  comparisonTables,
   configsTable,
+  cookbookNotes,
   DASH,
   docBadges,
   EVALS_PATH,
   evalsHref,
   fixed,
   formatRunTime,
+  graphTables,
   keptCompare,
+  ocrTables,
   percent,
   pickCompare,
   pickK,
   pickRun,
   readEvalsParams,
+  rerankCapNote,
   runBadges,
   runOptionLabel,
   runTables,
   runTag,
+  sweepTable,
   tableSections,
   type ChartBar,
   type ChartModel,
@@ -456,6 +464,444 @@ function outline(table: RunTable | null): string[] {
   });
 }
 
+/**
+ * A table's cells as the terminal prints them: a value the row above
+ * already shows is blank, as the CLI leaves it.
+ */
+function terminal(table: RunTable | null | undefined): string[][] {
+  return (table?.rows ?? []).map((row) =>
+    row.cells.map((cell) => (cellRepeat(cell) ? "" : cellText(cell))),
+  );
+}
+
+// ── Each kind's file, as tests/unit/test_cli_eval.py builds it ────────────
+
+/** A score block at one k, as that module's `_scores` writes it: pass is recall + 0.005. */
+function scores(k: number, recall: number) {
+  return { recall: { [k]: recall }, pass: { [k]: recall + 0.005 } };
+}
+
+/** The strategies the chunker sweep measures, by key, as the strategy table labels them. */
+const SWEPT = {
+  semantic: "semantic",
+  bm25: "BM25",
+  hybrid: "hybrid",
+  hybrid_rerank: "hybrid + rerank",
+  hybrid_rerank_content_only: "hybrid + rerank, content only",
+};
+
+/** One chunker of a sweep: each swept strategy, the nth scoring `base` + n / 100 at k = 5. */
+function sweptChunker(
+  chunks: number,
+  seconds: number,
+  unresolved: string[],
+  base: number,
+) {
+  return {
+    chunks,
+    ingest_seconds: seconds,
+    unresolved_facts: unresolved,
+    configs: Object.fromEntries(
+      Object.entries(SWEPT).map(([key, label], position) => [
+        key,
+        {
+          label,
+          index: "contextual",
+          six: key !== "bm25" && key !== "hybrid_rerank_content_only",
+          seconds: 2.2,
+          ...scores(5, base + position / 100),
+        },
+      ]),
+    ),
+  };
+}
+
+/** A matrix run with a chunker sweep, as `matrix_doc()` builds one, cut to one config. */
+const MATRIX_DOC: RunDocument = {
+  kind: "retrieval_matrix",
+  n_queries: 11,
+  k_values: [5],
+  chunks_ingested: 42,
+  indexes: [{ key: "contextual", label: "contextual index" }],
+  configs: {
+    hybrid_rerank_contextual: {
+      label: "hybrid + rerank",
+      index: "contextual",
+      six: true,
+      seconds: 11,
+      ...scores(5, 0.4),
+    },
+  },
+  rerank_max_doc_tokens: 768,
+  rerank_max_query_tokens: 256,
+  rerank_cap_counted_in: "tokens",
+  chunker_sweep: {
+    recursive_character: sweptChunker(42, 12.34, [], 0.61),
+    markdown_aware: sweptChunker(39, 8.9, ["stray-fact"], 0.71),
+  },
+};
+
+/** The same matrix run saved before the sweep. */
+const UNSWEPT_MATRIX_DOC: RunDocument = {
+  ...MATRIX_DOC,
+  chunker_sweep: undefined,
+};
+
+/**
+ * The fields the newest cookbook run's three notes read, as it saved them
+ * (`20261203T224004Z-cookbook`): what `cookbook_doc()` adds to a run.
+ */
+const COOKBOOK_NOTES: RunDocument = {
+  dataset: {
+    repo: "anthropics/claude-cookbooks",
+    commit: "ed9b068",
+    documents: 90,
+    chunks: 737,
+  },
+  chat_model: "Qwythos-9B-Claude-Mythos-5-1M-Q8_0.gguf",
+  blurbs: { reused: 737, generated: 0, empty: 0, generate_seconds: 0 },
+  rerank_max_doc_tokens: 768,
+  rerank_max_query_tokens: 256,
+  rerank_cap_counted_in: "tokens",
+  rerank_docs_over_cap: { content_only: 1, content_and_blurb: 5 },
+  rerank_input: {
+    k: 10,
+    content_and_blurb_better: 13,
+    content_only_better: 2,
+    tied: 233,
+  },
+};
+
+/** The newest cookbook run with its notes' fields. */
+const NOTED_COOKBOOK_DOC: RunDocument = { ...COOKBOOK_DOC, ...COOKBOOK_NOTES };
+
+/** The methods a chat run measures. */
+const CHAT_METHODS = ["hybrid", "reranked"];
+
+/** One engine's slice scores per method at k = 1, as `_engine_summary` builds them. */
+function engineSummary(base: number) {
+  return Object.fromEntries(
+    CHAT_METHODS.map((method) => [
+      method,
+      {
+        all: scores(1, base),
+        follow_up: scores(1, base + 0.05),
+        // Only the kinds a fixture set holds are there.
+        by_kind: { pronoun: scores(1, base + 0.1) },
+      },
+    ]),
+  );
+}
+
+/** One saved turn, ranked the same under every method. */
+function savedTurn(
+  index: number,
+  kind: string | null,
+  query: string,
+  searched: string,
+  condensed: boolean,
+  ranks: Record<string, number | null>,
+) {
+  return {
+    turn: index,
+    kind,
+    query,
+    search_query: searched,
+    condensed,
+    methods: Object.fromEntries(
+      CHAT_METHODS.map((method) => [method, { golden_ranks: ranks }]),
+    ),
+  };
+}
+
+/**
+ * The two conversations as one engine saved them: an engine that condenses
+ * rewrites the pronoun follow-up and finds its fact at rank 2.
+ */
+function savedConversations(condenses: boolean) {
+  return [
+    {
+      name: "kelp-corridor",
+      turns: [
+        savedTurn(
+          0,
+          null,
+          "How long is the kelp corridor?",
+          "How long is the kelp corridor?",
+          false,
+          { length: 1 },
+        ),
+        savedTurn(
+          1,
+          "pronoun",
+          "How deep is it?",
+          condenses ? "How deep is the kelp corridor?" : "How deep is it?",
+          condenses,
+          condenses
+            ? { depth: 2, length: null }
+            : { depth: null, length: null },
+        ),
+      ],
+    },
+    {
+      name: "reactor",
+      turns: [
+        savedTurn(
+          0,
+          null,
+          "What powers Aurora?",
+          "What powers Aurora?",
+          false,
+          {
+            power: 1,
+          },
+        ),
+        // Neither engine rewrites this follow-up.
+        savedTurn(
+          1,
+          "topic_shift",
+          "And the backup system?",
+          "And the backup system?",
+          false,
+          { backup: 3 },
+        ),
+      ],
+    },
+  ];
+}
+
+/** A chat-engine run, as `chat_doc()` builds one. */
+const CHAT_DOC: RunDocument = {
+  kind: "chat_eval",
+  n_conversations: 2,
+  n_turns: 4,
+  n_follow_up_turns: 2,
+  k_values: [1],
+  retrieval_configs: CHAT_METHODS,
+  chunks_ingested: 37,
+  unresolved_facts: ["ghost-fact"],
+  engines: {
+    condense_context: {
+      summary: engineSummary(0.7),
+      condense: { calls: 1, mean_latency_s: 8.612, max_latency_s: 8.612 },
+      conversations: savedConversations(true),
+    },
+    simple: {
+      summary: engineSummary(0.5),
+      condense: { calls: 0, mean_latency_s: null, max_latency_s: null },
+      conversations: savedConversations(false),
+    },
+  },
+  rerank_max_doc_tokens: 768,
+  rerank_max_query_tokens: 256,
+  rerank_cap_counted_in: "tokens",
+};
+
+/** An OCR benchmark, as `ocr_doc()` builds one. */
+const OCR_DOC: RunDocument = {
+  kind: "ocr_benchmark",
+  k_values: [5],
+  fixtures: ["scan-a.pdf", "scan-b.pdf"],
+  n_scanned_queries: 4,
+  engines: {
+    tesseract: {
+      intrinsic: {
+        overall: { cer: 0.0421, wer: 0.1234, pages_per_sec: 1.52 },
+      },
+      retrieval: {
+        unresolvable_golden_refs: [],
+        methods: { semantic: scores(5, 0.75), hybrid: scores(5, 0.85) },
+      },
+    },
+    easyocr: {
+      intrinsic: {
+        overall: { cer: 0.1005, wer: 0.2311, pages_per_sec: 0.44 },
+      },
+      retrieval: {
+        unresolvable_golden_refs: ["docbbb0000000000::4"],
+        methods: { semantic: scores(5, 0.5) },
+      },
+    },
+  },
+};
+
+/** One engine of a graph run, as `_graph_engine` builds it. */
+function graphEngine({
+  factRecall,
+  provenance,
+  reported,
+  build,
+  incremental,
+  errors = 0,
+}: {
+  factRecall: number;
+  provenance: number | null;
+  reported: number;
+  build: Record<string, unknown> | null;
+  incremental: Record<string, unknown> | null;
+  errors?: number;
+}) {
+  const summary = (scale: number, questions: number) => ({
+    n_queries: questions,
+    fact_recall: factRecall * scale,
+    provenance_recall: provenance === null ? null : provenance * scale,
+    n_provenance_reported: reported,
+    mean_latency_s: 12.5,
+    errors,
+  });
+  return {
+    workdir: "data/eval/graph/smoke/lightrag",
+    build,
+    incremental,
+    session_wall_clock_s: 640,
+    summary: summary(1, 3),
+    by_kind: { aggregation: summary(1, 2), relation: summary(0.5, 1) },
+    queries: [],
+  };
+}
+
+/** A graph bake-off, as `graph_doc()` builds one: one engine with no provenance and a raised question. */
+const GRAPH_DOC: RunDocument = {
+  kind: "graph_eval",
+  profile: "smoke",
+  message_target: null,
+  corpus_stem: "smoke",
+  seed: 13,
+  n_queries: 3,
+  kinds: ["aggregation", "verification", "relation"],
+  mode: null,
+  skip_build: false,
+  incremental_new_messages: 10,
+  corpus: { messages: 226, scripted: 226, filler: 0, tapbacks: 7, threads: 10 },
+  engine_versions: { lightrag: "1.5.4", graphiti: null },
+  engines: {
+    lightrag: graphEngine({
+      factRecall: 0.667,
+      provenance: 0.85,
+      reported: 3,
+      build: {
+        messages_seen: 226,
+        wall_clock_s: 310.1,
+        failures: ["transcript 4 timed out after 600s"],
+        stats: { entities: 9, relations: 5, communities: null },
+      },
+      incremental: {
+        messages_seen: 236,
+        wall_clock_s: 41.2,
+        failures: [],
+        stats: { entities: 11, relations: 6, communities: null },
+      },
+    }),
+    graphiti: graphEngine({
+      factRecall: 0.5,
+      provenance: null,
+      reported: 0,
+      errors: 1,
+      build: {
+        messages_seen: 226,
+        wall_clock_s: 1084.7,
+        failures: [],
+        stats: { entities: 10, relations: 7, communities: 4 },
+      },
+      incremental: null,
+    }),
+  },
+};
+
+/** One kind slice of a graph engine, cut to what the table reads. */
+function graphSlice(
+  questions: number,
+  factRecall: number,
+  provenance: number,
+  latency: number,
+) {
+  return {
+    n_queries: questions,
+    fact_recall: factRecall,
+    provenance_recall: provenance,
+    mean_latency_s: latency,
+  };
+}
+
+/**
+ * The oldest graph run's file (`20260727T064146Z-graph`), cut to what the
+ * tables read: three engines, two of them since dropped, and saved before
+ * the run recorded `message_target` or `corpus_stem`.
+ */
+const OLD_GRAPH_DOC: RunDocument = {
+  kind: "graph_eval",
+  timestamp: "2026-07-27T06:41:46.437732+00:00",
+  profile: "smoke",
+  n_queries: 17,
+  skip_build: false,
+  corpus: { messages: 226, threads: 10 },
+  engine_versions: { cognee: "1.4.0", graphiti: "0.29.2", lightrag: "1.5.4" },
+  engines: {
+    cognee: {
+      build: {
+        wall_clock_s: 2007.08,
+        failures: [],
+        stats: { entities: 67, relations: 116, communities: null },
+      },
+      incremental: { wall_clock_s: 394.31 },
+      summary: {
+        fact_recall: 0.5686,
+        provenance_recall: 1,
+        n_provenance_reported: 17,
+        mean_latency_s: 15.6,
+        errors: 0,
+      },
+      by_kind: {
+        aggregation: graphSlice(5, 0.8, 1, 25),
+        verification: graphSlice(5, 0.6333, 1, 11.17),
+        relation: graphSlice(7, 0.3571, 1, 12.05),
+      },
+    },
+    graphiti: {
+      build: {
+        wall_clock_s: 11547.77,
+        failures: [
+          "build_communities: skipped — graphiti-core 0.29.2 label_propagation has no iteration cap and oscillates on non-trivial graphs (hung 9 h on the 226-message smoke corpus)",
+        ],
+        stats: { entities: 54, relations: 52, communities: 0 },
+      },
+      incremental: { wall_clock_s: 293.76 },
+      summary: {
+        fact_recall: 0.3235,
+        provenance_recall: 0.4412,
+        n_provenance_reported: 17,
+        mean_latency_s: 9.66,
+        errors: 0,
+      },
+      by_kind: {
+        aggregation: graphSlice(5, 0.3333, 0.3, 12.42),
+        verification: graphSlice(5, 0.3667, 0.4, 7.18),
+        relation: graphSlice(7, 0.2857, 0.5714, 9.46),
+      },
+    },
+    lightrag: {
+      build: {
+        wall_clock_s: 1877.45,
+        failures: [],
+        stats: { entities: 52, relations: 43, communities: null },
+      },
+      incremental: { wall_clock_s: 140.45 },
+      summary: {
+        fact_recall: 0.3725,
+        provenance_recall: 0.7647,
+        n_provenance_reported: 17,
+        mean_latency_s: 43.51,
+        errors: 0,
+      },
+      by_kind: {
+        aggregation: graphSlice(5, 0.6, 0.8, 40.54),
+        verification: graphSlice(5, 0.2667, 0.8, 36.34),
+        relation: graphSlice(7, 0.2857, 0.7143, 50.76),
+      },
+    },
+  },
+};
+
 describe("fixed", () => {
   it("prints three decimals unless told otherwise", () => {
     expect(fixed(0.6996447772657451)).toBe("0.700");
@@ -711,10 +1157,54 @@ describe("runTables", () => {
     expect(runTables(OLD_MATRIX_DOC)).toEqual([configsTable(OLD_MATRIX_DOC)]);
   });
 
-  it("opens any other run as its top-level fields, in file order", () => {
-    // A chat run: k_values, but no configs.
-    const chat: RunDocument = {
-      kind: "chat_eval",
+  it("opens a matrix run's chunker sweep, collapsed, after its configs table", () => {
+    expect(runTables(MATRIX_DOC)).toEqual([
+      configsTable(MATRIX_DOC),
+      sweepTable(MATRIX_DOC),
+    ]);
+    expect(runTables(MATRIX_DOC)[1].collapsed).toBe(true);
+    // A run from before the sweep has its configs table alone.
+    expect(runTables(UNSWEPT_MATRIX_DOC)).toEqual([
+      configsTable(UNSWEPT_MATRIX_DOC),
+    ]);
+  });
+
+  it("puts what the CLI prints under the configs table under it", () => {
+    const [cookbook] = runTables(NOTED_COOKBOOK_DOC);
+    expect(cookbook.notes).toEqual(cookbookNotes(NOTED_COOKBOOK_DOC));
+    expect(cookbook.notes).toHaveLength(3);
+    // The matrix run's cap line stays under its configs table, not the
+    // collapsed sweep it follows in the terminal.
+    const chars = { ...MATRIX_DOC, rerank_cap_counted_in: "chars" };
+    const [configs, sweep] = runTables(chars);
+    expect(configs.notes).toEqual([rerankCapNote(chars)]);
+    expect(sweep.notes).toEqual(sweepTable(chars)!.notes);
+  });
+
+  it("opens a chat, an ocr and a graph run as the tables the CLI prints for each", () => {
+    expect(runTables(CHAT_DOC)).toEqual(chatTables(CHAT_DOC));
+    expect(runTables(OCR_DOC)).toEqual(ocrTables(OCR_DOC));
+    expect(runTables(GRAPH_DOC)).toEqual(graphTables(GRAPH_DOC));
+    const titles = (doc: RunDocument) =>
+      runTables(doc).map((table) => table.title);
+    expect(titles(CHAT_DOC)).toEqual([
+      "Chat-engine eval — 2 conversations, 4 turns (2 follow-ups), 37 chunks",
+      "Follow-up turns — best golden rank under 'reranked'",
+    ]);
+    expect(titles(OCR_DOC)).toEqual([
+      "OCR intrinsic quality — 2 fixture PDFs (normalized CER/WER vs ground truth)",
+      "OCR retrieval impact — 4 scanned-doc queries (non-contextual ingest per engine)",
+    ]);
+    expect(titles(GRAPH_DOC)).toEqual([
+      "GraphRAG bake-off — smoke corpus, 226 messages in 10 threads, 3 golden queries",
+      "By question kind — the shapes the bake-off discriminates on",
+    ]);
+  });
+
+  it("opens a kind it has never seen as its top-level fields, in file order", () => {
+    // A kind from after this page: k_values, and blocks it has no table for.
+    const novel: RunDocument = {
+      kind: "novel_eval",
       timestamp: "2026-07-19T08:12:14.567260+00:00",
       corpus: "tests/fixtures/corpus",
       n_turns: 21,
@@ -722,12 +1212,12 @@ describe("runTables", () => {
       ingest_seconds: 223.22,
       engines: { simple: {}, condense_context: {} },
     };
-    expect(runTables(chat)).toEqual([
+    expect(runTables(novel)).toEqual([
       {
         title: "Top-level fields",
         columns: [{ label: "Field" }, { label: "Value" }],
         rows: [
-          { cells: ["kind", "chat_eval"] },
+          { cells: ["kind", "novel_eval"] },
           { cells: ["timestamp", "2026-07-19T08:12:14.567260+00:00"] },
           { cells: ["corpus", "tests/fixtures/corpus"] },
           { cells: ["n_turns", "21"] },
@@ -736,18 +1226,41 @@ describe("runTables", () => {
         notes: ["Nested fields not shown: k_values, engines."],
       },
     ]);
+    // Configs alone don't make a kind the page knows.
+    expect(
+      runTables({ ...OLD_MATRIX_DOC, kind: "novel_eval" }).map(
+        (table) => table.title,
+      ),
+    ).toEqual(["Top-level fields"]);
+  });
+
+  it("opens a known kind as its fields when its file holds nothing its tables read", () => {
+    for (const doc of [
+      // A chat run with no methods, and one with no engines.
+      { kind: "chat_eval", n_turns: 24, engines: { simple: {} } },
+      { kind: "chat_eval", retrieval_configs: ["hybrid"], engines: [] },
+      // An ocr run whose engines aren't objects, a graph run with none.
+      { kind: "ocr_benchmark", engines: { tesseract: null } },
+      { kind: "graph_eval", engines: {} },
+      // A matrix run with a sweep but no configs.
+      { ...MATRIX_DOC, configs: undefined },
+    ]) {
+      expect(runTables(doc).map((table) => table.title)).toEqual([
+        "Top-level fields",
+      ]);
+    }
   });
 
   it("spells null as a dash, and true and false as the file does", () => {
-    // A graph run: the cap it ran without, the build it skipped.
+    // The cap a run ran without, the build it skipped.
     const [table] = runTables({
-      kind: "graph_eval",
+      kind: "novel_eval",
       message_target: null,
       skip_build: true,
       contextualize: false,
     });
     expect(table.rows.map((row) => row.cells)).toEqual([
-      ["kind", "graph_eval"],
+      ["kind", "novel_eval"],
       ["message_target", DASH],
       ["skip_build", "true"],
       ["contextualize", "false"],
@@ -764,6 +1277,581 @@ describe("runTables", () => {
         notes: [],
       },
     ]);
+  });
+});
+
+describe("sweepTable", () => {
+  it("lists each chunker's methods by label, its numbers on its first row only", () => {
+    const table = sweepTable(MATRIX_DOC);
+    const rows = terminal(table);
+    // The method column: every swept strategy's label, once per chunker.
+    expect(rows.map((row) => row[3])).toEqual([
+      ...Object.values(SWEPT),
+      ...Object.values(SWEPT),
+    ]);
+    // Strategy, chunks and ingest seconds (one decimal) lead each chunker.
+    expect(
+      rows.filter((row) => row[0] !== "").map((row) => row.slice(0, 3)),
+    ).toEqual([
+      ["recursive_character", "42", "12.3"],
+      ["markdown_aware", "39", "8.9"],
+    ]);
+    expect(rows[0].slice(4)).toEqual(["0.610", "0.615"]);
+    expect(rows[1]).toEqual(["", "", "", "BM25", "0.620", "0.625"]);
+    // The blank cells still hold their values, for screen readers.
+    expect(table!.rows[1].cells.slice(0, 3)).toEqual([
+      { text: "recursive_character", repeat: true },
+      { text: "42", repeat: true },
+      { text: "12.3", repeat: true },
+    ]);
+  });
+
+  it("is titled and laid out as the CLI's, and opens collapsed", () => {
+    const table = sweepTable(MATRIX_DOC)!;
+    expect(table.title).toBe(
+      "Chunker sweep — contextual ingest per strategy, fact-anchored golden refs",
+    );
+    expect(table.columns).toEqual([
+      { label: "Strategy", bold: true },
+      { label: "Chunks", numeric: true },
+      { label: "Ingest s", numeric: true },
+      { label: "Method" },
+      { label: "recall@5", numeric: true },
+      { label: "pass@5", numeric: true, dim: true },
+    ]);
+    expect(table.collapsed).toBe(true);
+  });
+
+  it("names a chunker's golden facts no chunk holds, as Python prints the list", () => {
+    expect(sweepTable(MATRIX_DOC)!.notes).toEqual([
+      "markdown_aware: 1 golden fact(s) not found in any chunk (guaranteed misses): ['stray-fact']",
+    ]);
+    const quoted = {
+      ...MATRIX_DOC,
+      chunker_sweep: {
+        semantic: sweptChunker(
+          13,
+          128.12,
+          [
+            "Moorhen's dredge",
+            'say "hi"',
+            "back\\slash",
+            `it's "x"`,
+            "tab\there",
+          ],
+          0.5,
+        ),
+      },
+    };
+    expect(sweepTable(quoted)!.notes).toEqual([
+      `semantic: 5 golden fact(s) not found in any chunk (guaranteed misses): ["Moorhen's dredge", 'say "hi"', 'back\\\\slash', 'it\\'s "x"', 'tab\\there']`,
+    ]);
+  });
+
+  it("prints a sweep from before the strategy table by its raw keys", () => {
+    const old = {
+      ...MATRIX_DOC,
+      chunker_sweep: {
+        recursive_character: {
+          chunks: 42,
+          ingest_seconds: 12.34,
+          unresolved_facts: [],
+          configs: { semantic: scores(5, 0.61), reranked: scores(5, 0.71) },
+        },
+      },
+    };
+    expect(terminal(sweepTable(old)).map((row) => row[3])).toEqual([
+      "semantic",
+      "reranked",
+    ]);
+  });
+
+  it("has no table for a run without a sweep", () => {
+    expect(sweepTable(UNSWEPT_MATRIX_DOC)).toBeNull();
+    expect(sweepTable({ ...MATRIX_DOC, chunker_sweep: {} })).toBeNull();
+    expect(sweepTable({ ...MATRIX_DOC, chunker_sweep: [] })).toBeNull();
+  });
+});
+
+describe("rerankCapNote", () => {
+  it("says nothing for a cap counted in tokens, or a file from before the cap", () => {
+    expect(rerankCapNote(MATRIX_DOC)).toBeNull();
+    expect(rerankCapNote(OLD_MATRIX_DOC)).toBeNull();
+    expect(
+      rerankCapNote({ ...MATRIX_DOC, rerank_max_doc_tokens: undefined }),
+    ).toBeNull();
+  });
+
+  it("names a cap counted in characters, and one that changed unit mid-run", () => {
+    expect(
+      rerankCapNote({ ...MATRIX_DOC, rerank_cap_counted_in: "chars" }),
+    ).toBe(
+      "Rerank rows measured under the 768-character cap: the reranker's tokenizer did not load",
+    );
+    expect(rerankCapNote({ ...CHAT_DOC, rerank_cap_counted_in: "mixed" })).toBe(
+      "Rerank rows measured under the 768-character, then 768-token, cap: the reranker's tokenizer loaded partway through",
+    );
+  });
+});
+
+describe("cookbookNotes", () => {
+  it("prints the blurbs, the rerank input and the over-cap counts, in the CLI's order", () => {
+    expect(cookbookNotes(NOTED_COOKBOOK_DOC)).toEqual([
+      "Blurbs: Qwythos-9B-Claude-Mythos-5-1M-Q8_0.gguf · 737 cached, 0 generated",
+      "Rerank input, contextual hybrid + rerank, recall@10 per question: content + blurb better on 13 · content only better on 2 · the rest tied",
+      "Rerank documents over the 768-token cap: content + blurb 5 of 737 · content only 1 of 737",
+    ]);
+  });
+
+  it("names the cap in the unit it counted", () => {
+    const counted = (unit: string) =>
+      cookbookNotes({ ...NOTED_COOKBOOK_DOC, rerank_cap_counted_in: unit })[2];
+    expect(counted("chars")).toBe(
+      "Rerank documents over the 768-character cap: content + blurb 5 of 737 · content only 1 of 737",
+    );
+    expect(counted("mixed")).toBe(
+      "Rerank documents over the 768-character, then 768-token, cap: content + blurb 5 of 737 · content only 1 of 737",
+    );
+  });
+
+  it("prints a model's name as it is spelled", () => {
+    const notes = cookbookNotes({
+      ...NOTED_COOKBOOK_DOC,
+      chat_model: "qwen[q8]:rocket:.gguf",
+      blurbs: { reused: 700, generated: 37 },
+    });
+    expect(notes[0]).toBe(
+      "Blurbs: qwen[q8]:rocket:.gguf · 700 cached, 37 generated",
+    );
+  });
+
+  it("leaves out each line whose fields the file lacks", () => {
+    // A file from before the contextual index.
+    expect(cookbookNotes(COOKBOOK_DOC)).toEqual([]);
+    // The over-cap counts mean nothing without the cap they were counted against.
+    expect(
+      cookbookNotes({
+        ...NOTED_COOKBOOK_DOC,
+        rerank_cap_counted_in: undefined,
+      }),
+    ).toHaveLength(2);
+    // A count the block doesn't hold is a dash.
+    expect(
+      cookbookNotes({ ...NOTED_COOKBOOK_DOC, dataset: undefined })[2],
+    ).toBe(
+      "Rerank documents over the 768-token cap: content + blurb 5 of — · content only 1 of —",
+    );
+  });
+});
+
+describe("chatTables", () => {
+  it("sets the engines side by side, per method and slice, a rule between the methods", () => {
+    const [summary] = chatTables(CHAT_DOC)!;
+    expect(summary.columns).toEqual([
+      { label: "Method", bold: true },
+      { label: "Turns" },
+      { label: "Engine", bold: true },
+      { label: "recall@1", numeric: true },
+      { label: "pass@1", numeric: true, dim: true },
+    ]);
+    const hybrid = [
+      ["hybrid", "all turns", "condense_context", "0.700", "0.705"],
+      ["", "", "simple", "0.500", "0.505"],
+      ["", "follow-ups", "condense_context", "0.750", "0.755"],
+      ["", "", "simple", "0.550", "0.555"],
+      ["", "pronoun", "condense_context", "0.800", "0.805"],
+      ["", "", "simple", "0.600", "0.605"],
+    ];
+    const reranked = hybrid.map((row, index) =>
+      index === 0 ? ["reranked", ...row.slice(1)] : row,
+    );
+    expect(terminal(summary)).toEqual([...hybrid, ...reranked]);
+    expect(summary.rows.map((row) => row.section === true)).toEqual([
+      ...hybrid.map(() => false),
+      ...reranked.map((_, index) => index === 0),
+    ]);
+    expect(tableSections(summary.rows).map((rows) => rows.length)).toEqual([
+      6, 6,
+    ]);
+  });
+
+  it("takes the slices after the first two from by_kind, in file order, each where an engine has it", () => {
+    const engines = CHAT_DOC.engines as Record<string, Record<string, unknown>>;
+    const withKinds = (byKind: Record<string, unknown>) => ({
+      ...engines.condense_context,
+      summary: {
+        reranked: {
+          all: scores(1, 0.7),
+          follow_up: scores(1, 0.75),
+          by_kind: byKind,
+        },
+      },
+    });
+    const doc = {
+      ...CHAT_DOC,
+      retrieval_configs: ["reranked"],
+      engines: {
+        condense_context: withKinds({
+          topic_shift: scores(1, 0.9),
+          pronoun: scores(1, 0.8),
+        }),
+        // An engine with only one of the kinds: no row for the other.
+        simple: withKinds({ pronoun: scores(1, 0.6) }),
+      },
+    };
+    expect(terminal(chatTables(doc)![0]).map((row) => row.slice(0, 3))).toEqual(
+      [
+        ["reranked", "all turns", "condense_context"],
+        ["", "", "simple"],
+        ["", "follow-ups", "condense_context"],
+        ["", "", "simple"],
+        ["", "topic_shift", "condense_context"],
+        ["", "pronoun", "condense_context"],
+        ["", "", "simple"],
+      ],
+    );
+  });
+
+  it("ranks each follow-up per engine, with the rewrite it searched with", () => {
+    const [, detail] = chatTables(CHAT_DOC)!;
+    expect(detail.title).toBe(
+      "Follow-up turns — best golden rank under 'reranked'",
+    );
+    expect(detail.columns).toEqual([
+      { label: "Conversation", bold: true },
+      { label: "Kind", dim: true },
+      { label: "Follow-up" },
+      { label: "condense_context", numeric: true },
+      { label: "simple", numeric: true },
+      { label: "Searched with" },
+    ]);
+    // The first turn of each conversation is no follow-up; a golden fact
+    // in no engine's top k is a dash, and so is a turn nobody rewrote.
+    expect(terminal(detail)).toEqual([
+      [
+        "kelp-corridor",
+        "pronoun",
+        "How deep is it?",
+        "2",
+        DASH,
+        "How deep is the kelp corridor?",
+      ],
+      ["reactor", "topic_shift", "And the backup system?", "3", "3", DASH],
+    ]);
+  });
+
+  it("names each rewrite by its engine when more than one rewrote, and cuts the words as the CLI does", () => {
+    const engines = CHAT_DOC.engines as Record<string, Record<string, unknown>>;
+    const rewritten = (query: string, searched: string) => ({
+      ...engines.simple,
+      conversations: [
+        {
+          name: "kelp-corridor",
+          turns: [
+            savedTurn(0, null, "Q?", "Q?", false, { a: 1 }),
+            savedTurn(1, "elliptical", query, searched, true, { a: 4, b: 2 }),
+          ],
+        },
+      ],
+    });
+    const long = `What about   the\nsecond corridor's depth, at ${"low ".repeat(10)}tide?`;
+    const doc = {
+      ...CHAT_DOC,
+      engines: {
+        condense_context: rewritten(
+          long,
+          `How deep is the 🌊 corridor ${"x".repeat(90)}`,
+        ),
+        simple: rewritten(long, "How deep is the second corridor?"),
+      },
+    };
+    const [row] = terminal(chatTables(doc)![1]);
+    // Python's cut, trailing space and all.
+    expect(row[2]).toBe("What about the second corridor's depth, at low …");
+    expect(Array.from(row[2])).toHaveLength(48);
+    expect(row.slice(3, 5)).toEqual(["2", "2"]);
+    const [first, second] = row[5].split("\n");
+    expect(first).toMatch(
+      /^condense_context: How deep is the 🌊 corridor x+…$/,
+    );
+    // Cut at 80 characters, the wave one of them.
+    expect(Array.from(first.slice("condense_context: ".length))).toHaveLength(
+      80,
+    );
+    expect(second).toBe("simple: How deep is the second corridor?");
+  });
+
+  it("scores the follow-ups under the first method when the run has no reranked one", () => {
+    const doc = { ...CHAT_DOC, retrieval_configs: ["hybrid", "semantic"] };
+    expect(chatTables(doc)![1].title).toBe(
+      "Follow-up turns — best golden rank under 'hybrid'",
+    );
+  });
+
+  it("says what each engine's condenser did, then the facts no chunk holds, then the cap", () => {
+    expect(chatTables(CHAT_DOC)![1].notes).toEqual([
+      "condense_context: 1 condense call(s), mean 8.612 s, max 8.612 s",
+      "simple: no condense calls",
+      "1 golden fact(s) not found in any chunk (guaranteed misses): ['ghost-fact']",
+    ]);
+    const chars = {
+      ...CHAT_DOC,
+      unresolved_facts: [],
+      rerank_cap_counted_in: "chars",
+    };
+    expect(chatTables(chars)![1].notes).toEqual([
+      "condense_context: 1 condense call(s), mean 8.612 s, max 8.612 s",
+      "simple: no condense calls",
+      "Rerank rows measured under the 768-character cap: the reranker's tokenizer did not load",
+    ]);
+  });
+
+  it("has no tables without an engine or a method to show", () => {
+    expect(chatTables({ ...CHAT_DOC, engines: {} })).toBeNull();
+    expect(chatTables({ ...CHAT_DOC, retrieval_configs: [] })).toBeNull();
+    expect(
+      chatTables({ ...CHAT_DOC, retrieval_configs: undefined }),
+    ).toBeNull();
+  });
+
+  it("fills what a file doesn't hold with a dash, never an error", () => {
+    const tables = chatTables({
+      kind: "chat_eval",
+      retrieval_configs: ["hybrid"],
+      engines: { simple: { conversations: [{ turns: [{ turn: 1 }, "?"] }] } },
+    })!;
+    expect(tables[0].title).toBe(
+      "Chat-engine eval — — conversations, — turns (— follow-ups), — chunks",
+    );
+    expect(terminal(tables[0])).toEqual([]);
+    expect(terminal(tables[1])).toEqual([[DASH, DASH, DASH, DASH, DASH]]);
+    expect(tables[1].notes).toEqual([]);
+  });
+});
+
+describe("ocrTables", () => {
+  it("lists each engine's CER and WER to four decimals, and its pages per second", () => {
+    const [intrinsic] = ocrTables(OCR_DOC)!;
+    expect(intrinsic.columns).toEqual([
+      { label: "Engine", bold: true },
+      { label: "CER", numeric: true },
+      { label: "WER", numeric: true },
+      { label: "Pages/s", numeric: true },
+    ]);
+    expect(terminal(intrinsic)).toEqual([
+      ["tesseract", "0.0421", "0.1234", "1.520"],
+      ["easyocr", "0.1005", "0.2311", "0.440"],
+    ]);
+    expect(intrinsic.notes).toEqual([]);
+  });
+
+  it("lists each engine's recall per method, and the golden refs it couldn't resolve", () => {
+    const [, retrieval] = ocrTables(OCR_DOC)!;
+    expect(retrieval.columns).toEqual([
+      { label: "Engine", bold: true },
+      { label: "Method" },
+      { label: "recall@5", numeric: true },
+    ]);
+    expect(terminal(retrieval)).toEqual([
+      ["tesseract", "semantic", "0.750"],
+      ["tesseract", "hybrid", "0.850"],
+      ["easyocr", "semantic", "0.500"],
+    ]);
+    expect(retrieval.notes).toEqual([
+      "easyocr: 1 golden ref(s) unresolvable under this engine's chunk boundaries (counted as misses): ['docbbb0000000000::4']",
+    ]);
+  });
+
+  it("counts the fixtures however the file lists them", () => {
+    const title = (fixtures: unknown) =>
+      ocrTables({ ...OCR_DOC, fixtures })![0].title;
+    // The saved runs key them by name, with their page counts.
+    expect(
+      title({ "moorhen_dredging_memo.pdf": 1, "breakwater_survey.pdf": 2 }),
+    ).toBe(
+      "OCR intrinsic quality — 2 fixture PDFs (normalized CER/WER vs ground truth)",
+    );
+    expect(title(undefined)).toBe(
+      "OCR intrinsic quality — — fixture PDFs (normalized CER/WER vs ground truth)",
+    );
+  });
+
+  it("has no tables without an engine to show", () => {
+    expect(ocrTables({ ...OCR_DOC, engines: undefined })).toBeNull();
+  });
+});
+
+describe("graphTables", () => {
+  it("has one row per engine, with a dash for every number it doesn't report", () => {
+    const [headline] = graphTables(GRAPH_DOC)!;
+    expect(headline.columns).toEqual([
+      { label: "Engine", bold: true },
+      { label: "Version", dim: true },
+      { label: "Index s", numeric: true },
+      { label: "E/R/C", numeric: true, dim: true },
+      { label: "Δ index s", numeric: true },
+      { label: "Fact recall", numeric: true },
+      { label: "Provenance", numeric: true },
+      { label: "Query s", numeric: true },
+      { label: "Fail", numeric: true, dim: true },
+    ]);
+    // A failed build and a raised question each count as a failure.
+    expect(terminal(headline)).toEqual([
+      [
+        "lightrag",
+        "1.5.4",
+        "310.1",
+        "9/5/—",
+        "41.2",
+        "0.667",
+        "0.850",
+        "12.5",
+        "1",
+      ],
+      ["graphiti", DASH, "1084.7", "10/7/4", DASH, "0.500", DASH, "12.5", "1"],
+    ]);
+  });
+
+  it("splits each engine's scores by question kind", () => {
+    const [, slices] = graphTables(GRAPH_DOC)!;
+    expect(slices.columns.map((column) => column.label)).toEqual([
+      "Engine",
+      "Kind",
+      "Queries",
+      "Fact recall",
+      "Provenance",
+      "Query s",
+    ]);
+    expect(terminal(slices)).toEqual([
+      ["lightrag", "aggregation", "2", "0.667", "0.850", "12.5"],
+      ["", "relation", "1", "0.334", "0.425", "12.5"],
+      ["graphiti", "aggregation", "2", "0.500", DASH, "12.5"],
+      ["", "relation", "1", "0.250", DASH, "12.5"],
+    ]);
+  });
+
+  it("says which engine surfaced no provenance, failed to index, or raised", () => {
+    expect(graphTables(GRAPH_DOC)![1].notes).toEqual([
+      "lightrag: 1 indexing failure(s), first: transcript 4 timed out after 600s",
+      "graphiti: surfaced no message provenance on any question — reported as null, not zero",
+      "graphiti: 1 query(ies) raised",
+    ]);
+  });
+
+  it("says when the run was capped, and only then", () => {
+    const capped = {
+      ...GRAPH_DOC,
+      profile: "full",
+      message_target: 1000,
+      corpus_stem: "full-mt1000",
+    };
+    expect(graphTables(capped)![1].notes.at(-1)).toBe(
+      "--message-target 1000: a capped slice of the full corpus ('full-mt1000'), comparable only to runs over the same corpus",
+    );
+    const notes = (doc: RunDocument) => graphTables(doc)![1].notes.join("\n");
+    expect(notes(GRAPH_DOC)).not.toContain("--message-target");
+    // A file from before the cap doesn't record it.
+    const before = {
+      ...GRAPH_DOC,
+      message_target: undefined,
+      corpus_stem: undefined,
+    };
+    expect(notes(before)).not.toContain("--message-target");
+  });
+
+  it("leaves a build the run skipped out, and says it reused the graphs", () => {
+    const engines = GRAPH_DOC.engines as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const skipped = {
+      ...GRAPH_DOC,
+      skip_build: true,
+      engines: Object.fromEntries(
+        Object.entries(engines).map(([engine, data]) => [
+          engine,
+          { ...data, build: null, incremental: null },
+        ]),
+      ),
+    };
+    const [headline, slices] = graphTables(skipped)!;
+    expect(terminal(headline)).toEqual([
+      ["lightrag", "1.5.4", DASH, "—/—/—", DASH, "0.667", "0.850", "12.5", "0"],
+      ["graphiti", DASH, DASH, "—/—/—", DASH, "0.500", DASH, "12.5", "1"],
+    ]);
+    expect(slices.notes.at(-1)).toBe(
+      "--skip-build: reused each engine's existing graph",
+    );
+  });
+
+  it("opens a file that still carries cognee and graphiti with all three engines", () => {
+    const [headline, slices] = graphTables(OLD_GRAPH_DOC)!;
+    expect(headline.title).toBe(
+      "GraphRAG bake-off — smoke corpus, 226 messages in 10 threads, 17 golden queries",
+    );
+    // What the CLI printed for the same file.
+    expect(terminal(headline)).toEqual([
+      [
+        "cognee",
+        "1.4.0",
+        "2007.1",
+        "67/116/—",
+        "394.3",
+        "0.569",
+        "1.000",
+        "15.6",
+        "0",
+      ],
+      [
+        "graphiti",
+        "0.29.2",
+        "11547.8",
+        "54/52/0",
+        "293.8",
+        "0.324",
+        "0.441",
+        "9.7",
+        "1",
+      ],
+      [
+        "lightrag",
+        "1.5.4",
+        "1877.5",
+        "52/43/—",
+        "140.4",
+        "0.372",
+        "0.765",
+        "43.5",
+        "0",
+      ],
+    ]);
+    expect(terminal(slices).map((row) => row.slice(0, 2))).toEqual([
+      ["cognee", "aggregation"],
+      ["", "verification"],
+      ["", "relation"],
+      ["graphiti", "aggregation"],
+      ["", "verification"],
+      ["", "relation"],
+      ["lightrag", "aggregation"],
+      ["", "verification"],
+      ["", "relation"],
+    ]);
+    expect(terminal(slices)[2]).toEqual([
+      "",
+      "relation",
+      "7",
+      "0.357",
+      "1.000",
+      "12.1",
+    ]);
+    // The failure is cut to 80 characters; the file records no cap.
+    expect(slices.notes).toEqual([
+      "graphiti: 1 indexing failure(s), first: build_communities: skipped — graphiti-core 0.29.2 label_propagation has no iter…",
+    ]);
+  });
+
+  it("has no tables without an engine to show", () => {
+    expect(graphTables({ ...GRAPH_DOC, engines: { lightrag: 3 } })).toBeNull();
   });
 });
 
@@ -805,6 +1893,15 @@ describe("tableSections", () => {
   it("sections the cookbook run as its two index groups", () => {
     const sections = tableSections(configsTable(COOKBOOK_DOC)!.rows);
     expect(sections.map((section) => section.length)).toEqual([4, 6]);
+  });
+
+  it("starts a section at a row that opens one, the CLI's rule", () => {
+    const rule: RunRow = { cells: ["c"], section: true };
+    const rows = [loose("a"), loose("b"), rule, loose("d")];
+    expect(tableSections(rows)).toEqual([rows.slice(0, 2), rows.slice(2)]);
+    // A rule under a heading ends the heading's section.
+    const headed = [heading("A"), grouped("a1"), { ...rule, indent: true }];
+    expect(tableSections(headed)).toEqual([headed.slice(0, 2), [headed[2]]]);
   });
 });
 
@@ -1207,12 +2304,6 @@ describe("allZeroNotice", () => {
 });
 
 describe("chartNotice", () => {
-  const GRAPH_DOC: RunDocument = {
-    kind: "graph_eval",
-    corpus_stem: "full",
-    engines: { lightrag: {} },
-  };
-
   it("has nothing to say for a run the page charts", () => {
     expect(chartNotice(COOKBOOK, COOKBOOK_DOC)).toBeNull();
   });
@@ -1227,7 +2318,7 @@ describe("chartNotice", () => {
   it("says another kind has no chart, by the tag in its name", () => {
     expect(chartNotice(GRAPH, GRAPH_DOC)).toEqual({
       lead: "graph runs have no chart.",
-      body: "Showing this run's top-level fields.",
+      body: "Showing the tables the CLI prints for this kind.",
     });
     const ocr = run({ name: "20260711T172924Z-ocr", kind: "ocr_benchmark" });
     expect(chartNotice(ocr, { kind: "ocr_benchmark" })?.lead).toBe(
@@ -1243,26 +2334,41 @@ describe("chartNotice", () => {
   });
 
   it("names the tables the page draws under it, by the same rule", () => {
-    // The page has no tables of its own for these kinds yet, so each opens
-    // as its top-level fields, and the notice says exactly that.
-    const cases: [EvalRun, RunDocument][] = [
+    // A chat, an ocr and a graph run open as the tables the CLI prints for
+    // their kind, and the notice says so.
+    const chat = run({ name: "20260719T081214Z-chat", kind: "chat_eval" });
+    const ocr = run({ name: "20260711T172924Z-ocr", kind: "ocr_benchmark" });
+    const cli: [EvalRun, RunDocument][] = [
+      [chat, CHAT_DOC],
+      [ocr, OCR_DOC],
       [GRAPH, GRAPH_DOC],
-      [
-        run({ name: "20260719T081214Z-chat", kind: "chat_eval" }),
-        { kind: "chat_eval", n_turns: 24 },
-      ],
-      [
-        run({ name: "20261204T000000Z-novel", kind: "novel_eval" }),
-        { kind: "novel_eval" },
-      ],
+      [GRAPH, OLD_GRAPH_DOC],
     ];
-    for (const [entry, doc] of cases) {
+    for (const [entry, doc] of cli) {
+      expect(runTables(doc).map((table) => table.title)).not.toContain(
+        "Top-level fields",
+      );
+      expect(chartNotice(entry, doc)?.body).toBe(
+        "Showing the tables the CLI prints for this kind.",
+      );
+    }
+    // A kind the page has never seen opens as its top-level fields, even
+    // with configs, and so does a file of a known kind that holds nothing
+    // its tables read; the notice says exactly that.
+    const novel = run({ name: "20261204T000000Z-novel", kind: "novel_eval" });
+    const fields: [EvalRun, RunDocument][] = [
+      [novel, { kind: "novel_eval" }],
+      [novel, { ...OLD_MATRIX_DOC, kind: "novel_eval" }],
+      [chat, { kind: "chat_eval", n_turns: 24 }],
+    ];
+    for (const [entry, doc] of fields) {
       expect(runTables(doc).map((table) => table.title)).toEqual([
         "Top-level fields",
       ]);
-      expect(chartNotice(entry, doc)?.body).toBe(
-        "Showing this run's top-level fields.",
-      );
+      expect(chartNotice(entry, doc)).toEqual({
+        lead: `${runTag(entry)} runs have no chart.`,
+        body: "Showing this run's top-level fields.",
+      });
     }
   });
 });
@@ -1844,5 +2950,52 @@ describe("cellText and cellTone", () => {
     expect(cellText({ text: "+0.050", tone: "better" })).toBe("+0.050");
     expect(cellTone({ text: "−0.050", tone: "worse" })).toBe("worse");
     expect(cellTone({ text: "+0.000" })).toBeUndefined();
+  });
+});
+
+describe("cellRepeat", () => {
+  it("tells a value the row above already shows from one it prints", () => {
+    expect(cellRepeat("hybrid")).toBe(false);
+    expect(cellRepeat({ text: "+0.050", tone: "better" })).toBe(false);
+    expect(cellRepeat({ text: "hybrid", repeat: true })).toBe(true);
+    // Its text is still there, for screen readers.
+    expect(cellText({ text: "hybrid", repeat: true })).toBe("hybrid");
+  });
+});
+
+describe("comparisonTables", () => {
+  it("puts the selected run's lines under the comparison's own", () => {
+    const tables = comparisonTables(NOTED_COOKBOOK_DOC, FIRST_COOKBOOK_DOC, 20);
+    const compared = compareTable(NOTED_COOKBOOK_DOC, FIRST_COOKBOOK_DOC, 20);
+    expect(tables).toEqual([
+      {
+        ...compared,
+        notes: [...compared.notes, ...cookbookNotes(NOTED_COOKBOOK_DOC)],
+      },
+    ]);
+    // The baseline's lines are its own run's: swapped, none of them show.
+    expect(
+      comparisonTables(FIRST_COOKBOOK_DOC, NOTED_COOKBOOK_DOC, 20),
+    ).toEqual([compareTable(FIRST_COOKBOOK_DOC, NOTED_COOKBOOK_DOC, 20)]);
+  });
+
+  it("keeps a matrix run's cap line and chunker sweep under the comparison", () => {
+    const selected = { ...MATRIX_DOC, rerank_cap_counted_in: "mixed" };
+    const [compared, sweep, ...rest] = comparisonTables(
+      selected,
+      UNSWEPT_MATRIX_DOC,
+      5,
+    );
+    expect(compared.title).toBe("Recall and pass@5, side by side");
+    expect(compared.notes.at(-1)).toBe(rerankCapNote(selected));
+    expect(sweep).toEqual(sweepTable(selected));
+    expect(rest).toEqual([]);
+  });
+
+  it("adds nothing for a kind the CLI prints nothing after, whatever its fields", () => {
+    const novel = { ...NOTED_COOKBOOK_DOC, kind: "novel_eval" };
+    expect(comparisonTables(novel, FIRST_COOKBOOK_DOC, 20)).toEqual([
+      compareTable(novel, FIRST_COOKBOOK_DOC, 20),
+    ]);
   });
 });

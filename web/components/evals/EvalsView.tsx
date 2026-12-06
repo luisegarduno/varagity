@@ -14,7 +14,7 @@ import {
   chartNotice,
   compareCandidates,
   compareNote,
-  compareTable,
+  comparisonTables,
   docBadges,
   evalsHref,
   keptCompare,
@@ -197,8 +197,10 @@ export function EvalsView() {
  * Two runs side by side: the line that says when they aren't like for
  * like, then, once the baseline's file is in, the paired chart (`chart`,
  * drawn with it) and the baseline · selected · Δ table in place of the
- * run's own. Until then their outlines stand in. A baseline that can't be
- * opened says so, and the selected run shows alone under it.
+ * run's own, followed by what the CLI prints after the run's own table
+ * (its lines, a matrix run's chunker sweep). Until then their outlines
+ * stand in. A baseline that can't be opened says so, and the selected run
+ * shows alone under it.
  */
 function Comparison({
   note,
@@ -218,7 +220,7 @@ function Comparison({
     shown = (
       <>
         <FailedRetrievalsChart model={chart} />
-        <RunTables tables={[compareTable(doc, baselineDoc, chart.k)]} />
+        <RunTables tables={comparisonTables(doc, baselineDoc, chart.k)} />
       </>
     );
   } else if (baselineError !== null) {

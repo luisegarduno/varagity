@@ -14,12 +14,15 @@
  *
  * The tables are the browser counterpart of the CLI's `_show_*` renderers
  * (`varagity/cli/app.py`), kept format-compatible so `/evals` prints what
- * the terminal printed: groups from the run's `indexes`, labels from each
- * config, and, for files from before the strategy table, raw config keys
- * and a dash for the time. The chart reads the same fields, so a strategy
- * added to the table charts under its own label and group with no change
- * here. A comparison pairs two runs' configs by key, so it needs no names
- * either.
+ * the terminal printed: one builder per eval kind, with the renderer's
+ * titles, columns, fallbacks and number formatting, and the lines it
+ * prints under each table. A matrix or cookbook run's configs table takes
+ * its groups from the run's `indexes` and its labels from each config,
+ * and, for files from before the strategy table, raw config keys and a
+ * dash for the time. Engines, methods and slices are whatever keys a file
+ * holds. The chart reads the same fields, so a strategy added to the table
+ * charts under its own label and group with no change here. A comparison
+ * pairs two runs' configs by key, so it needs no names either.
  */
 import type { EvalRun } from "@/lib/api";
 
@@ -169,13 +172,16 @@ export interface RunColumn {
   numeric?: boolean;
   /** A column the CLI prints dim (`pass@k`, `s/question`). */
   dim?: boolean;
+  /** A column the CLI prints bold: what each row is about (an engine, a strategy). */
+  bold?: boolean;
 }
 
 /** One row of a run table. */
 export interface RunRow {
   /**
    * One cell per column; a heading row has its label alone. A cell is its
-   * text, or a {@link RunCell} when it carries a tone too (a comparison's Δ).
+   * text, or a {@link RunCell} when it carries more (a comparison's Δ and
+   * its tone, a value the row above already shows).
    */
   cells: (string | RunCell)[];
   /** A group's heading (an index group), over the indented rows below it. */
@@ -184,15 +190,30 @@ export interface RunRow {
   indent?: boolean;
   /** A row the CLI prints dim: a config outside Anthropic's six. */
   dim?: boolean;
+  /**
+   * The first row of a new section, under a rule: the CLI's
+   * `add_section()`, as between a chat run's methods.
+   */
+  section?: boolean;
 }
 
 /** Which way a toned cell reads: a score that rose (`better`) or fell (`worse`). */
 export type CellTone = "better" | "worse";
 
-/** A cell that carries a tone as well as its text: a comparison's Δ. */
+/**
+ * A cell that carries more than its text: a comparison's Δ, toned by which
+ * way the score moved, or a value the CLI leaves blank.
+ */
 export interface RunCell {
   text: string;
   tone?: CellTone;
+  /**
+   * The row above shows the same value, so the CLI leaves this cell blank
+   * (a sweep's strategy on its second method, say). The page draws it for
+   * screen readers only, so a row read on its own still says what it
+   * belongs to.
+   */
+  repeat?: boolean;
 }
 
 /** A cell's text, whether or not it carries a tone. */
@@ -205,6 +226,11 @@ export function cellTone(cell: string | RunCell): CellTone | undefined {
   return typeof cell === "string" ? undefined : cell.tone;
 }
 
+/** Whether a cell repeats the row above's value, which the CLI leaves blank. */
+export function cellRepeat(cell: string | RunCell): boolean {
+  return typeof cell !== "string" && cell.repeat === true;
+}
+
 /** One table of a run, as the CLI prints it. */
 export interface RunTable {
   /** The table's title (the CLI's title for it). */
@@ -213,6 +239,11 @@ export interface RunTable {
   rows: RunRow[];
   /** The lines printed under the table, in order. */
   notes: string[];
+  /**
+   * Drawn closed under its title, to open on demand: the chunker sweep, as
+   * in the mockup's state 5.
+   */
+  collapsed?: boolean;
 }
 
 /** What a cell holds when the file has no number for it: "not reported", never zero. */
@@ -275,6 +306,97 @@ function score(block: unknown, k: number): string {
   return fixed(scoreAt(block, k), 3);
 }
 
+/** A JSON array, or no items for anything else. */
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** A JSON array's non-empty strings, in order; anything else is skipped. */
+function strings(value: unknown): string[] {
+  return list(value).flatMap((item) => {
+    const entry = text(item);
+    return entry === null ? [] : [entry];
+  });
+}
+
+/** One entry of a JSON object whose value is an object too: an engine, a method, a slice. */
+type Block = [key: string, fields: Record<string, unknown>];
+
+/**
+ * A JSON object's entries whose values are objects, in file order (none for
+ * anything else): the engines, methods and slices a file holds, whatever
+ * their names. An entry that isn't an object is skipped.
+ */
+function blocks(value: unknown): Block[] {
+  return Object.entries(record(value) ?? {}).flatMap(
+    ([key, entry]): Block[] => {
+      const fields = record(entry);
+      return fields === null ? [] : [[key, fields]];
+    },
+  );
+}
+
+/** A count as the CLI's `str()` prints it, or {@link DASH} when there is none. */
+function numberText(value: unknown): string {
+  const number = finite(value);
+  return number === null ? DASH : String(number);
+}
+
+/**
+ * A cell the CLI prints only on the first row of its group (a method, a
+ * strategy, an engine): itself on that row, and a
+ * {@link RunCell.repeat | repeat} of itself on each row after it.
+ */
+function lead(value: string, first: boolean): string | RunCell {
+  return first ? value : { text: value, repeat: true };
+}
+
+/** How many characters a cut cell keeps: the CLI's `_SNIPPET_CHARS`. */
+const SNIPPET_CHARS = 80;
+
+/**
+ * Text as the CLI fits it into one table cell (`_snippet`): its whitespace
+ * collapsed to single spaces, and when it is longer than `limit`, its first
+ * `limit` − 1 characters and an ellipsis. Counted in code points, as Python
+ * counts a string's length.
+ */
+function snippet(value: string, limit = SNIPPET_CHARS): string {
+  const collapsed = value
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .join(" ");
+  const characters = Array.from(collapsed);
+  return characters.length <= limit
+    ? collapsed
+    : `${characters.slice(0, limit - 1).join("")}…`;
+}
+
+/**
+ * A list as the CLI's warnings print it, Python's `str()` of a list of
+ * strings: `['ghost-fact', 'docbbb0000000000::4']`. The lists it prints
+ * hold strings; anything else in one is written as JSON.
+ */
+function pythonList(values: unknown[]): string {
+  return `[${values.map(pythonString).join(", ")}]`;
+}
+
+/**
+ * One item of {@link pythonList}: a string as Python's `repr()` quotes it,
+ * in single quotes, or in double quotes when it holds a single quote and
+ * no double one, with backslashes, line breaks, tabs and a clashing quote
+ * escaped.
+ */
+function pythonString(value: unknown): string {
+  if (typeof value !== "string") return JSON.stringify(value) ?? String(value);
+  const escaped = value
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t");
+  if (value.includes("'") && !value.includes('"')) return `"${escaped}"`;
+  return `'${escaped.replace(/'/g, "\\'")}'`;
+}
+
 /** One config of a run: its key in `configs`, and its fields. */
 interface ConfigEntry {
   key: string;
@@ -283,10 +405,7 @@ interface ConfigEntry {
 
 /** The run's configs, in file order; an entry that isn't an object is skipped. */
 function configEntries(doc: RunDocument): ConfigEntry[] {
-  return Object.entries(record(doc.configs) ?? {}).flatMap(([key, value]) => {
-    const config = record(value);
-    return config === null ? [] : [{ key, config }];
-  });
+  return blocks(doc.configs).map(([key, config]) => ({ key, config }));
 }
 
 /**
@@ -433,15 +552,626 @@ function fieldsTable(doc: RunDocument): RunTable {
   };
 }
 
+// ── What the CLI prints after a configs table ─────────────────────────────
+
 /**
- * The tables the CLI prints for a run, rebuilt from its file: a matrix or
- * cookbook run's configs table. `null` when the page rebuilds none for the
- * file, which then opens as its top-level fields. {@link chartNotice} reads
- * this too, so the notice names whichever of the two the page shows.
+ * The rerank document cap a run measured under, named in the unit it
+ * counted (the CLI's `_rerank_cap`): `768-token cap`; `768-character cap`
+ * when the reranker's tokenizer could not load; `768-character, then
+ * 768-token, cap` when it loaded partway through the run. `null` unless
+ * the file records both the cap and its unit, so a line that would name it
+ * is left out.
+ */
+function rerankCap(doc: RunDocument): string | null {
+  const cap = finite(doc.rerank_max_doc_tokens);
+  const unit = text(doc.rerank_cap_counted_in);
+  if (cap === null || unit === null) return null;
+  if (unit === "tokens") return `${cap}-token cap`;
+  if (unit === "mixed") return `${cap}-character, then ${cap}-token, cap`;
+  return `${cap}-character cap`;
+}
+
+/**
+ * The line a matrix or chat run prints when its rerank cap did not count
+ * tokens throughout (the CLI's `_show_rerank_cap_note`): its rerank rows
+ * then judged documents cut by characters, for all of the run or part of
+ * it, so they don't compare with a token-capped run's. `null` for a run
+ * capped in tokens, and for a file from before the cap was recorded.
+ */
+export function rerankCapNote(doc: RunDocument): string | null {
+  const cap = rerankCap(doc);
+  if (cap === null || doc.rerank_cap_counted_in === "tokens") return null;
+  const why =
+    doc.rerank_cap_counted_in === "mixed"
+      ? "loaded partway through"
+      : "did not load";
+  return `Rerank rows measured under the ${cap}: the reranker's tokenizer ${why}`;
+}
+
+/**
+ * The lines a cookbook run prints under its configs table, in the CLI's
+ * order (`_show_cookbook_results`): which LLM wrote the blurbs and how many
+ * the run reused and generated; on how many questions each rerank input of
+ * the contextual index had the higher recall; and how many rerank
+ * documents are over the length cap, with and without their blurbs.
+ *
+ * Each line is there only when the file has its fields, so a file from
+ * before the contextual index has none. The CLI's two rerank-input lines
+ * (a lead-in, then the counts indented under it) are one line here.
+ */
+export function cookbookNotes(doc: RunDocument): string[] {
+  const notes: string[] = [];
+  const blurbs = record(doc.blurbs);
+  if (blurbs !== null) {
+    notes.push(
+      `Blurbs: ${text(doc.chat_model) ?? DASH} · ${numberText(blurbs.reused)} cached, ${numberText(blurbs.generated)} generated`,
+    );
+  }
+  const input = record(doc.rerank_input);
+  if (input !== null) {
+    notes.push(
+      `Rerank input, contextual hybrid + rerank, recall@${numberText(input.k)} per question: content + blurb better on ${numberText(input.content_and_blurb_better)} · content only better on ${numberText(input.content_only_better)} · the rest tied`,
+    );
+  }
+  const overCap = record(doc.rerank_docs_over_cap);
+  const cap = rerankCap(doc);
+  if (overCap !== null && cap !== null) {
+    const chunks = numberText(record(doc.dataset)?.chunks);
+    notes.push(
+      `Rerank documents over the ${cap}: content + blurb ${numberText(overCap.content_and_blurb)} of ${chunks} · content only ${numberText(overCap.content_only)} of ${chunks}`,
+    );
+  }
+  return notes;
+}
+
+/**
+ * A matrix run's chunker sweep as one table, the CLI's
+ * `_show_chunker_sweep`: each chunking strategy, in file order, with its
+ * chunk count and ingest seconds on its first row, then each method it was
+ * measured with (by label, else by raw key) and its recall@k and pass@k at
+ * the run's k values. It opens collapsed. Under it, each strategy that left
+ * golden facts in no chunk names them: guaranteed misses.
+ *
+ * @returns The table, or `null` for a run with no sweep (the matrix runs
+ *   saved before it).
+ */
+export function sweepTable(doc: RunDocument): RunTable | null {
+  const sweep = blocks(doc.chunker_sweep);
+  if (sweep.length === 0) return null;
+  const ks = kValues(doc);
+  const rows: RunRow[] = [];
+  const notes: string[] = [];
+  for (const [strategy, data] of sweep) {
+    const chunks = numberText(data.chunks);
+    const seconds = fixed(finite(data.ingest_seconds), 1);
+    blocks(data.configs).forEach(([method, scores], row) => {
+      rows.push({
+        cells: [
+          lead(strategy, row === 0),
+          lead(chunks, row === 0),
+          lead(seconds, row === 0),
+          text(scores.label) ?? method,
+          ...ks.map((k) => score(scores.recall, k)),
+          ...ks.map((k) => score(scores.pass, k)),
+        ],
+      });
+    });
+    const unresolved = list(data.unresolved_facts);
+    if (unresolved.length > 0) {
+      notes.push(
+        `${strategy}: ${unresolved.length} golden fact(s) not found in any chunk (guaranteed misses): ${pythonList(unresolved)}`,
+      );
+    }
+  }
+  return {
+    title:
+      "Chunker sweep — contextual ingest per strategy, fact-anchored golden refs",
+    columns: [
+      { label: "Strategy", bold: true },
+      { label: "Chunks", numeric: true },
+      { label: "Ingest s", numeric: true },
+      { label: "Method" },
+      ...ks.map((k) => ({ label: `recall@${k}`, numeric: true })),
+      ...ks.map((k) => ({ label: `pass@${k}`, numeric: true, dim: true })),
+    ],
+    rows,
+    notes,
+    collapsed: true,
+  };
+}
+
+/**
+ * What the CLI prints after a matrix or cookbook run's configs table: the
+ * lines under it, then the tables that follow it. A matrix run has its
+ * rerank-cap line and its chunker sweep, a cookbook run its three notes,
+ * each only when the file has its fields; any other kind has nothing.
+ *
+ * The CLI prints the cap line under the sweep. Here it stays under the
+ * configs table it qualifies, since the sweep opens collapsed.
+ */
+function afterConfigs(doc: RunDocument): {
+  notes: string[];
+  tables: RunTable[];
+} {
+  switch (doc.kind) {
+    case "retrieval_matrix": {
+      const cap = rerankCapNote(doc);
+      const sweep = sweepTable(doc);
+      return {
+        notes: cap === null ? [] : [cap],
+        tables: sweep === null ? [] : [sweep],
+      };
+    }
+    case "cookbook_retrieval":
+      return { notes: cookbookNotes(doc), tables: [] };
+    default:
+      return { notes: [], tables: [] };
+  }
+}
+
+/**
+ * A matrix or cookbook run's tables: its configs table with the lines the
+ * CLI prints under it, then any table after it (a matrix run's sweep).
+ * `null` without a configs table to show.
+ */
+function scoredTables(doc: RunDocument): RunTable[] | null {
+  const configs = configsTable(doc);
+  if (configs === null) return null;
+  const after = afterConfigs(doc);
+  return [
+    { ...configs, notes: [...configs.notes, ...after.notes] },
+    ...after.tables,
+  ];
+}
+
+// ── Chat, OCR and graph runs ──────────────────────────────────────────────
+
+/** A chat run's first two slices of turns, by their summary keys, as the CLI labels them. */
+const CHAT_SLICES = [
+  { key: "all", label: "all turns" },
+  { key: "follow_up", label: "follow-ups" },
+];
+
+/**
+ * A chat-engine run's two tables, the CLI's `_show_chat_results`.
+ *
+ * "Chat-engine eval — …" sets the engines (the keys of `engines`, in file
+ * order) side by side. For each method (`retrieval_configs`), each slice of
+ * turns ("all turns", "follow-ups", then each key of the method's
+ * `by_kind`, in file order) and each engine, a row holds recall@k and
+ * pass@k at the run's k values. A rule parts the methods, a method or slice
+ * is printed on its first row only, and a slice an engine has no scores
+ * for is no row.
+ *
+ * "Follow-up turns — best golden rank under '…'" scores every follow-up
+ * under `reranked` when the run measured it, else under its first method.
+ * Each row is one follow-up of the first engine's conversations: its
+ * conversation and kind, its words cut to 48 characters, each engine's
+ * best golden rank (a dash when no golden fact made its top k), and what
+ * each engine that rewrote the turn searched with, or a dash. Under it:
+ * each engine's condense calls, the golden facts no chunk holds, and the
+ * rerank-cap line.
+ *
+ * @returns The two tables, or `null` for a file with no engine or no
+ *   method to show.
+ */
+export function chatTables(doc: RunDocument): RunTable[] | null {
+  const engines = blocks(doc.engines);
+  const methods = strings(doc.retrieval_configs);
+  if (engines.length === 0 || methods.length === 0) return null;
+  return [
+    chatSummary(doc, engines, methods),
+    chatFollowUps(doc, engines, methods),
+  ];
+}
+
+/** The first of {@link chatTables}: each method's slices, engine by engine. */
+function chatSummary(
+  doc: RunDocument,
+  engines: Block[],
+  methods: string[],
+): RunTable {
+  const ks = kValues(doc);
+  const rows: RunRow[] = [];
+  for (const method of methods) {
+    const summaries = engines.map(
+      ([engine, data]) =>
+        [engine, record(record(data.summary)?.[method])] as const,
+    );
+    // Every kind any engine has scores for, first seen first; each engine
+    // ran the same fixtures, so in practice their kinds agree.
+    const kinds = [
+      ...new Set(
+        summaries.flatMap(([, summary]) =>
+          Object.keys(record(summary?.by_kind) ?? {}),
+        ),
+      ),
+    ];
+    const slices = [
+      ...CHAT_SLICES.map(({ key, label }) => ({
+        label,
+        scores: (summary: Record<string, unknown> | null) =>
+          record(summary?.[key]),
+      })),
+      ...kinds.map((kind) => ({
+        label: kind,
+        scores: (summary: Record<string, unknown> | null) =>
+          record(record(summary?.by_kind)?.[kind]),
+      })),
+    ];
+    let methodShown = false;
+    for (const slice of slices) {
+      let sliceShown = false;
+      for (const [engine, summary] of summaries) {
+        const scores = slice.scores(summary);
+        if (scores === null) continue;
+        rows.push({
+          cells: [
+            lead(method, !methodShown),
+            lead(slice.label, !sliceShown),
+            engine,
+            ...ks.map((k) => score(scores.recall, k)),
+            ...ks.map((k) => score(scores.pass, k)),
+          ],
+          // The CLI's rule between two methods.
+          ...(!methodShown && rows.length > 0 ? { section: true } : {}),
+        });
+        methodShown = true;
+        sliceShown = true;
+      }
+    }
+  }
+  return {
+    title: `Chat-engine eval — ${numberText(doc.n_conversations)} conversations, ${numberText(doc.n_turns)} turns (${numberText(doc.n_follow_up_turns)} follow-ups), ${numberText(doc.chunks_ingested)} chunks`,
+    columns: [
+      { label: "Method", bold: true },
+      { label: "Turns" },
+      { label: "Engine", bold: true },
+      ...ks.map((k) => ({ label: `recall@${k}`, numeric: true })),
+      ...ks.map((k) => ({ label: `pass@${k}`, numeric: true, dim: true })),
+    ],
+    rows,
+    notes: [],
+  };
+}
+
+/** The second of {@link chatTables}: every follow-up, and the lines under it. */
+function chatFollowUps(
+  doc: RunDocument,
+  engines: Block[],
+  methods: string[],
+): RunTable {
+  const method = methods.includes("reranked") ? "reranked" : methods[0];
+  // Every engine ran the same fixtures, so a turn sits at the same place in
+  // each engine's conversations; the first engine's say which turns there are.
+  const conversations = engines.map(([, data]) => list(data.conversations));
+  const rows: RunRow[] = [];
+  conversations[0].forEach((entry, position) => {
+    const conversation = record(entry);
+    list(conversation?.turns).forEach((step, index) => {
+      const turn = record(step);
+      if (turn === null || turn.turn === 0) return;
+      // The same turn as each engine saved it.
+      const saved = engines.map(([engine], at) => {
+        const own = record(conversations[at][position]);
+        return [engine, record(list(own?.turns)[index])] as const;
+      });
+      const rewrites = saved.flatMap(([engine, run]) =>
+        run?.condensed === true ? [[engine, run.search_query] as const] : [],
+      );
+      const searched = rewrites
+        .map(([engine, query]) => {
+          const words = typeof query === "string" ? snippet(query) : DASH;
+          return rewrites.length === 1 ? words : `${engine}: ${words}`;
+        })
+        .join("\n");
+      rows.push({
+        cells: [
+          text(conversation?.name) ?? DASH,
+          text(turn.kind) ?? DASH,
+          typeof turn.query === "string" ? snippet(turn.query, 48) : DASH,
+          ...saved.map(([, run]) => bestRank(run, method)),
+          searched || DASH,
+        ],
+      });
+    });
+  });
+  return {
+    title: `Follow-up turns — best golden rank under '${method}'`,
+    columns: [
+      { label: "Conversation", bold: true },
+      { label: "Kind", dim: true },
+      { label: "Follow-up" },
+      ...engines.map(([engine]) => ({ label: engine, numeric: true })),
+      { label: "Searched with" },
+    ],
+    rows,
+    notes: chatNotes(doc, engines),
+  };
+}
+
+/**
+ * A turn's best golden rank under `method`, as the CLI prints it: the
+ * lowest rank at which any of its golden facts was found, or a dash when
+ * none made the top k.
+ */
+function bestRank(
+  turn: Record<string, unknown> | null,
+  method: string,
+): string {
+  const scored = record(record(turn?.methods)?.[method]);
+  const ranks = Object.values(record(scored?.golden_ranks) ?? {}).flatMap(
+    (rank) => {
+      const found = finite(rank);
+      return found === null ? [] : [found];
+    },
+  );
+  return ranks.length === 0 ? DASH : String(Math.min(...ranks));
+}
+
+/**
+ * The lines under a chat run's follow-up table, in the CLI's order: what
+ * each engine's condenser did (an engine whose file has no `condense`
+ * block has no line), the golden facts no chunk holds, and the rerank-cap
+ * line.
+ */
+function chatNotes(doc: RunDocument, engines: Block[]): string[] {
+  const notes: string[] = [];
+  for (const [engine, data] of engines) {
+    const condense = record(data.condense);
+    if (condense === null) continue;
+    const calls = finite(condense.calls);
+    notes.push(
+      calls
+        ? `${engine}: ${calls} condense call(s), mean ${fixed(finite(condense.mean_latency_s))} s, max ${fixed(finite(condense.max_latency_s))} s`
+        : `${engine}: no condense calls`,
+    );
+  }
+  const unresolved = list(doc.unresolved_facts);
+  if (unresolved.length > 0) {
+    notes.push(
+      `${unresolved.length} golden fact(s) not found in any chunk (guaranteed misses): ${pythonList(unresolved)}`,
+    );
+  }
+  const cap = rerankCapNote(doc);
+  if (cap !== null) notes.push(cap);
+  return notes;
+}
+
+/**
+ * An OCR benchmark's two tables, the CLI's `_show_ocr_results`.
+ *
+ * "OCR intrinsic quality — …" has each engine's CER and WER against the
+ * fixtures' ground truth, to four decimals, and its pages per second.
+ * "OCR retrieval impact — …" has each engine's recall@k per method at the
+ * run's k values, engine by engine. Under it, each engine whose chunk
+ * boundaries left golden refs unresolvable names them: the CLI prints that
+ * line between the two tables, while it builds the second.
+ *
+ * @returns The two tables, or `null` for a file with no engine to show.
+ */
+export function ocrTables(doc: RunDocument): RunTable[] | null {
+  const engines = blocks(doc.engines);
+  if (engines.length === 0) return null;
+  const ks = kValues(doc);
+  // A list of fixture names, or (as the saved runs have it) an object keyed
+  // by name; anything else is a count the file doesn't hold.
+  const listed = record(doc.fixtures);
+  let fixtures = DASH;
+  if (Array.isArray(doc.fixtures)) fixtures = String(doc.fixtures.length);
+  else if (listed !== null) fixtures = String(Object.keys(listed).length);
+
+  const retrievalRows: RunRow[] = [];
+  const notes: string[] = [];
+  for (const [engine, data] of engines) {
+    const retrieval = record(data.retrieval);
+    for (const [method, scores] of blocks(retrieval?.methods)) {
+      retrievalRows.push({
+        cells: [engine, method, ...ks.map((k) => score(scores.recall, k))],
+      });
+    }
+    const unresolvable = list(retrieval?.unresolvable_golden_refs);
+    if (unresolvable.length > 0) {
+      notes.push(
+        `${engine}: ${unresolvable.length} golden ref(s) unresolvable under this engine's chunk boundaries (counted as misses): ${pythonList(unresolvable)}`,
+      );
+    }
+  }
+
+  return [
+    {
+      title: `OCR intrinsic quality — ${fixtures} fixture PDFs (normalized CER/WER vs ground truth)`,
+      columns: [
+        { label: "Engine", bold: true },
+        { label: "CER", numeric: true },
+        { label: "WER", numeric: true },
+        { label: "Pages/s", numeric: true },
+      ],
+      rows: engines.map(([engine, data]) => {
+        const overall = record(record(data.intrinsic)?.overall);
+        return {
+          cells: [
+            engine,
+            fixed(finite(overall?.cer), 4),
+            fixed(finite(overall?.wer), 4),
+            fixed(finite(overall?.pages_per_sec), 3),
+          ],
+        };
+      }),
+      notes: [],
+    },
+    {
+      title: `OCR retrieval impact — ${numberText(doc.n_scanned_queries)} scanned-doc queries (non-contextual ingest per engine)`,
+      columns: [
+        { label: "Engine", bold: true },
+        { label: "Method" },
+        ...ks.map((k) => ({ label: `recall@${k}`, numeric: true })),
+      ],
+      rows: retrievalRows,
+      notes,
+    },
+  ];
+}
+
+/** A graph build's counts, in the order its E/R/C column joins them. */
+const GRAPH_STATS = ["entities", "relations", "communities"];
+
+/**
+ * A graph bake-off's two tables, the CLI's `_show_graph_results`.
+ *
+ * "GraphRAG bake-off — …" has one row per engine the file holds (the old
+ * runs' `cognee` and `graphiti` included): its version, how long its index
+ * took, its entity/relation/community counts, how long the incremental
+ * re-index took, its fact and provenance recall, its mean seconds per
+ * question, and its failures (indexing failures plus questions that
+ * raised). A build the run skipped (`--skip-build`), or a number the
+ * engine doesn't report, is a dash: not reported, never zero. "By question
+ * kind — …" has the same scores per kind of question, engine by engine.
+ *
+ * Under them: each engine that surfaced no provenance, failed to index or
+ * had questions raise, then the cap on the corpus (`--message-target`,
+ * which files from before the cap don't record) and whether the run reused
+ * its graphs.
+ *
+ * @returns The two tables, or `null` for a file with no engine to show.
+ */
+export function graphTables(doc: RunDocument): RunTable[] | null {
+  const engines = blocks(doc.engines);
+  if (engines.length === 0) return null;
+  const corpus = record(doc.corpus);
+  const versions = record(doc.engine_versions);
+  return [
+    {
+      title: `GraphRAG bake-off — ${text(doc.profile) ?? DASH} corpus, ${numberText(corpus?.messages)} messages in ${numberText(corpus?.threads)} threads, ${numberText(doc.n_queries)} golden queries`,
+      columns: [
+        { label: "Engine", bold: true },
+        { label: "Version", dim: true },
+        { label: "Index s", numeric: true },
+        { label: "E/R/C", numeric: true, dim: true },
+        { label: "Δ index s", numeric: true },
+        { label: "Fact recall", numeric: true },
+        { label: "Provenance", numeric: true },
+        { label: "Query s", numeric: true },
+        { label: "Fail", numeric: true, dim: true },
+      ],
+      rows: engines.map(([engine, data]) => {
+        const build = record(data.build);
+        const summary = record(data.summary);
+        const stats = record(build?.stats);
+        const failed =
+          list(build?.failures).length + (finite(summary?.errors) ?? 0);
+        return {
+          cells: [
+            engine,
+            text(versions?.[engine]) ?? DASH,
+            fixed(finite(build?.wall_clock_s), 1),
+            GRAPH_STATS.map((key) => numberText(stats?.[key])).join("/"),
+            fixed(finite(record(data.incremental)?.wall_clock_s), 1),
+            fixed(finite(summary?.fact_recall)),
+            fixed(finite(summary?.provenance_recall)),
+            fixed(finite(summary?.mean_latency_s), 1),
+            String(failed),
+          ],
+        };
+      }),
+      notes: [],
+    },
+    {
+      title: "By question kind — the shapes the bake-off discriminates on",
+      columns: [
+        { label: "Engine", bold: true },
+        { label: "Kind" },
+        { label: "Queries", numeric: true, dim: true },
+        { label: "Fact recall", numeric: true },
+        { label: "Provenance", numeric: true },
+        { label: "Query s", numeric: true, dim: true },
+      ],
+      rows: engines.flatMap(([engine, data]) =>
+        blocks(data.by_kind).map(([kind, scores], row) => ({
+          cells: [
+            lead(engine, row === 0),
+            kind,
+            numberText(scores.n_queries),
+            fixed(finite(scores.fact_recall)),
+            fixed(finite(scores.provenance_recall)),
+            fixed(finite(scores.mean_latency_s), 1),
+          ],
+        })),
+      ),
+      notes: graphNotes(doc, engines),
+    },
+  ];
+}
+
+/** The lines under a graph run's tables, in the CLI's order. */
+function graphNotes(doc: RunDocument, engines: Block[]): string[] {
+  const notes: string[] = [];
+  for (const [engine, data] of engines) {
+    const summary = record(data.summary);
+    // Zero questions with provenance, or a null count: either way, none.
+    const reported = summary?.n_provenance_reported;
+    if (reported === 0 || reported === null) {
+      notes.push(
+        `${engine}: surfaced no message provenance on any question — reported as null, not zero`,
+      );
+    }
+    const failures = list(record(data.build)?.failures);
+    if (failures.length > 0) {
+      const first =
+        typeof failures[0] === "string"
+          ? failures[0]
+          : JSON.stringify(failures[0]);
+      notes.push(
+        `${engine}: ${failures.length} indexing failure(s), first: ${snippet(first)}`,
+      );
+    }
+    const errors = finite(summary?.errors);
+    if (errors) notes.push(`${engine}: ${errors} query(ies) raised`);
+  }
+  const target = finite(doc.message_target);
+  if (target !== null) {
+    notes.push(
+      `--message-target ${target}: a capped slice of the ${text(doc.profile) ?? DASH} corpus ('${text(doc.corpus_stem) ?? DASH}'), comparable only to runs over the same corpus`,
+    );
+  }
+  if (doc.skip_build === true) {
+    notes.push("--skip-build: reused each engine's existing graph");
+  }
+  return notes;
+}
+
+// ── Which tables a run opens as ───────────────────────────────────────────
+
+/**
+ * The kinds scored per config, which open as the configs table: matrix and
+ * cookbook runs, the kinds the page charts (the API's `CHART_KINDS`).
+ */
+const SCORED_KINDS: ReadonlySet<unknown> = new Set([
+  "retrieval_matrix",
+  "cookbook_retrieval",
+]);
+
+/**
+ * The tables the CLI prints for a run, rebuilt from its file by the
+ * builder for its `kind`: a matrix or cookbook run's configs table and
+ * what follows it, or a chat, OCR or graph run's own tables. `null` for a
+ * kind the page has never seen, and for a file of a known kind that holds
+ * nothing those tables read; either opens as its top-level fields.
+ * {@link chartNotice} reads this too, so the notice names whichever of the
+ * two the page shows.
  */
 function cliTables(doc: RunDocument): RunTable[] | null {
-  const configs = configsTable(doc);
-  return configs === null ? null : [configs];
+  if (SCORED_KINDS.has(doc.kind)) return scoredTables(doc);
+  switch (doc.kind) {
+    case "chat_eval":
+      return chatTables(doc);
+    case "ocr_benchmark":
+      return ocrTables(doc);
+    case "graph_eval":
+      return graphTables(doc);
+    default:
+      return null;
+  }
 }
 
 /**
@@ -455,14 +1185,20 @@ export function runTables(doc: RunDocument): RunTable[] {
 /**
  * A table's rows in sections, one `<tbody>` each, so a heading names exactly
  * the rows it heads: a heading with the indented rows beneath it, and each
- * run of rows outside any heading on its own.
+ * run of rows outside any heading on its own. A row that opens a section
+ * ({@link RunRow.section}, the CLI's rule) starts one too.
  */
 export function tableSections(rows: RunRow[]): RunRow[][] {
   const sections: RunRow[][] = [];
   let open: RunRow[] | null = null;
   let headed = false;
   for (const row of rows) {
-    if (open === null || row.heading || (headed && !row.indent)) {
+    if (
+      open === null ||
+      row.heading ||
+      row.section ||
+      (headed && !row.indent)
+    ) {
       open = [];
       sections.push(open);
       headed = row.heading === true;
@@ -471,6 +1207,8 @@ export function tableSections(rows: RunRow[]): RunRow[][] {
   }
   return sections;
 }
+
+// ── What only a run's file knows about it ─────────────────────────────────
 
 /** A model's name without its owner: `BAAI/bge-reranker-v2-m3` → `bge-reranker-v2-m3`. */
 function modelName(model: string): string {
@@ -993,11 +1731,13 @@ export function barSummary(bar: ChartBar): string {
  * says it; `null` for a run it charts: one the API calls `chartable`, with
  * k values to draw at.
  *
- * For a kind the page doesn't chart, the notice also says what the tables
- * below are, from the same {@link cliTables} that {@link runTables} draws
- * them by: the CLI's tables once the page rebuilds them for that kind, and
- * the file's top-level fields until then. The sentence therefore changes
- * with the tables, and needs no edit of its own.
+ * A matrix or cookbook run the page shows as its configs table without a
+ * chart was saved before the strategy table. For any other run, the notice
+ * also says what the tables below are, from the same {@link cliTables}
+ * that {@link runTables} draws them by: the CLI's tables for a kind the
+ * page rebuilds them for, and the file's top-level fields for a kind it
+ * has never seen. The sentence therefore changes with the tables, and
+ * needs no edit of its own.
  */
 export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
   if (run.chartable) {
@@ -1008,7 +1748,7 @@ export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
           body: "Its file records no k values, so there is no recall@k to draw.",
         };
   }
-  if (configsTable(doc) !== null) {
+  if (SCORED_KINDS.has(doc.kind) && configsTable(doc) !== null) {
     return {
       lead: "No chart for this run.",
       body: "It was saved before the strategy table, so its configs carry no label or index group. Showing the table, keyed by raw config key.",
@@ -1181,6 +1921,26 @@ export function compareTable(
     rows,
     notes,
   };
+}
+
+/**
+ * What a comparison shows in place of the selected run's (`doc`) tables:
+ * {@link compareTable}, with the lines the CLI prints under the run's own
+ * configs table after the comparison's own line, then the tables that
+ * follow it, so a matrix run's chunker sweep stays under the comparison.
+ * Both are the selected run's: the baseline adds only its scores.
+ */
+export function comparisonTables(
+  doc: RunDocument,
+  baseline: RunDocument,
+  k: number,
+): RunTable[] {
+  const compared = compareTable(doc, baseline, k);
+  const after = afterConfigs(doc);
+  return [
+    { ...compared, notes: [...compared.notes, ...after.notes] },
+    ...after.tables,
+  ];
 }
 
 /** One config's row of {@link compareTable}. */
