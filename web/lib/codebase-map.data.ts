@@ -5,11 +5,11 @@
  * This is the condensed graph adopted one-shot (26 nodes) from a 2026-07-20
  * foglamp scan of the repo; the scan artifact is not retained, so this
  * literal is the source of truth, edited by hand as the architecture moves
- * (the GraphRAG corpus joined 2026-08-13, corpus backups 2026-11-09): one
- * node per moving part, model usage expressed as edges into the three
- * `model` nodes (the renderer folds those into on-card chips), and four
- * groups (Ingestion · Query path · Graph corpus · Observability) drawn as
- * containers.
+ * (the GraphRAG corpus joined 2026-08-13, corpus backups 2026-11-09, the
+ * saved eval runs and Phoenix 2026-12-06): one node per moving part, model
+ * usage expressed as edges into the three `model` nodes (the renderer folds
+ * those into on-card chips), and four groups (Ingestion · Query path ·
+ * Graph corpus · Observability) drawn as containers.
  *
  * Authored as a TS literal ending in `satisfies CodebaseMap` so the
  * `kind`/`EdgeKind` unions genuinely type-check — a JSON literal would widen
@@ -22,7 +22,7 @@ import type { CodebaseMap } from "./codebase-map";
 export const CODEBASE_MAP = {
   project: {
     name: "Varagity",
-    date: "2026-11-09",
+    date: "2026-12-06",
     tagline: "Contextual Retrieval RAG, fully self-hosted on local GPUs",
   },
   topModels: [
@@ -69,7 +69,7 @@ export const CODEBASE_MAP = {
         // own page here means deleting the map route fails the drift guard.
         sourceRef: "web/app/map/page.tsx",
         detail:
-          "SSE chat with an evidence panel, corpus manager, live settings drawer, command palette, a sigma.js /graph view of the message graph, and a /map architecture map behind developer mode.",
+          "SSE chat with an evidence panel, corpus manager, live settings drawer, command palette, a sigma.js /graph view of the message graph, and /map and /evals (saved eval runs) behind developer mode.",
       },
       {
         id: "cli",
@@ -331,6 +331,16 @@ export const CODEBASE_MAP = {
         detail:
           "The extracted graph as files, never Postgres: LightRAG storages plus varagity_manifest.json (the diff key) and the summary sidecar the status route and gauges read. Lock-free reads.",
       },
+      {
+        // No sourceRef, like docsdir: the label is already the folder's path,
+        // and the runs in it are gitignored.
+        id: "evalruns",
+        label: "data/eval/results/",
+        kind: "store",
+        sub: "gitignored run files",
+        detail:
+          "The saved eval runs: one JSON file per main.py eval* run, written on the host. The api reads them through a read-only bind, so /evals lists a new run without an image rebuild.",
+      },
 
       {
         id: "docling",
@@ -367,6 +377,17 @@ export const CODEBASE_MAP = {
         sub: ":4200 · run tracking",
         detail:
           "Tracks every flow/task run; flows execute in-process from CLI and API (no workers), every task NO_CACHE.",
+      },
+      {
+        // Ungrouped: none of the four groups fits it, and four is the cap.
+        // No domain, so it draws the external glyph and no favicon is
+        // vendored for it.
+        id: "phoenix",
+        label: "Arize Phoenix",
+        kind: "external",
+        sub: "--profile · :6006",
+        detail:
+          "Optional profile. Per-question drill-down of a saved matrix or cookbook run: eval phoenix uploads it as a dataset with one experiment per config, each a lookup into the ranks the run saved. Auth off.",
       },
 
       {
@@ -437,6 +458,9 @@ export const CODEBASE_MAP = {
       { from: "web", to: "preview", kind: "triggers", label: "evidence page peek" },
       { from: "preview", to: "docsdir", kind: "reads", label: "renders source page" },
       { from: "eval", to: "qflow", kind: "calls", label: "retrieval matrix" },
+      { from: "eval", to: "evalruns", kind: "writes" },
+      { from: "api", to: "evalruns", kind: "reads" },
+      { from: "eval", to: "phoenix", kind: "writes", label: "importer" },
 
       { from: "api", to: "graph-build", kind: "triggers", label: "POST /api/graph/build" },
       { from: "graph-build", to: "graph-docs", kind: "reads", label: "changed doc_keys only" },
