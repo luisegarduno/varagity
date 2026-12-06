@@ -15,13 +15,15 @@ docstrings point at — are untracked working papers under
 
 ## Service topology
 
-Ten default services, one network (`varagity-net`), plus two profile-gated
-metric exporters. All pipeline logic lives in the `varagity` Python package,
+Ten default services, one network (`varagity-net`), plus three profile-gated
+ones: two metric exporters and Phoenix, an optional viewer of the saved eval
+runs. All pipeline logic lives in the `varagity` Python package,
 which reaches the five backing services from **two peer front-ends**: the
 `app` CLI and the `api` service. The remaining service-to-service edges are
-few and directional: the browser talks to `web` (and, optionally, Grafana),
-`web` talks only to `api`, Prometheus scrapes `api`'s `/metrics` (plus the
-optional exporters), and Grafana queries Prometheus.
+few and directional: the browser talks to `web` (and, optionally, Grafana
+and Phoenix), `web` talks only to `api`, Prometheus scrapes `api`'s
+`/metrics` (plus the optional exporters), Grafana queries Prometheus, and
+the CLI's `eval phoenix` uploads a saved run to Phoenix.
 
 ```mermaid
 flowchart TB
@@ -42,6 +44,7 @@ flowchart TB
         grafana["grafana<br/>provisioned dashboards<br/>:3001"]
         pexp["prefect-exporter<br/>(profile-gated)"]
         dcgm["dcgm-exporter · GPUs<br/>(profile-gated)"]
+        phoenix["phoenix · eval drill-down<br/>(profile-gated)<br/>:6006"]
 
         web -->|"JSON + SSE"| api
 
@@ -57,10 +60,12 @@ flowchart TB
         prometheus -.->|"scrapes, if enabled"| dcgm
         pexp -.->|"polls flow/task runs"| prefect
         grafana -->|"PromQL"| prometheus
+        app -.->|"eval phoenix · uploads a saved run"| phoenix
     end
 
     browser --> web
     browser -.->|"dashboards"| grafana
+    browser -.->|"per-question drill-down"| phoenix
 
     classDef emphasis stroke-width:3px;
     class api,app emphasis;
@@ -79,13 +84,15 @@ flowchart TB
 | `grafana` | `grafana/grafana:12.3.8` | Dashboards-as-code: provisioned Prometheus datasource + Query/Ingestion/Infra dashboards; anonymous read-only viewing (dev posture) | `${GRAFANA_PORT:-3001}` → `3000` | — |
 | `app` | local `Dockerfile` (uv, non-root) | The Varagity CLI: `ingest`, `chat` (default), `eval` | — | — |
 
-Two exporters ship **profile-gated** (off by default; their Prometheus scrape
-jobs are always configured, so a disabled profile just shows `up == 0`):
+Three services ship **profile-gated**, off by default. The two exporters'
+Prometheus scrape jobs are always configured, so a disabled profile just
+shows `up == 0`; nothing scrapes or depends on Phoenix:
 
 | Service | Image | Enable with | Role |
 |---|---|---|---|
 | `prefect-exporter` | `prefecthq/prometheus-prefect-exporter:3.6.1` | `docker compose --profile prefect-exporter up -d` | Flow/task-run metrics polled from the Prefect API; scraped in-network at `:8000` (no host port — `api` owns host 8000) |
 | `dcgm-exporter` | `nvidia/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04` | `docker compose --profile gpu-metrics up -d` | GPU VRAM/utilization via NVIDIA DCGM; scraped in-network at `:9400` |
+| `phoenix` | `arizephoenix/phoenix:22.1.0` | `docker compose --profile phoenix up -d` | Arize Phoenix, the per-question drill-down of a saved matrix or cookbook run, which `uv run --group eval main.py eval phoenix` imports from the ranks the run saved, re-running nothing ([runbook](runbook.md#the-phoenix-viewer-eval-phoenix)). Host port `${PHOENIX_PORT:-6006}` only; auth off; SQLite on the `phoenixdata` volume |
 
 GPU pinning, VRAM budgets, and healthcheck semantics are operational concerns —
 see the [runbook](runbook.md).

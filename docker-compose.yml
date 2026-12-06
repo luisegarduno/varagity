@@ -356,6 +356,52 @@ services:
       - varagity-net
     restart: unless-stopped
 
+  # Optional: Arize Phoenix, a second viewer of the saved eval runs — the
+  # per-question drill-down /evals leaves out. Off by default:
+  # `docker compose --profile phoenix up -d`, then
+  # `uv run --group eval main.py eval phoenix` (varagity.eval.phoenix).
+  phoenix:
+    container_name: varagity-phoenix
+    # Do NOT unpin: its API went v14 → v22 since April, and the importer's
+    # client (arize-phoenix-client, the eval group) is matched to 22.1.0. The
+    # root image on purpose: the -nonroot variant failed on a fresh volume.
+    image: arizephoenix/phoenix:22.1.0
+    profiles: ["phoenix"]
+    environment:
+      # Since 21.0 the image binds :: and so turns auth on. Off here, the same
+      # posture as the Prefect UI and Grafana's anonymous viewer: anyone who
+      # can reach the port can read and edit the imported runs.
+      PHOENIX_ENABLE_AUTH: "false"
+      # No outbound traffic: no telemetry pixel, and no fonts, update check
+      # or model-price fetches.
+      PHOENIX_TELEMETRY_ENABLED: "false"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+      # SQLite on the phoenixdata volume, so imports survive restarts.
+      PHOENIX_WORKING_DIR: /mnt/data
+    ports:
+      # The UI, the REST API and OTLP/HTTP. Not 4317 (OTLP gRPC: nothing here
+      # traces), and never 9090 (Prometheus holds it).
+      - "${PHOENIX_PORT:-6006}:6006"
+    volumes:
+      - phoenixdata:/mnt/data
+    healthcheck:
+      # Distroless: no shell, curl or wget — probe with the stdlib, as prefect
+      # does. /healthz needs neither auth nor the database.
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:6006/healthz', timeout=4)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - varagity-net
+    restart: unless-stopped
+
   app:
     container_name: varagity
     build: ./
@@ -396,3 +442,7 @@ volumes:
   # with `docker compose down && docker volume rm varagity_graphdata`; the
   # source corpus in ./graph-docs is a bind mount and survives.
   graphdata:
+  # Phoenix's database: the imported eval runs (the phoenix profile). Reset it
+  # with `docker compose --profile phoenix rm -sf phoenix && docker volume rm
+  # varagity_phoenixdata`; the runs stay in data/eval/results to import again.
+  phoenixdata:

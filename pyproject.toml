@@ -79,9 +79,14 @@ dev = [
     { include-group = "eval" },
 ]
 # What `main.py eval` needs beyond the runtime deps: ephemeral
-# stores + OCR error metrics. Shared into dev (tests use the same
-# containers); `uv run --group eval main.py eval` works without dev.
+# stores + OCR error metrics + the Phoenix client. Shared into dev (tests
+# use the same containers); `uv run --group eval main.py eval` works
+# without dev.
 eval = [
+    # `eval phoenix` (varagity.eval.phoenix): uploads a saved run to the
+    # optional Phoenix viewer. Imported inside the importer, so the API
+    # image (`--no-dev`, no eval group) never carries it.
+    "arize-phoenix-client>=3.8.0",
     "jiwer>=3.1.0",
     "testcontainers[elasticsearch,postgres]>=4.14.2",
 ]

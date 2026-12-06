@@ -136,11 +136,16 @@ uv run --group eval main.py eval       # retrieval matrix + chunker sweep
 uv run --group eval main.py eval cookbook  # the same strategies on Anthropic's cookbook dataset
 uv run --group eval main.py eval ocr   # OCR engine benchmark (CER/WER, pages/s)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017)
+uv run --group eval main.py eval phoenix   # a saved run into the optional Phoenix viewer
 ```
 
 Every eval saves its run in `data/eval/results/`, and the web app's `/evals`
 page opens each one as the tables the CLI printed for it, charting and
-comparing the matrix and cookbook runs.
+comparing the matrix and cookbook runs. For the per-question view, the
+optional Phoenix profile (`docker compose --profile phoenix up -d`, then
+[http://localhost:6006](http://localhost:6006)) takes a charted run through
+`eval phoenix`, which re-runs nothing — see the
+[runbook](golden-docs/runbook.md#the-phoenix-viewer-eval-phoenix).
 
 Graph **builds** have no CLI command on purpose: the engine's storage is
 single-writer and the API process owns it (`POST /api/graph/build`, or the
@@ -174,6 +179,10 @@ it with `uv run python scripts/export_openapi.py`.
 Prefect UI (flow/task runs, logs, timings): [http://localhost:4200](http://localhost:4200).
 Grafana (provisioned dashboards, anonymous viewing): [http://localhost:3001](http://localhost:3001);
 Prometheus: [http://localhost:9090](http://localhost:9090).
+Three more services are optional compose profiles, off by default:
+`prefect-exporter` and `gpu-metrics` (dcgm-exporter) feed Prometheus, and
+`phoenix` is the eval runs' per-question viewer at
+[http://localhost:6006](http://localhost:6006).
 Embeddings API docs (infinity): `http://<bound-interface>:8081/v1/docs` — the
 binding is interface-specific; resolve it with
 `docker compose port infinity-embeddings 8081`.

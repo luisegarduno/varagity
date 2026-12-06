@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChartColumnIcon, CircleAlertIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Fragment } from "react";
 
 import { FailedRetrievalsChart } from "@/components/evals/FailedRetrievalsChart";
 import { RunControls } from "@/components/evals/RunControls";
@@ -33,6 +34,9 @@ import { evalRunQuery, evalRunsQuery } from "@/lib/queries";
 /** The command that saves a run the page can chart. */
 const EVAL_COMMAND = "uv run --group eval main.py eval cookbook";
 
+/** The command that starts the optional Phoenix viewer. */
+const PHOENIX_COMMAND = "docker compose --profile phoenix up -d";
+
 /** The API's code for a run whose file is not a JSON object (`422`). */
 const UNREADABLE_CODE = "eval_run_unreadable";
 
@@ -48,7 +52,8 @@ const UNREADABLE_CODE = "eval_run_unreadable";
  * everything else is derived from those on every render. Picking another
  * run, comparison or k rewrites the URL with `router.replace`, which adds
  * no history entry, and a reload or a copied link opens the same view. A
- * run the page doesn't chart says why above its tables.
+ * run the page doesn't chart says why above its tables; a charted one ends
+ * with the line that names its per-question drill-down in Phoenix.
  */
 export function EvalsView() {
   const router = useRouter();
@@ -186,6 +191,7 @@ export function EvalsView() {
           }
         />
         {tables}
+        {chart !== null && <DrillDown run={run.name} />}
       </>
     );
   }
@@ -279,6 +285,39 @@ function EvalsShell({ children }: { children: React.ReactNode }) {
         {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * Under a charted run, alone or compared: where its per-question view is.
+ * The page compares configs, and runs, in aggregate; the optional Phoenix
+ * viewer shows each question once `eval phoenix` has imported the run.
+ */
+function DrillDown({ run }: { run: string }) {
+  return (
+    <p className="text-xs leading-relaxed text-muted-foreground">
+      Per-question drill-down (optional): <Command text={PHOENIX_COMMAND} />{" "}
+      then <Command text={`uv run --group eval main.py eval phoenix ${run}`} />{" "}
+      → localhost:6006
+    </p>
+  );
+}
+
+/**
+ * A shell command set inline, wrapping only between its words: a browser
+ * would otherwise break it after a hyphen, splitting `--profile` or a run
+ * name (`20261203T224004Z-` / `cookbook`) across lines.
+ */
+function Command({ text }: { text: string }) {
+  return (
+    <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono">
+      {text.split(" ").map((word, index) => (
+        <Fragment key={index}>
+          {index > 0 && " "}
+          <span className="whitespace-nowrap">{word}</span>
+        </Fragment>
+      ))}
+    </code>
   );
 }
 

@@ -24,10 +24,14 @@ Every target saves its run as one JSON document in ``data/eval/results/``
 (:func:`~varagity.eval.evaluate.write_results`). :mod:`varagity.eval.runs`
 is the read side: what counts as a run, the summary of each that the
 ``/evals`` page lists through the API, and the read that opens one.
+:mod:`varagity.eval.phoenix` (``eval phoenix``) reads through it too, and
+uploads a saved matrix or cookbook run to the optional Phoenix viewer: a
+dataset of its questions and one experiment per config, scored from the
+ranks the run saved, so nothing is re-run.
 
-Heavy eval-only dependencies (``testcontainers``, ``jiwer`` — the ``eval``
-dependency group) are imported at call time, so importing this package
-never requires them.
+Heavy eval-only dependencies (``testcontainers``, ``jiwer``,
+``arize-phoenix-client`` — the ``eval`` dependency group) are imported at
+call time, so importing this package never requires them.
 """
 
 from varagity.eval.cookbook import (

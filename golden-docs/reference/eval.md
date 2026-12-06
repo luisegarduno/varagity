@@ -19,3 +19,5 @@
 ::: varagity.eval.ocr_benchmark
 
 ::: varagity.eval.runs
+
+::: varagity.eval.phoenix

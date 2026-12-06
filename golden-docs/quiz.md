@@ -103,13 +103,15 @@ out of scope for now; it gets its own set later.
     | `grafana` | 3001 | Provisioned dashboards |
     | `app` | — | The CLI (`ingest` / `chat` / `eval`) |
 
-    Plus the two profile-gated exporters, `prefect-exporter` and `dcgm-exporter`.
+    Plus three profile-gated services, off by default: the exporters
+    `prefect-exporter` and `dcgm-exporter`, and `phoenix`, the optional viewer
+    of saved eval runs.
 
-    - Edges: the browser talks to **`web`** only (and, optionally, Grafana);
-      `web` talks only to `api`; `api` and `app` reach the five backing
-      services as peer front-ends; Prometheus scrapes `api`. The web app holds
-      no pipeline logic — it is a pure JSON + SSE client, which is what keeps
-      the frontend swappable.
+    - Edges: the browser talks to **`web`** only (and, optionally, Grafana and
+      Phoenix); `web` talks only to `api`; `api` and `app` reach the five
+      backing services as peer front-ends; Prometheus scrapes `api`. The web
+      app holds no pipeline logic — it is a pure JSON + SSE client, which is
+      what keeps the frontend swappable.
     - Bring-up is `docker compose up -d --wait`: `app` and `api` declare
       `depends_on: condition: service_healthy` on all five backing services,
       `web` waits on `api`, `grafana` on `prometheus`. Healthcheck quirks worth
