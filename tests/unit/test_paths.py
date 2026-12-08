@@ -68,6 +68,23 @@ def test_unresolvable_path_oserror_returns_none(
     assert resolve_contained(root / "x.md", root) is None
 
 
+@pytest.mark.parametrize(
+    "links",
+    [
+        pytest.param({"loop.md": "loop.md"}, id="self-loop"),
+        pytest.param({"a.md": "b.md", "b.md": "a.md"}, id="two-link-cycle"),
+    ],
+)
+def test_a_symlink_loop_returns_none(tmp_path: Path, links: dict[str, str]) -> None:
+    """A loop counts as not-contained: Python 3.12's resolve() raises RuntimeError on one."""
+    root = tmp_path / "corpus"
+    root.mkdir()
+    for link, target in links.items():
+        (root / link).symlink_to(target)
+    for link in links:
+        assert resolve_contained(root / link, root.resolve()) is None
+
+
 class TestRelativeToRoot:
     def test_a_contained_source_is_relative_posix(self, tmp_path: Path) -> None:
         root = (tmp_path / "corpus").resolve()
