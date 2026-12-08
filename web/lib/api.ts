@@ -450,8 +450,9 @@ export function backupFileUrl(corpus: TargetCorpus, name: string): string {
 
 /**
  * List the saved eval runs in `data/eval/results/`, newest first — the
- * `/evals` picker. A run file that won't parse still lists, as kind
- * `unreadable`; only files named like a run list at all.
+ * `/evals` picker. A run file that is not a JSON object the API can send
+ * (one that won't parse, say) still lists, as kind `unreadable` and never
+ * chartable; only files named like a run list at all.
  */
 export function listEvalRuns(): Promise<EvalRun[]> {
   return request("/api/evals");
@@ -462,8 +463,9 @@ export function listEvalRuns(): Promise<EvalRun[]> {
  * written (`document`, which `lib/evals.ts` interprets).
  *
  * `404 eval_run_not_found` for a name that is no saved run, and
- * `422 eval_run_unreadable` for a run whose file is not a JSON object — one
- * caught half-written, which the list shows as kind `unreadable`.
+ * `422 eval_run_unreadable` for a run whose file is not a JSON object the
+ * API can send — one caught half-written, or holding text that isn't UTF-8
+ * or nesting too deep: the runs the list shows as kind `unreadable`.
  */
 export function getEvalRun(name: string): Promise<EvalRunResponse> {
   return request(`/api/evals/${encodeURIComponent(name)}`);

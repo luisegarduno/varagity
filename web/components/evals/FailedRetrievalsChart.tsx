@@ -268,7 +268,17 @@ function Facet({
           />
           <ChartTooltip
             filterNull={false}
-            wrapperStyle={{ zIndex: 10 }}
+            // Recharts pins a tooltip wider than the plot to the plot's
+            // left edge, right of the axis, and on a phone a long label
+            // makes one as wide as the chart. Stacked, that runs the axis'
+            // width past the chart, where the card cuts off its values, so
+            // there it is capped at the plot's width and its lines wrap.
+            // Side by side, a tooltip running past the first facet lands
+            // on the next one, inside the card, and keeps its width.
+            wrapperStyle={{
+              zIndex: 10,
+              maxWidth: wide ? undefined : `calc(100% - ${AXIS_WIDTH}px)`,
+            }}
             content={
               <ChartTooltipContent
                 className="min-w-48"
@@ -356,7 +366,8 @@ function Facet({
  * color), then the scores and time the table prints for it. Compared: each
  * run's failed share, keyed with its run's color, then the selected run's
  * recall, and a line for a config one run lacks. The value leads; the label
- * beside it is muted.
+ * beside it is muted, and wraps when the tooltip is narrow (a phone's), so
+ * the value stays whole.
  */
 function BarDetails({
   bar,
@@ -411,7 +422,7 @@ function BarDetails({
             )}
             {row.label}
           </span>
-          <span className="font-mono font-medium text-foreground tabular-nums">
+          <span className="shrink-0 font-mono font-medium text-foreground tabular-nums">
             {row.value}
           </span>
         </div>

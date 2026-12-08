@@ -30,8 +30,10 @@ import type { EvalRun } from "@/lib/api";
 export const EVALS_PATH = "/evals";
 
 /**
- * The kind a run lists under when its file is not a JSON object (a run
- * caught half-written): the API's `varagity.eval.runs.UNREADABLE_KIND`.
+ * The kind a run lists under when its file is not a JSON object the API can
+ * send (a run caught half-written, or one holding text that isn't UTF-8), so
+ * it won't open and is never chartable: the API's
+ * `varagity.eval.runs.UNREADABLE_KIND`.
  */
 export const UNREADABLE_KIND = "unreadable";
 
@@ -102,6 +104,22 @@ export function pickRun(
 }
 
 /**
+ * Whether picking the run named `name` moves the page: whether it is not
+ * the run the URL asks for, which is the one `?run=` names, or with none,
+ * the default run the page shows (`shown`, from {@link pickRun}). Weighed
+ * against the URL, not against `shown`: a `?run=` that names no saved run
+ * shows the default in its place, under a notice, and picking that run
+ * writes its name over the stale one, which clears the notice.
+ */
+export function changesRun(
+  requested: EvalsParams,
+  shown: EvalRun,
+  name: string,
+): boolean {
+  return name !== (requested.run ?? shown.name);
+}
+
+/**
  * The run's short kind: the tag the evals put after the stamp in the file
  * name (`cookbook`, `matrix`, `chat`, `ocr`, `graph`).
  */
@@ -113,6 +131,12 @@ export function runTag(run: EvalRun): string {
 /**
  * A run's save time as the page prints it, in UTC to the minute
  * (`2026-12-03 22:40`). A timestamp that won't parse is shown as it came.
+ *
+ * Give it a listed run's time (`EvalRun.timestamp`), never a file's own
+ * `timestamp`. The API lists the time it read in UTC, offset and all, and
+ * falls back to the stamp in the run's name when the file's won't do;
+ * a file's stamp written without an offset would read here as the
+ * browser's local time.
  */
 export function formatRunTime(timestamp: string): string {
   const date = new Date(timestamp);
@@ -355,14 +379,23 @@ function lead(value: string, first: boolean): string | RunCell {
 const SNIPPET_CHARS = 80;
 
 /**
- * Text as the CLI fits it into one table cell (`_snippet`): its whitespace
- * collapsed to single spaces, and when it is longer than `limit`, its first
- * `limit` − 1 characters and an ellipsis. Counted in code points, as Python
- * counts a string's length.
+ * A run of Python's whitespace: the characters `str.isspace()` accepts,
+ * which `str.split()` splits on. Not JavaScript's `\s`, which leaves out
+ * U+001C–U+001F and U+0085 and takes in U+FEFF.
+ */
+const PYTHON_SPACE =
+  /[\t-\r\x1c-\x20\x85\xa0\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}]+/u;
+
+/**
+ * Text as the CLI fits it into one table cell (`_snippet`): its whitespace,
+ * by Python's measure ({@link PYTHON_SPACE}), collapsed to single spaces
+ * and trimmed, and when it is longer than `limit`, its first `limit` − 1
+ * characters and an ellipsis. Counted in code points, as Python counts a
+ * string's length.
  */
 function snippet(value: string, limit = SNIPPET_CHARS): string {
   const collapsed = value
-    .split(/\s+/)
+    .split(PYTHON_SPACE)
     .filter((word) => word !== "")
     .join(" ");
   const characters = Array.from(collapsed);
@@ -381,20 +414,47 @@ function pythonList(values: unknown[]): string {
 }
 
 /**
- * One item of {@link pythonList}: a string as Python's `repr()` quotes it,
+ * What Python's `repr()` escapes by number: every character
+ * `str.isprintable()` rejects, which is Unicode's Other and Separator
+ * categories (a lone surrogate included), all but the ASCII space.
+ */
+const UNPRINTABLE = /[\p{C}\p{Z}]/u;
+
+/** What `repr()` escapes by name. */
+const NAMED_ESCAPES = new Map([
+  ["\t", "\\t"],
+  ["\n", "\\n"],
+  ["\r", "\\r"],
+]);
+
+/**
+ * One item of {@link pythonList}: a string as Python's `repr()` writes it,
  * in single quotes, or in double quotes when it holds a single quote and
- * no double one, with backslashes, line breaks, tabs and a clashing quote
- * escaped.
+ * no double one. A backslash and a clashing quote are escaped with a
+ * backslash, a tab and a line break by name, and every other character
+ * Python can't print ({@link UNPRINTABLE}) by its code point in lowercase
+ * hex: `\xhh` below U+0100, `\uhhhh` below U+10000, `\Uhhhhhhhh` above.
+ * So a golden fact that missed for a no-break space shows it, as the
+ * terminal does. Which characters are unassigned, and so escaped, follows
+ * the browser's Unicode, which can be newer than the CLI's Python: one
+ * assigned in between prints as itself here.
  */
 function pythonString(value: unknown): string {
   if (typeof value !== "string") return JSON.stringify(value) ?? String(value);
-  const escaped = value
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t");
-  if (value.includes("'") && !value.includes('"')) return `"${escaped}"`;
-  return `'${escaped.replace(/'/g, "\\'")}'`;
+  const quote = value.includes("'") && !value.includes('"') ? '"' : "'";
+  // Code point by code point: a lone surrogate is one, as in Python.
+  const escaped = Array.from(value, (char) => {
+    if (char === "\\" || char === quote) return `\\${char}`;
+    const named = NAMED_ESCAPES.get(char);
+    if (named !== undefined) return named;
+    if (char === " " || !UNPRINTABLE.test(char)) return char;
+    const code = char.codePointAt(0) ?? 0;
+    const hex = code.toString(16);
+    if (code < 0x100) return `\\x${hex.padStart(2, "0")}`;
+    if (code < 0x10000) return `\\u${hex.padStart(4, "0")}`;
+    return `\\U${hex.padStart(8, "0")}`;
+  });
+  return `${quote}${escaped.join("")}${quote}`;
 }
 
 /** One config of a run: its key in `configs`, and its fields. */
@@ -1301,9 +1361,29 @@ export interface ChartFacet {
   bars: ChartBar[];
 }
 
+/**
+ * Two runs compared, as the page has them: each as the run list has it,
+ * and the baseline's file (the selected run's file is the `doc` a
+ * comparison is built for). The listed runs name the two in the chart's
+ * legend and tooltips and in the line under the comparison's table, by the
+ * time the API lists for each (`EvalRun.timestamp`), so a run reads the
+ * same there as in its badge and the picker.
+ */
+export interface ComparedRuns {
+  /** The picked run, as listed. */
+  selected: EvalRun;
+  /** The run it is compared with, as listed. */
+  baseline: EvalRun;
+  /** The baseline run's file. */
+  baselineDoc: RunDocument;
+}
+
 /** What a comparison's chart says about its two runs. */
 export interface ChartComparison {
-  /** The baseline run, as the legend and the tooltips name it: `2026-12-02 21:54 (baseline)`. */
+  /**
+   * The baseline run, as the legend and the tooltips name it, by its
+   * listed save time: `2026-12-02 21:54 (baseline)`.
+   */
   baseline: string;
   /** The selected run, likewise: `2026-12-03 22:40 (selected)`. */
   selected: string;
@@ -1459,8 +1539,8 @@ function pairStatus({ selected, baseline }: ConfigPair): PairStatus {
 }
 
 /**
- * A run's failed-retrievals chart at `k`, from its file alone, or, given a
- * `baseline` run's file, the two runs side by side.
+ * A run's failed-retrievals chart at `k`, from its file alone, or, given
+ * the run it is compared with (`compared`), the two runs side by side.
  *
  * One facet per index group the run names (`indexes`), in file order, each
  * with its configs as bars in file order. Labels, groups and membership in
@@ -1475,7 +1555,9 @@ function pairStatus({ selected, baseline }: ConfigPair): PairStatus {
  * (only in the selected run) or `dropped` (only in the baseline). The value
  * axis spans both runs. k stays the selected run's: a baseline without
  * scores at that k draws no bars, and the chart says so
- * ({@link ChartComparison.baselineLacksK}).
+ * ({@link ChartComparison.baselineLacksK}). The legend and the tooltips
+ * name each run by the save time the run list gives it
+ * ({@link ComparedRuns}), never by its file's.
  *
  * Whether a run is charted at all is the API's `chartable`, never this
  * function's call: it draws whatever the files hold.
@@ -1483,8 +1565,9 @@ function pairStatus({ selected, baseline }: ConfigPair): PairStatus {
 export function chartModel(
   doc: RunDocument,
   k: number,
-  baseline?: RunDocument,
+  compared?: ComparedRuns,
 ): ChartModel {
+  const baseline = compared?.baselineDoc;
   const queries = finite(doc.n_queries);
   const chunks = finite(doc.chunks_ingested);
   const comparing = baseline !== undefined;
@@ -1521,12 +1604,12 @@ export function chartModel(
         ? chunks
         : same(chunks, finite(baseline.chunks_ingested)),
     comparison:
-      baseline === undefined
+      compared === undefined
         ? null
         : {
-            baseline: runLabel(baseline, "baseline"),
-            selected: runLabel(doc, "selected"),
-            baselineLacksK: !kValues(baseline).includes(k),
+            baseline: runLabel(compared.baseline, "baseline"),
+            selected: runLabel(compared.selected, "selected"),
+            baselineLacksK: !kValues(compared.baselineDoc).includes(k),
           },
   };
 }
@@ -1581,21 +1664,13 @@ function same(count: number | null, other: number | null): number | null {
   return count !== null && count === other ? count : null;
 }
 
-/** A run's save time as its file records it, as the page prints it; `null` when the file has none. */
-function savedAt(doc: RunDocument): string | null {
-  const timestamp = text(doc.timestamp);
-  return timestamp === null ? null : formatRunTime(timestamp);
-}
-
 /**
- * A compared run as the chart's legend and tooltips name it: its save time,
- * then its part in the comparison (`2026-12-02 21:54 (baseline)`), or its
- * part alone when the file has no time.
+ * A compared run as the chart's legend and tooltips name it: its save time
+ * as the run list has it, then its part in the comparison
+ * (`2026-12-02 21:54 (baseline)`).
  */
-function runLabel(doc: RunDocument, part: "baseline" | "selected"): string {
-  const at = savedAt(doc);
-  if (at !== null) return `${at} (${part})`;
-  return part === "baseline" ? "Baseline" : "Selected";
+function runLabel(run: EvalRun, part: "baseline" | "selected"): string {
+  return `${formatRunTime(run.timestamp)} (${part})`;
 }
 
 /**
@@ -1731,23 +1806,31 @@ export function barSummary(bar: ChartBar): string {
  * says it; `null` for a run it charts: one the API calls `chartable`, with
  * k values to draw at.
  *
- * A matrix or cookbook run the page shows as its configs table without a
- * chart was saved before the strategy table. For any other run, the notice
- * also says what the tables below are, from the same {@link cliTables}
- * that {@link runTables} draws them by: the CLI's tables for a kind the
- * page rebuilds them for, and the file's top-level fields for a kind it
- * has never seen. The sentence therefore changes with the tables, and
- * needs no edit of its own.
+ * A matrix or cookbook run whose file records no k values has no recall@k
+ * to draw. The API never calls one `chartable` (its `is_chartable` reads k
+ * values as {@link kValues} does), but a run it listed as chartable gets
+ * the same notice should its file, when opened, record none: one edited
+ * by hand between the two reads. A matrix or cookbook run the page shows
+ * as its configs table without a chart was saved before the strategy
+ * table. Any other run's notice says its kind has no chart. That one and
+ * the k values' also say what the tables below are, from the same
+ * {@link cliTables} that {@link runTables} draws them by: the CLI's tables
+ * for a kind the page rebuilds them for, and the file's top-level fields
+ * for a kind it has never seen or a file they can't be built from, such as
+ * a matrix or cookbook run with no k values. The sentence therefore
+ * changes with the tables, and needs no edit of its own.
  */
 export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
-  if (run.chartable) {
-    return kValues(doc).length > 0
-      ? null
-      : {
-          lead: "No chart for this run.",
-          body: "Its file records no k values, so there is no recall@k to draw.",
-        };
+  if (
+    kValues(doc).length === 0 &&
+    (run.chartable || SCORED_KINDS.has(doc.kind))
+  ) {
+    return {
+      lead: "No chart for this run.",
+      body: `Its file records no k values, so there is no recall@k to draw. ${shownTables(doc)}`,
+    };
   }
+  if (run.chartable) return null;
   if (SCORED_KINDS.has(doc.kind) && configsTable(doc) !== null) {
     return {
       lead: "No chart for this run.",
@@ -1756,11 +1839,15 @@ export function chartNotice(run: EvalRun, doc: RunDocument): Notice | null {
   }
   return {
     lead: `${runTag(run)} runs have no chart.`,
-    body:
-      cliTables(doc) === null
-        ? "Showing this run's top-level fields."
-        : "Showing the tables the CLI prints for this kind.",
+    body: shownTables(doc),
   };
+}
+
+/** What a notice says the tables under it are: whichever {@link runTables} draws. */
+function shownTables(doc: RunDocument): string {
+  return cliTables(doc) === null
+    ? "Showing this run's top-level fields."
+    : "Showing the tables the CLI prints for this kind.";
 }
 
 // ── Two runs, compared ────────────────────────────────────────────────────
@@ -1808,6 +1895,20 @@ export function keptCompare(
   const run = runs.find((entry) => entry.name === next);
   if (run === undefined) return null;
   return pickCompare(runs, run, compare)?.name ?? null;
+}
+
+/**
+ * Whether picking `name` to compare with (`null` for none) moves the page:
+ * whether it is not the run `?compare=` names. Weighed against the URL,
+ * not against the comparison shown: a `?compare=` that names no candidate
+ * is ignored ({@link pickCompare}), so "None" shows, and picking it clears
+ * the stale name.
+ */
+export function changesCompare(
+  requested: EvalsParams,
+  name: string | null,
+): boolean {
+  return name !== requested.compare;
 }
 
 /** One choice of the "Compare with" select: a run's name, or `null` for no comparison. */
@@ -1870,8 +1971,9 @@ const SCORES = ["recall", "pass"] as const;
 
 /**
  * Two runs' scores at `k`, side by side: recall@k and pass@k for each
- * config in the baseline, in the selected run (`doc`), and the Δ between
- * them. A comparison's table, the chart's twin, in place of the run's own.
+ * config in the baseline (`compared`), in the selected run (`doc`), and
+ * the Δ between them. A comparison's table, the chart's twin, in place of
+ * the run's own.
  *
  * Rows pair by config key in the comparison chart's order, each index group
  * a heading over its configs, and configs that name no listed group follow
@@ -1883,14 +1985,15 @@ const SCORES = ["recall", "pass"] as const;
  * are dim, as in the run's own table.
  *
  * The title stays short (`Recall and pass@20, side by side`), so it fits a
- * phone's width; the line under the table names the two runs by their save
- * times, as the chart's legend does.
+ * phone's width; the line under the table names the two runs by the save
+ * times the run list gives them, as the chart's legend does.
  */
 export function compareTable(
   doc: RunDocument,
-  baseline: RunDocument,
+  compared: ComparedRuns,
   k: number,
 ): RunTable {
+  const baseline = compared.baselineDoc;
   const { groups, loose } = pairConfigs(doc, baseline);
   const rows: RunRow[] = [];
   for (const group of groups) {
@@ -1901,7 +2004,7 @@ export function compareTable(
   for (const pair of loose) rows.push(compareRow(pair, k, false));
 
   const notes = [
-    `${comparedRuns(doc, baseline)}Rows pair the two runs by config key. Δ is selected − baseline, so up is better.`,
+    `${comparedTimes(compared)}Rows pair the two runs by config key. Δ is selected − baseline, so up is better.`,
   ];
   if (!kValues(baseline).includes(k)) {
     notes.push(
@@ -1928,17 +2031,18 @@ export function compareTable(
  * {@link compareTable}, with the lines the CLI prints under the run's own
  * configs table after the comparison's own line, then the tables that
  * follow it, so a matrix run's chunker sweep stays under the comparison.
- * Both are the selected run's: the baseline adds only its scores.
+ * Both are the selected run's: the baseline (`compared`) adds only its
+ * scores, and its name in the comparison's own line.
  */
 export function comparisonTables(
   doc: RunDocument,
-  baseline: RunDocument,
+  compared: ComparedRuns,
   k: number,
 ): RunTable[] {
-  const compared = compareTable(doc, baseline, k);
+  const table = compareTable(doc, compared, k);
   const after = afterConfigs(doc);
   return [
-    { ...compared, notes: [...compared.notes, ...after.notes] },
+    { ...table, notes: [...table.notes, ...after.notes] },
     ...after.tables,
   ];
 }
@@ -1984,13 +2088,9 @@ function deltaCell(
 
 /**
  * Which two runs a comparison's table sets side by side, as the line under
- * it opens: `Baseline 2026-12-02 21:54 → selected 2026-12-03 22:40. `, or
- * nothing when either file has no save time to name it by.
+ * it opens: `Baseline 2026-12-02 21:54 → selected 2026-12-03 22:40. `, by
+ * the save times the run list gives them, as the chart's legend names them.
  */
-function comparedRuns(doc: RunDocument, baseline: RunDocument): string {
-  const before = savedAt(baseline);
-  const after = savedAt(doc);
-  return before === null || after === null
-    ? ""
-    : `Baseline ${before} → selected ${after}. `;
+function comparedTimes({ selected, baseline }: ComparedRuns): string {
+  return `Baseline ${formatRunTime(baseline.timestamp)} → selected ${formatRunTime(selected.timestamp)}. `;
 }
