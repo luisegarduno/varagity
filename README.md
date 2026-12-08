@@ -142,7 +142,8 @@ uv run --group eval main.py eval phoenix   # a saved run into the optional Phoen
 Every eval saves its run in `data/eval/results/`, and the web app's `/evals`
 page opens each one as the tables the CLI printed for it, charting and
 comparing the matrix and cookbook runs. For the per-question view, the
-optional Phoenix profile (`docker compose --profile phoenix up -d`, then
+optional Phoenix profile
+(`docker compose --profile phoenix up -d --wait phoenix`, then
 [http://localhost:6006](http://localhost:6006)) takes a charted run through
 `eval phoenix`, which re-runs nothing — see the
 [runbook](golden-docs/runbook.md#the-phoenix-viewer-eval-phoenix).

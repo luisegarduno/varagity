@@ -5,8 +5,10 @@ Phoenix is never contacted. :class:`FakePhoenix` stands in for
 experiments, each run's output and scores) and records every call, so a
 refusal can be shown to come before any. It runs an experiment as the real
 client does: the task is bound by its parameter's name, what Phoenix stores
-is JSON, and the evaluators are wrapped and scored by the client's own
-``create_evaluator``.
+is JSON, the evaluators are wrapped and scored by the client's own
+``create_evaluator``, and each score comes back as the client's own
+``ExperimentEvaluationRun`` — one Phoenix refused to store included, with
+no error and only its placeholder id to tell it apart.
 
 The runs under import are measured, not hand-written: each config's scores
 and ranks come from :func:`~varagity.eval.evaluate.measure_retriever` over
@@ -15,6 +17,7 @@ scripted ranked lists, as the matrix and cookbook runners write them. So
 against the eval's own scoring, not against itself.
 """
 
+import functools
 import inspect
 import itertools
 import json
@@ -22,24 +25,40 @@ import random
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
+import respx
+from phoenix.client import Client
 from phoenix.client.experiments import create_evaluator
 from phoenix.client.resources.datasets import DatasetUploadError
+from phoenix.client.resources.experiments.types import DRY_RUN, ExperimentEvaluationRun
 
 from tests.unit.test_cli_eval import chat_doc, graph_doc, matrix_doc, ocr_doc
-from tests.unit.test_eval_runs import write_run
+from tests.unit.test_eval_runs import (
+    LOOPS,
+    NO_CHART_K,
+    OUT_OF_RANGE_TIMESTAMPS,
+    UNHASHABLE_KINDS,
+    UNSENDABLE_CHARTED_RUNS,
+    with_k_values,
+    write_loops,
+    write_run,
+)
+from varagity.cli import app as cli_app
+from varagity.debug.show import console
 from varagity.eval.datasets import ResolvedGoldenEntry
 from varagity.eval.evaluate import K_VALUES, measure_retriever, pass_at_k, recall_at_k
 from varagity.eval.phoenix import (
     DEFAULT_URL,
     PhoenixImport,
     PhoenixImportError,
+    _shortfall,
     import_order,
     import_run,
     question_scores,
@@ -152,7 +171,21 @@ class FakeExperiment:
     description: str | None
     metadata: dict[str, Any]
     outputs: list[Any] = field(default_factory=list)
-    scores: dict[str, list[float]] = field(default_factory=dict)
+    evaluations: list[ExperimentEvaluationRun] = field(default_factory=list)
+
+    @property
+    def scores(self) -> dict[str, list[float]]:
+        """The stored scores by evaluator name, in the order they were stored."""
+        by_name: dict[str, list[float]] = {}
+        for evaluation in self.evaluations:
+            assert isinstance(evaluation.result, dict)
+            by_name.setdefault(evaluation.name, []).append(evaluation.result["score"])
+        return by_name
+
+
+# When the fake's evaluation runs started and ended: only the client's
+# dataclass needs them.
+_NOW = datetime(2026, 12, 3, 22, 40, 4, tzinfo=UTC)
 
 
 class FakePhoenix:
@@ -161,10 +194,18 @@ class FakePhoenix:
     ``calls`` records every call, in order, by name (and the dataset or
     experiment it is about). ``fail`` maps a call's name to the error it
     raises; ``fail_on_experiment`` raises only from the N-th
-    ``run_experiment`` (1-based). ``drop_runs`` and ``drop_scores`` have
-    every experiment come back missing that many task runs, or scores, as
-    the client returns what it got after a Ctrl-C or a request it could not
-    finish.
+    ``run_experiment`` (1-based). ``returned`` keeps what each
+    ``run_experiment`` returned.
+
+    The rest lose part of every experiment, the ways the real client can.
+    With ``drop_runs`` or ``drop_scores``, that many task runs, or scores,
+    are never made (a Ctrl-C, or a request the client could not finish):
+    Phoenix doesn't have them, and ``run_experiment`` doesn't return them.
+    ``refuse_scores`` has Phoenix refuse that many scores (an HTTP error on
+    their ``POST v1/experiment_evaluations``): the client logs it and
+    returns them anyway, with no error and the placeholder ``DRY_RUN_…`` id
+    they were made with, but ``get_experiment`` (a read of what Phoenix
+    stored) leaves them out.
     """
 
     def __init__(self) -> None:
@@ -175,10 +216,13 @@ class FakePhoenix:
         self.fail_on_experiment: tuple[int, BaseException] | None = None
         self.drop_runs = 0
         self.drop_scores = 0
+        self.refuse_scores = 0
+        self.returned: list[dict[str, Any]] = []
         self._ids = itertools.count()
         self.datasets = SimpleNamespace(list=self._list_datasets, create_dataset=self._create)
         self.experiments = SimpleNamespace(
             run_experiment=self._run_experiment,
+            get_experiment=self._get_experiment,
             list=self._list_experiments,
             delete=self._delete,
             get_dataset_experiments_url=self._url,
@@ -256,24 +300,51 @@ class FakePhoenix:
         )
         self.experiments_by_id[experiment.id] = experiment
         wrapped = [create_evaluator(name=name)(evaluate) for name, evaluate in evaluators.items()]
-        evaluation_runs: list[SimpleNamespace] = []
+        evaluation_runs: list[ExperimentEvaluationRun] = []
         examples = dataset.examples[: len(dataset.examples) - self.drop_runs]
-        for example in examples:
+        made = len(examples) * len(wrapped) - self.drop_scores
+        for position, example in enumerate(examples):
             output = _stored(_bind_task(task, example))
             experiment.outputs.append(output)
             for evaluator in wrapped:
+                if len(evaluation_runs) == made:
+                    break
                 result = evaluator.evaluate(
                     output=output,
                     expected=example["output"],
                     input=example["input"],
                     metadata=example["metadata"],
                 )
-                experiment.scores.setdefault(evaluator.name, []).append(result["score"])
-                evaluation_runs.append(SimpleNamespace(name=evaluator.name, error=None))
-        return {
+                evaluation = ExperimentEvaluationRun(
+                    experiment_run_id=f"{experiment.id}/run-{position}",
+                    start_time=_NOW,
+                    end_time=_NOW,
+                    name=evaluator.name,
+                    annotator_kind=evaluator.kind,
+                    result=result,
+                )
+                if len(evaluation_runs) >= self.refuse_scores:
+                    # Stored: Phoenix's id replaces the placeholder.
+                    evaluation = replace(evaluation, id=f"ExperimentEvaluation:{next(self._ids)}")
+                    experiment.evaluations.append(evaluation)
+                evaluation_runs.append(evaluation)
+        returned = {
             "experiment_id": experiment.id,
             "task_runs": [{"output": output, "error": None} for output in experiment.outputs],
-            "evaluation_runs": evaluation_runs[: len(evaluation_runs) - self.drop_scores],
+            "evaluation_runs": evaluation_runs,
+        }
+        self.returned.append(returned)
+        return returned
+
+    def _get_experiment(self, *, experiment_id: str) -> dict[str, Any]:
+        """Read an experiment back from Phoenix: only the runs and scores it stored."""
+        self._call("experiments.get_experiment", experiment_id)
+        experiment = self.experiments_by_id[experiment_id]
+        return {
+            "experiment_id": experiment.id,
+            "dataset_id": experiment.dataset_id,
+            "task_runs": [{"output": output, "error": None} for output in experiment.outputs],
+            "evaluation_runs": list(experiment.evaluations),
         }
 
     def _list_experiments(self, *, dataset_id: str) -> list[dict[str, Any]]:
@@ -516,6 +587,71 @@ class TestImport:
         assert imported.run == COOKBOOK_RUN
         assert list(phoenix.datasets_by_name) == [COOKBOOK_RUN]
 
+    @pytest.mark.parametrize("kind", UNHASHABLE_KINDS)
+    def test_without_a_name_a_newer_run_whose_kind_is_no_string_is_passed_over(
+        self, tmp_path: Path, phoenix: FakePhoenix, kind: Any
+    ) -> None:
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        odd = {**measured_run(cookbook=False), "kind": kind}
+        write_run(tmp_path, "20261204T000000Z-matrix", odd)
+        imported = _import(tmp_path, phoenix, None)
+        assert imported.run == COOKBOOK_RUN
+        assert list(phoenix.datasets_by_name) == [COOKBOOK_RUN]
+
+    @pytest.mark.parametrize("document", UNSENDABLE_CHARTED_RUNS)
+    def test_without_a_name_a_newer_charted_run_the_api_cant_send_is_passed_over(
+        self, tmp_path: Path, phoenix: FakePhoenix, document: dict[str, Any]
+    ) -> None:
+        """It would chart, but it won't open, so it lists as unreadable rather than as charted."""
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        write_run(tmp_path, "20261204T000000Z-cookbook", document)
+        imported = _import(tmp_path, phoenix, None)
+        assert imported.run == COOKBOOK_RUN
+        assert list(phoenix.datasets_by_name) == [COOKBOOK_RUN]
+
+    @pytest.mark.parametrize("k_values", NO_CHART_K)
+    def test_without_a_name_a_newer_run_with_no_k_to_chart_is_passed_over(
+        self, tmp_path: Path, phoenix: FakePhoenix, k_values: Any
+    ) -> None:
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        write_run(tmp_path, "20261204T000000Z-cookbook", with_k_values(measured_run(), k_values))
+        imported = _import(tmp_path, phoenix, None)
+        assert imported.run == COOKBOOK_RUN
+        assert list(phoenix.datasets_by_name) == [COOKBOOK_RUN]
+
+    def test_without_a_name_a_newer_symlink_loop_is_passed_over(
+        self, tmp_path: Path, phoenix: FakePhoenix
+    ) -> None:
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        write_loops(tmp_path)
+        imported = _import(tmp_path, phoenix, None)
+        assert imported.run == COOKBOOK_RUN
+        assert list(phoenix.datasets_by_name) == [COOKBOOK_RUN]
+
+    @pytest.mark.parametrize("timestamp", OUT_OF_RANGE_TIMESTAMPS)
+    def test_without_a_name_a_newer_run_whose_timestamp_has_no_moment_in_utc_is_passed_over(
+        self, tmp_path: Path, phoenix: FakePhoenix, timestamp: str
+    ) -> None:
+        """Finding the newest charted run reads every run's timestamp, a chat run's too."""
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        write_run(tmp_path, "20261205T101010Z-chat", {**chat_doc(), "timestamp": timestamp})
+        imported = _import(tmp_path, phoenix, None)
+        assert imported.run == COOKBOOK_RUN
+        assert list(phoenix.datasets_by_name) == [COOKBOOK_RUN]
+
+    @pytest.mark.parametrize("timestamp", OUT_OF_RANGE_TIMESTAMPS)
+    def test_a_run_whose_timestamp_has_no_moment_in_utc_imports(
+        self, tmp_path: Path, phoenix: FakePhoenix, timestamp: str
+    ) -> None:
+        """Phoenix is sent no time of the run's, so an unreadable one refuses nothing."""
+        document = {**measured_run(), "timestamp": timestamp}
+        write_run(tmp_path, COOKBOOK_RUN, document)
+        imported = _import(tmp_path, phoenix)
+        assert imported.run == COOKBOOK_RUN
+        assert imported.examples == _QUESTIONS
+        assert list(imported.experiments) == import_order(document)
+        assert [e.name for e in phoenix.experiments_of(COOKBOOK_RUN)] == import_order(document)
+
     def test_connects_to_the_url_it_is_given(
         self, tmp_path: Path, phoenix: FakePhoenix, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -606,6 +742,17 @@ class TestRefusedBeforeAnyCall:
             _import(tmp_path, phoenix, name)
         assert phoenix.calls == []
 
+    @pytest.mark.parametrize("kind", UNHASHABLE_KINDS)
+    def test_a_run_whose_kind_is_no_string(
+        self, tmp_path: Path, phoenix: FakePhoenix, kind: Any
+    ) -> None:
+        """Refused like any other kind, naming the value it holds."""
+        write_run(tmp_path, MATRIX_RUN, {**measured_run(cookbook=False), "kind": kind})
+        with pytest.raises(PhoenixImportError) as refused:
+            _import(tmp_path, phoenix, MATRIX_RUN)
+        assert f"{MATRIX_RUN} can't be imported: its kind is {kind!r}, " in str(refused.value)
+        assert phoenix.calls == []
+
     def test_a_run_from_before_the_strategy_table(
         self, tmp_path: Path, phoenix: FakePhoenix
     ) -> None:
@@ -614,6 +761,19 @@ class TestRefusedBeforeAnyCall:
         write_run(tmp_path, MATRIX_RUN, document)
         with pytest.raises(PhoenixImportError, match="before the strategy table"):
             _import(tmp_path, phoenix, MATRIX_RUN)
+        assert phoenix.calls == []
+
+    @pytest.mark.parametrize("k_values", NO_CHART_K)
+    def test_a_run_with_no_k_to_chart(
+        self, tmp_path: Path, phoenix: FakePhoenix, k_values: Any
+    ) -> None:
+        """Named for its k values: its configs carry the strategy table's labels and groups."""
+        write_run(tmp_path, COOKBOOK_RUN, with_k_values(measured_run(), k_values))
+        with pytest.raises(PhoenixImportError) as refused:
+            _import(tmp_path, phoenix)
+        assert str(refused.value) == (
+            f"{COOKBOOK_RUN} can't be imported: its k_values hold no k that /evals can chart at"
+        )
         assert phoenix.calls == []
 
     def test_a_charted_run_without_per_question_ranks(
@@ -650,8 +810,9 @@ class TestRefusedBeforeAnyCall:
             ),
             (lambda d: d["per_query"].__setitem__(7, "q"), "question 7 is not an object"),
             (lambda d: d.update(per_query=[]), r"saved no per-question ranks"),
-            (lambda d: d.update(k_values=[]), "k_values are not a list of positive integers"),
+            (lambda d: d.update(k_values=[]), "k_values hold no k that /evals can chart at"),
             (lambda d: d.update(k_values=[5, True]), "k_values are not a list of positive"),
+            (lambda d: d.update(k_values=[20, 0]), "k_values are not a list of positive"),
         ],
     )
     def test_a_question_the_run_did_not_save_whole(
@@ -676,6 +837,15 @@ class TestRefusedBeforeAnyCall:
             _import(tmp_path, phoenix, "../secrets")
         assert phoenix.calls == []
 
+    @pytest.mark.parametrize("name", sorted(LOOPS))
+    def test_a_symlink_loop(self, tmp_path: Path, phoenix: FakePhoenix, name: str) -> None:
+        """Refused in one line, not a traceback: a link that never reaches a file is no run."""
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        write_loops(tmp_path)
+        with pytest.raises(PhoenixImportError, match=f"no eval run named '{name}'"):
+            _import(tmp_path, phoenix, name)
+        assert phoenix.calls == []
+
     def test_a_run_that_cannot_be_read(self, tmp_path: Path, phoenix: FakePhoenix) -> None:
         (tmp_path / f"{COOKBOOK_RUN}.json").write_text('{"kind": "cookbook_retr', encoding="utf-8")
         with pytest.raises(PhoenixImportError, match="can't be read"):
@@ -692,31 +862,133 @@ class TestRefusedBeforeAnyCall:
 # ── Phoenix failing ──────────────────────────────────────────────────────
 
 _REQUEST = httpx.Request("GET", f"{DEFAULT_URL}/v1/datasets")
+# One of Phoenix's pages, and the listing under it: Phoenix answers it with
+# the app's HTML.
+_PAGE = f"{DEFAULT_URL}/datasets"
+_HTML = "<!DOCTYPE html><html><head><title>Phoenix</title></head><body></body></html>"
+
+
+def _not_json() -> json.JSONDecodeError:
+    """What the client raises reading an answer that isn't JSON, such as ``_HTML``."""
+    return json.JSONDecodeError("Expecting value", _HTML, 0)
+
+
+def _stopped_partway(error: object) -> str:
+    """The message of an import of the cookbook run that stopped partway over ``error``."""
+    return (
+        f"the import of {COOKBOOK_RUN} into Phoenix at {DEFAULT_URL} stopped partway "
+        f"({error}): run it again with --replace"
+    )
+
+
+# Addresses that can't be Phoenix's, each with the reason its refusal gives:
+# httpx's own for one it can't parse, else what the address lacks.
+_MALFORMED_URLS = {
+    "bad-port": ("http://localhost:abc", "Invalid port: 'abc'"),
+    "unclosed-bracket": ("http://[fd00::1", "Invalid port: ':1'"),
+    "no-scheme": ("localhost:6006", "it doesn't start with http:// or https://"),
+    "other-scheme": ("ftp://localhost:6006", "it doesn't start with http:// or https://"),
+    "no-host": ("http://", "it names no host"),
+}
+
+
+def _not_an_address(url: str, reason: str) -> str:
+    """The message refusing ``url`` as Phoenix's address, for ``reason``."""
+    return (
+        f"{url} is not a valid address ({reason}): name Phoenix's root address with --url "
+        f"(e.g. {DEFAULT_URL})"
+    )
+
+
+# One address for every status: which advice a refused listing gets follows
+# its status alone.
+_ADDRESS = "http://phoenix:6006"
+_KEY_ADVICE = (
+    "the compose profile runs it with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
+)
+_ROOT_ADVICE = f"name Phoenix's root address with --url (e.g. {DEFAULT_URL})"
 
 
 class TestPhoenixFailing:
     def test_a_phoenix_that_is_not_answering_says_how_to_start_it(
         self, tmp_path: Path, phoenix: FakePhoenix
     ) -> None:
+        """Phoenix alone, not the GPU stack beside it, and back once it answers."""
         phoenix.fail["datasets.list"] = httpx.ConnectError("[Errno 111] Connection refused")
         write_run(tmp_path, COOKBOOK_RUN, measured_run())
         with pytest.raises(PhoenixImportError) as refused:
             _import(tmp_path, phoenix)
         message = str(refused.value)
         assert f"isn't answering at {DEFAULT_URL}" in message
-        assert "docker compose --profile phoenix up -d" in message
+        assert "`docker compose --profile phoenix up -d --wait phoenix`" in message
         assert "--url" in message
 
-    def test_a_phoenix_that_wants_a_login_names_the_key(
+    @pytest.mark.parametrize(
+        ("status", "message"),
+        [
+            (401, f"Phoenix at {_ADDRESS} refused the request (401 Unauthorized): {_KEY_ADVICE}"),
+            (403, f"Phoenix at {_ADDRESS} refused the request (403 Forbidden): {_KEY_ADVICE}"),
+            (404, f"{_ADDRESS} doesn't answer as Phoenix's API (404 Not Found): {_ROOT_ADVICE}"),
+            (302, f"{_ADDRESS} doesn't answer as Phoenix's API (302 Found): {_ROOT_ADVICE}"),
+            (500, f"Phoenix at {_ADDRESS} couldn't list its datasets (500 Internal Server Error)"),
+        ],
+        ids=["401", "403", "404", "302", "500"],
+    )
+    @respx.mock
+    def test_a_refused_listing_gets_the_advice_its_status_calls_for(
+        self, tmp_path: Path, status: int, message: str
+    ) -> None:
+        """★ Only a 401 or a 403 is about a login.
+
+        The listing is an import's first request, so it is where a wrong
+        address shows: a 404 (Varagity's own API answers it so) or a
+        redirect, which the client doesn't follow, is not Phoenix's API. Any
+        other status, a Phoenix failing, gets no advice that could mislead.
+        Through the real client, which raises the same error for all five.
+        """
+        headers = {"location": "/login"} if 300 <= status < 400 else None
+        respx.get(f"{_ADDRESS}/v1/datasets").respond(status, headers=headers)
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        with pytest.raises(PhoenixImportError) as refused:
+            import_run(COOKBOOK_RUN, base_url=_ADDRESS, results_dir=tmp_path)
+        assert str(refused.value) == message
+        assert respx.calls.call_count == 1  # the listing alone: nothing to --replace
+
+    def test_an_address_that_is_not_phoenixs_api_names_the_root_to_use(
         self, tmp_path: Path, phoenix: FakePhoenix
     ) -> None:
-        response = httpx.Response(401, request=_REQUEST)
-        phoenix.fail["datasets.list"] = httpx.HTTPStatusError(
-            "unauthorized", request=_REQUEST, response=response
-        )
+        """A page of Phoenix answers the listing with itself: HTML, not JSON."""
+        phoenix.fail["datasets.list"] = _not_json()
         write_run(tmp_path, COOKBOOK_RUN, measured_run())
-        with pytest.raises(PhoenixImportError, match=r"401 Unauthorized.*PHOENIX_API_KEY"):
-            _import(tmp_path, phoenix)
+        with pytest.raises(PhoenixImportError) as refused:
+            _import(tmp_path, phoenix, base_url=_PAGE)
+        assert str(refused.value) == (
+            f"{_PAGE} doesn't answer as Phoenix's API (it didn't return JSON): "
+            f"name Phoenix's root address with --url (e.g. {DEFAULT_URL})"
+        )
+        assert phoenix.calls == [("datasets.list", "")]  # nothing to --replace
+
+    @pytest.mark.parametrize(
+        ("url", "reason"), list(_MALFORMED_URLS.values()), ids=list(_MALFORMED_URLS)
+    )
+    @respx.mock
+    def test_an_address_that_is_not_one_is_refused_before_any_request(
+        self, tmp_path: Path, url: str, reason: str
+    ) -> None:
+        """★ Not a traceback, and not "start Phoenix": the address is what's wrong.
+
+        Through the real client, with no route to answer a request. httpx
+        refuses an address it can't parse as it builds the client, with an
+        ``InvalidURL`` that is no ``HTTPError``. It builds one for the rest,
+        whose first request then fails as a transport error, like a Phoenix
+        that is down: there is no protocol to send it with (``localhost:6006``
+        reads as the scheme ``localhost``), or no host to look up.
+        """
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        with pytest.raises(PhoenixImportError) as refused:
+            import_run(COOKBOOK_RUN, base_url=url, results_dir=tmp_path)
+        assert str(refused.value) == _not_an_address(url, reason)
+        assert not respx.calls
 
     @pytest.mark.parametrize(
         "error",
@@ -737,14 +1009,49 @@ class TestPhoenixFailing:
             _import(tmp_path, phoenix)
         assert "experiments.run_experiment" not in [name for name, _ in phoenix.calls]
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            httpx.RemoteProtocolError("server disconnected"),
+            # The client's own, for a 500 on its evaluation's fetch of the dataset.
+            ValueError("Failed to fetch dataset for experiment: RXhwZXJpbWVudDoz"),
+        ],
+        ids=["http", "dataset-fetch"],
+    )
     def test_a_failure_mid_way_stops_at_that_experiment(
-        self, tmp_path: Path, phoenix: FakePhoenix
+        self, tmp_path: Path, phoenix: FakePhoenix, error: Exception
     ) -> None:
-        phoenix.fail_on_experiment = (3, httpx.RemoteProtocolError("server disconnected"))
+        phoenix.fail_on_experiment = (3, error)
         write_run(tmp_path, COOKBOOK_RUN, measured_run())
-        with pytest.raises(PhoenixImportError, match="server disconnected.*--replace"):
+        with pytest.raises(PhoenixImportError) as stopped:
             _import(tmp_path, phoenix)
+        assert str(stopped.value) == _stopped_partway(error)
         assert len(phoenix.experiments_of(COOKBOOK_RUN)) == 2
+
+    @pytest.mark.parametrize(
+        ("call", "error"),
+        [
+            ("experiments.list", _not_json()),
+            ("experiments.delete", ValueError("Experiment not found: RXhwZXJpbWVudDox")),
+            ("datasets.create_dataset", _not_json()),
+            ("experiments.get_experiment", ValueError("Experiment not found: RXhwZXJpbWVudDo5")),
+        ],
+        ids=["list-old-experiments", "delete-old-experiment", "upload", "read-back"],
+    )
+    def test_a_value_error_from_the_client_stops_the_import_and_says_to_replace(
+        self, tmp_path: Path, phoenix: FakePhoenix, call: str, error: ValueError
+    ) -> None:
+        """The client's ValueErrors: a 404 it names, or an answer that isn't JSON.
+
+        Imported again with ``replace``, so the old experiments are listed
+        and deleted first: a failure there leaves the dataset short of some.
+        """
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        _import(tmp_path, phoenix)
+        phoenix.fail[call] = error
+        with pytest.raises(PhoenixImportError) as stopped:
+            _import(tmp_path, phoenix, replace=True)
+        assert str(stopped.value) == _stopped_partway(error)
 
     def test_an_experiment_missing_runs_is_not_a_success(
         self, tmp_path: Path, phoenix: FakePhoenix
@@ -775,6 +1082,174 @@ class TestPhoenixFailing:
         ):
             _import(tmp_path, phoenix)
         assert len(phoenix.experiments_of(COOKBOOK_RUN)) == 1
+
+    def test_a_score_phoenix_refused_is_not_a_success(
+        self, tmp_path: Path, phoenix: FakePhoenix
+    ) -> None:
+        """★ Only Phoenix's own copy shows a score it refused to store.
+
+        The client logs the refusal and returns that score like the rest: no
+        error, only a placeholder id. Phoenix's mean for the config would be
+        over one question fewer than the file's.
+        """
+        phoenix.refuse_scores = 1
+        document = measured_run()
+        write_run(tmp_path, COOKBOOK_RUN, document)
+        first = import_order(document)[0]
+        scores = _QUESTIONS * 2 * len(K_VALUES)  # recall@k and pass@k per question
+        with pytest.raises(
+            PhoenixImportError, match=f"{first} has {scores - 1} of its {scores} scores"
+        ):
+            _import(tmp_path, phoenix)
+        (returned,) = phoenix.returned
+        evaluations = returned["evaluation_runs"]
+        assert len(evaluations) == scores
+        assert all(evaluation.error is None for evaluation in evaluations)
+        assert sum(evaluation.id.startswith(DRY_RUN) for evaluation in evaluations) == 1
+        assert len(phoenix.experiments_of(COOKBOOK_RUN)) == 1
+
+    def test_a_refused_score_ends_the_cli_with_one_line_and_exit_1(
+        self, tmp_path: Path, phoenix: FakePhoenix, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not ``Imported … 8 experiments`` and exit 0, over a copy one score short."""
+        phoenix.refuse_scores = 1
+        document = measured_run()
+        write_run(tmp_path, COOKBOOK_RUN, document)
+        importer = functools.partial(import_run, results_dir=tmp_path, client=phoenix)
+        monkeypatch.setattr(cli_app, "import_run", importer)
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix", COOKBOOK_RUN]) == 1
+        (line,) = capture.get().splitlines()
+        assert line.startswith(f"Not importing: the import of {COOKBOOK_RUN} into Phoenix")
+        scores = _QUESTIONS * 2 * len(K_VALUES)
+        assert f"({import_order(document)[0]} has {scores - 1} of its {scores} scores)" in line
+        assert line.endswith("run it again with --replace")
+
+    @respx.mock
+    def test_a_page_as_the_address_ends_the_cli_with_one_line_and_exit_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """★ ``--url`` at a page of Phoenix, through the real client: not a traceback.
+
+        As Phoenix 22.1 does, the page answers the dataset listing with 200
+        and itself, and the client fails to read that as JSON.
+        """
+        respx.get(f"{_PAGE}/v1/datasets").respond(200, html=_HTML)
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        monkeypatch.setattr(
+            cli_app, "import_run", functools.partial(import_run, results_dir=tmp_path)
+        )
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix", COOKBOOK_RUN, "--url", _PAGE]) == 1
+        (line,) = capture.get().splitlines()
+        assert line == (
+            f"Not importing: {_PAGE} doesn't answer as Phoenix's API (it didn't return JSON): "
+            f"name Phoenix's root address with --url (e.g. {DEFAULT_URL})"
+        )
+
+    @pytest.mark.parametrize(
+        ("url", "reason"),
+        [_MALFORMED_URLS["bad-port"], _MALFORMED_URLS["unclosed-bracket"]],
+        ids=["bad-port", "unclosed-bracket"],
+    )
+    @respx.mock
+    def test_a_malformed_url_ends_the_cli_with_one_line_and_exit_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, reason: str
+    ) -> None:
+        """★ ``--url`` httpx can't parse, through the real client: not a traceback.
+
+        httpx refuses such an address as it builds the client, with an
+        ``InvalidURL`` that is no ``HTTPError``.
+        """
+        write_run(tmp_path, COOKBOOK_RUN, measured_run())
+        monkeypatch.setattr(
+            cli_app, "import_run", functools.partial(import_run, results_dir=tmp_path)
+        )
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix", COOKBOOK_RUN, "--url", url]) == 1
+        (line,) = capture.get().splitlines()
+        assert line == f"Not importing: {_not_an_address(url, reason)}"
+
+
+# ── the read-back, through the real client ───────────────────────────────
+
+_EXPERIMENT_ID = "RXhwZXJpbWVudDox"
+_EXPERIMENT_URL = f"{DEFAULT_URL}/v1/experiments/{_EXPERIMENT_ID}"
+_AT = _NOW.isoformat()
+# Two questions' scores, each (question, evaluator, score): a zero is a score too.
+_SCORES = [(0, "recall@20", 1.0), (0, "pass@20", 1.0), (1, "recall@20", 0.5), (1, "pass@20", 0.0)]
+
+
+def _serve_experiment(stored: list[tuple[int, str, float]], *, questions: int = 2) -> None:
+    """Answer ``get_experiment``'s three reads with the fields it reads, as Phoenix 22.1 does.
+
+    One stored run per question, and on it the scores in ``stored``.
+    """
+    respx.get(_EXPERIMENT_URL).respond(
+        json={
+            "data": {
+                "id": _EXPERIMENT_ID,
+                "dataset_id": "RGF0YXNldDox",
+                "dataset_version_id": "RGF0YXNldFZlcnNpb246MQ==",
+                "metadata": {},
+                "project_name": None,
+            }
+        }
+    )
+    runs = [
+        {
+            "id": f"run-{question}",
+            "experiment_id": _EXPERIMENT_ID,
+            "dataset_example_id": f"example-{question}",
+            "repetition_number": 1,
+            "output": {"golden_ranks": {}},
+            "start_time": _AT,
+            "end_time": _AT,
+            "error": None,
+        }
+        for question in range(questions)
+    ]
+    respx.get(f"{_EXPERIMENT_URL}/runs").respond(json={"data": runs, "next_cursor": None})
+    annotation = {"annotator_kind": "CODE", "label": None, "explanation": None, "error": None}
+    records = [
+        {
+            "example_id": f"example-{question}",
+            "repetition_number": 1,
+            "annotations": [
+                {**annotation, "name": name, "score": score, "start_time": _AT, "end_time": _AT}
+                for scored, name, score in stored
+                if scored == question
+            ],
+        }
+        for question in range(questions)
+    ]
+    respx.get(f"{_EXPERIMENT_URL}/json").respond(json=records)
+
+
+class TestTheReadBack:
+    """``_shortfall`` over the real client's ``get_experiment``.
+
+    Everywhere else the fake's ``get_experiment`` stands in for this read.
+    Here Phoenix's answers are canned and the client itself turns them into
+    what ``_shortfall`` counts, so the fake can't drift from it unseen.
+    """
+
+    @respx.mock
+    def test_every_score_phoenix_stored_counts_a_zero_too(self) -> None:
+        _serve_experiment(_SCORES)
+        assert _shortfall(Client(base_url=DEFAULT_URL), _EXPERIMENT_ID, 2, 2) is None
+
+    @respx.mock
+    def test_a_score_phoenix_did_not_store_is_missing(self) -> None:
+        _serve_experiment(_SCORES[1:])
+        shortfall = _shortfall(Client(base_url=DEFAULT_URL), _EXPERIMENT_ID, 2, 2)
+        assert shortfall == "has 3 of its 4 scores"
+
+    @respx.mock
+    def test_a_run_phoenix_did_not_store_is_missing(self) -> None:
+        _serve_experiment(_SCORES[:2], questions=1)
+        shortfall = _shortfall(Client(base_url=DEFAULT_URL), _EXPERIMENT_ID, 2, 2)
+        assert shortfall == "has runs for 1 of its 2 questions"
 
 
 def test_importing_the_importer_imports_no_phoenix() -> None:

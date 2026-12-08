@@ -193,7 +193,19 @@ services:
       - graphdata:/app/graph-data
       # Saved eval runs, written on the host by `main.py eval*`. Read-only:
       # /evals lists and reads them, and nothing in the API writes here.
-      - ./data/eval/results:/app/data/eval/results:ro
+      # Long syntax for create_host_path: false. The short form would have
+      # Docker recreate a missing folder root-owned (on a reboot, too, via
+      # the restart policy), and the next host eval, running as you, could
+      # not save its run there. This way the api refuses to start instead
+      # ("bind source path does not exist"): `mkdir -p data/eval/results`,
+      # then start it again. A running api keeps the folder it mounted, so
+      # after deleting or recreating it, restart the api to list new runs.
+      - type: bind
+        source: ./data/eval/results
+        target: /app/data/eval/results
+        read_only: true
+        bind:
+          create_host_path: false
       # POST /api/ingest runs the same parsers as the CLI, so the
       # API shares the model cache: Docling layout/table models and EasyOCR
       # weights download once and survive container recreation.
@@ -358,7 +370,8 @@ services:
 
   # Optional: Arize Phoenix, a second viewer of the saved eval runs — the
   # per-question drill-down /evals leaves out. Off by default:
-  # `docker compose --profile phoenix up -d`, then
+  # `docker compose --profile phoenix up -d --wait phoenix` (named, so nothing
+  # else starts; the healthcheck below is what --wait waits on), then
   # `uv run --group eval main.py eval phoenix` (varagity.eval.phoenix).
   phoenix:
     container_name: varagity-phoenix

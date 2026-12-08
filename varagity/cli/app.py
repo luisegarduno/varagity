@@ -19,7 +19,10 @@ nothing: it uploads a saved run to the optional Phoenix viewer
 An ingest refused by the corpus lock — a backup restore holds the corpus
 (ADR-019) — is not a crash: ``ingest`` and ``chat`` say so in one line and
 exit 1. They ask the lock *before* the tracked flow starts, so no failed
-flow run's traceback lands above that line.
+flow run's traceback lands above that line. Every ``eval`` target that
+saves a run (all but ``eval phoenix``) does the same with its results
+folder: it proves the folder can be written before its flow starts, since
+the run is saved only once everything has been measured.
 """
 
 import argparse
@@ -37,6 +40,7 @@ from varagity.chat.base import Turn
 from varagity.config import get_settings
 from varagity.debug.show import console, trace_badges
 from varagity.eval.datasets import CONVERSATION_KINDS
+from varagity.eval.evaluate import RESULTS_DIR, ResultsUnwritable, ensure_results_writable
 from varagity.eval.phoenix import DEFAULT_URL, PhoenixImportError, import_run
 from varagity.ingest.loader import IngestSummary
 from varagity.logging_setup import setup_logging
@@ -212,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
         "after it (one example per question) and one experiment per config, for the "
         "per-question drill-down /evals leaves out. Nothing is re-run: each experiment "
         "looks up the ranks the run saved, so no stores, GPUs or Docker containers are "
-        "needed — only Phoenix (`docker compose --profile phoenix up -d`).",
+        "needed — only Phoenix (`docker compose --profile phoenix up -d --wait phoenix`).",
     )
     _add_verbose_option(eval_phoenix, default=argparse.SUPPRESS)
     eval_phoenix.add_argument(
@@ -407,6 +411,30 @@ def _run_chat(verbose: int) -> int:
         history.append(Turn(role="assistant", content=state["answer"]))
 
 
+def _results_writable() -> bool:
+    """Prove, before an eval's flow starts, that its run can be saved.
+
+    The run is saved only once everything has been measured, so a results
+    folder that can't take it would lose the whole measurement. Asked before
+    the tracked flow starts, like the corpus lock, so a refusal is one line
+    rather than a failed flow run's traceback.
+
+    Returns:
+        ``True`` when the run can be saved; ``False`` once the reason (the
+        folder, the error, and the likely fix) has been said in one line.
+    """
+    try:
+        ensure_results_writable(RESULTS_DIR)
+    except ResultsUnwritable as error:
+        # escape: the message carries a path and an OS error, neither of which
+        # rich may read as markup; soft_wrap keeps it one logical line.
+        console.print(
+            f"[bold red]Not evaluating:[/] {escape(str(error))}", highlight=False, soft_wrap=True
+        )
+        return False
+    return True
+
+
 def _run_eval(verbose: int) -> int:
     """Execute the ``eval`` subcommand: the retrieval matrix and chunker sweep.
 
@@ -414,8 +442,11 @@ def _run_eval(verbose: int) -> int:
         verbose: Effective console verbosity.
 
     Returns:
-        ``0`` on success (a failed run raises).
+        ``0`` on success (a failed run raises); ``1`` when the results
+        folder can't be written, so nothing was measured.
     """
+    if not _results_writable():
+        return 1
     results = eval_flow(verbose=verbose)
     _show_matrix_results(results)
     return 0
@@ -428,8 +459,11 @@ def _run_eval_cookbook(verbose: int) -> int:
         verbose: Effective console verbosity.
 
     Returns:
-        ``0`` on success (a failed run raises).
+        ``0`` on success (a failed run raises); ``1`` when the results
+        folder can't be written, so nothing was measured.
     """
+    if not _results_writable():
+        return 1
     results = cookbook_eval_flow(verbose=verbose)
     _show_cookbook_results(results)
     return 0
@@ -442,8 +476,11 @@ def _run_eval_ocr(verbose: int) -> int:
         verbose: Effective console verbosity.
 
     Returns:
-        ``0`` on success (a failed run raises).
+        ``0`` on success (a failed run raises); ``1`` when the results
+        folder can't be written, so nothing was measured.
     """
+    if not _results_writable():
+        return 1
     results = ocr_benchmark_flow(verbose=verbose)
     _show_ocr_results(results)
     return 0
@@ -456,8 +493,11 @@ def _run_eval_chat(verbose: int) -> int:
         verbose: Effective console verbosity.
 
     Returns:
-        ``0`` on success (a failed run raises).
+        ``0`` on success (a failed run raises); ``1`` when the results
+        folder can't be written, so nothing was measured.
     """
+    if not _results_writable():
+        return 1
     results = chat_eval_flow(verbose=verbose)
     _show_chat_results(results)
     return 0
@@ -487,8 +527,11 @@ def _run_eval_graph(
             profile's own size.
 
     Returns:
-        ``0`` on success (a failed run raises).
+        ``0`` on success (a failed run raises); ``1`` when the results
+        folder can't be written, so nothing was measured.
     """
+    if not _results_writable():
+        return 1
     results = graph_eval_flow(
         profile=profile,
         engines=engines,
@@ -526,9 +569,12 @@ def _run_eval_phoenix(run: str | None, *, url: str, replace: bool) -> int:
             f"[bold red]Not importing:[/] {escape(str(error))}", highlight=False, soft_wrap=True
         )
         return 1
+    # escape: the URL is built from --url, whose brackets rich would read as
+    # markup (an IPv6 host such as [fd00::1] would vanish from the line). Run
+    # names hold none, but go through the same escape.
     console.print(
-        f"Imported [bold]{imported.run}[/] into Phoenix: {imported.examples} questions, "
-        f"{len(imported.experiments)} experiments. Open {imported.url}",
+        f"Imported [bold]{escape(imported.run)}[/] into Phoenix: {imported.examples} "
+        f"questions, {len(imported.experiments)} experiments. Open {escape(imported.url)}",
         highlight=False,
         soft_wrap=True,
     )

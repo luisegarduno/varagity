@@ -134,7 +134,7 @@ uv run --group eval main.py eval ocr   # OCR engine benchmark
 uv run --group eval main.py eval chat  # multi-turn chat-engine eval (the ADR-011 decision harness)
 uv run main.py eval graph              # graph-engine eval (the ADR-017 harness; live GPUs + Prefect, no stores)
                                        # note: no --group (the engine is a main dep since ADR-017)
-uv run --group eval main.py eval phoenix [RUN] [--replace]   # a saved run into Phoenix (docker compose --profile phoenix up -d)
+uv run --group eval main.py eval phoenix [RUN] [--replace]   # a saved run into Phoenix (docker compose --profile phoenix up -d --wait phoenix)
 # graph BUILDS have no CLI command by design (single-writer storage — the API owns it):
 curl -sX POST localhost:8000/api/graph/build -H 'content-type: application/json' -d '{}'
 

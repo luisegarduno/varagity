@@ -4,7 +4,9 @@ The eval flows themselves need Docker plus the live GPU services, so they
 are stubbed at the CLI module boundary (like ``test_cli.py`` does for the
 ingest/query flows), and so is the Phoenix importer (``eval phoenix``,
 tested on its own in ``test_eval_phoenix.py``); these tests cover the
-``eval`` subcommand routing and
+``eval`` subcommand routing, the results-folder check every target that
+saves a run makes before its flow starts (pointed at a scratch folder,
+never the repo's ``data/eval/results``), and
 the table renderers over faithful result documents — the exact shapes
 :func:`varagity.eval.evaluate.run_matrix`,
 :func:`varagity.eval.cookbook.run_cookbook_eval`,
@@ -21,8 +23,12 @@ as their runners build them, and what the tests expect of each table is
 derived from the same rows: a new strategy needs no edit here.
 """
 
+import errno
+import os
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 from rich.console import Console
@@ -57,6 +63,27 @@ def _wide_console() -> Iterator[None]:
     console.width = 200
     yield
     console.width = saved
+
+
+@pytest.fixture(autouse=True)
+def results_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder the CLI checks before an eval: a scratch one, not there yet."""
+    folder = tmp_path / "results"
+    monkeypatch.setattr(cli_app, "RESULTS_DIR", folder)
+    return folder
+
+
+def deny_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse every temporary file, as a folder the user can't write would.
+
+    Patched rather than chmod-ed: the suite may run as root, whom no mode
+    bit stops.
+    """
+
+    def denied(*args: Any, **kwargs: Any) -> NoReturn:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(kwargs.get("dir")))
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", denied)
 
 
 def _scores(base: float, k_values: tuple[int, ...]) -> dict[str, Any]:
@@ -372,7 +399,8 @@ class TestEvalDispatch:
             raise PhoenixImportError(
                 "Phoenix isn't answering at http://localhost:6006 "
                 "([Errno 111] Connection refused): start it with "
-                "`docker compose --profile phoenix up -d`, or name its address with --url"
+                "`docker compose --profile phoenix up -d --wait phoenix`, or name its address "
+                "with --url"
             )
 
         monkeypatch.setattr(cli_app, "import_run", import_run)
@@ -392,9 +420,103 @@ class TestEvalDispatch:
             "data/eval/results\n"
         )
 
+    @pytest.mark.parametrize(
+        "base_url",
+        ["http://[fd00::1]:6006", "http://localhost:6006/x[/x]"],
+        ids=["ipv6-host", "closing-tag-in-path"],
+    )
+    def test_eval_phoenix_prints_the_dataset_url_as_phoenix_gave_it(
+        self, base_url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The URL is built from ``--url``, so rich must not read its brackets as markup.
+
+        Unescaped, ``[fd00::1]`` reads as a style tag and drops out of the
+        line, and ``[/x]`` raises once the import has already finished.
+        """
+        monkeypatch.setattr(
+            cli_app,
+            "import_run",
+            lambda name, **options: PhoenixImport(
+                run="20261203T224004Z-cookbook",
+                examples=248,
+                experiments=tuple(f"config_{n}" for n in range(8)),
+                url=f"{options['base_url']}/datasets/RGF0YXNldDox/experiments",
+            ),
+        )
+        with console.capture() as capture:
+            assert cli_app.run(["eval", "phoenix", "--url", base_url]) == 0
+        assert capture.get() == (
+            "Imported 20261203T224004Z-cookbook into Phoenix: 248 questions, 8 experiments. "
+            f"Open {base_url}/datasets/RGF0YXNldDox/experiments\n"
+        )
+
     def test_eval_phoenix_rejects_a_second_run(self) -> None:
         with pytest.raises(SystemExit):
             cli_app.run(["eval", "phoenix", "20261202T195022Z-matrix", "20261203T224004Z-cookbook"])
+
+
+# Each eval target that saves a run, and the flow that measures it.
+# ``eval phoenix`` saves nothing, so it is not here.
+SAVING_EVALS = {
+    "eval": "eval_flow",
+    "eval cookbook": "cookbook_eval_flow",
+    "eval ocr": "ocr_benchmark_flow",
+    "eval chat": "chat_eval_flow",
+    "eval graph": "graph_eval_flow",
+}
+
+
+class TestResultsFolderCheck:
+    """A run is saved only once its eval has finished, so the folder is checked first."""
+
+    @pytest.mark.parametrize(("command", "flow"), SAVING_EVALS.items())
+    def test_a_missing_folder_is_created_before_the_flow_starts(
+        self, command: str, flow: str, results_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ready: list[bool] = []
+
+        class Measuring(Exception):
+            pass
+
+        def measure(**options: Any) -> NoReturn:
+            ready.append(results_dir.is_dir())
+            raise Measuring
+
+        monkeypatch.setattr(cli_app, flow, measure)
+        with pytest.raises(Measuring):
+            cli_app.run(["-v", "0", *command.split()])
+        assert ready == [True]
+
+    @pytest.mark.parametrize("command", SAVING_EVALS)
+    def test_a_folder_it_cannot_write_stops_the_eval_before_it_measures(
+        self, command: str, results_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One line naming the folder, the likely cause and the fix; exit 1."""
+        deny_writes(monkeypatch)
+        for flow in SAVING_EVALS.values():
+            monkeypatch.setattr(cli_app, flow, lambda **options: pytest.fail("measured"))
+        console.width = 60  # narrower than the message: still one line
+        with console.capture() as capture:
+            assert cli_app.run(["-v", "0", *command.split()]) == 1
+        (line,) = capture.get().splitlines()
+        assert line == (
+            f"Not evaluating: {results_dir} can't be written (Permission denied), so the run "
+            "would be lost. Docker likely recreated the folder root-owned while it was "
+            f'missing: reclaim it with `sudo chown -R "$USER" {results_dir}`'
+        )
+
+    def test_eval_phoenix_only_reads_so_it_skips_the_check(
+        self, results_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        deny_writes(monkeypatch)
+        monkeypatch.setattr(
+            cli_app,
+            "import_run",
+            lambda name, **options: PhoenixImport(run="r", examples=1, experiments=("a",), url="u"),
+        )
+        with console.capture():
+            assert cli_app.run(["eval", "phoenix"]) == 0
+        assert not results_dir.exists()
 
 
 def _matrix_rows(doc: dict[str, Any]) -> list[list[str]]:

@@ -109,9 +109,9 @@ one needs no config edits ([observability](#observability-operations),
 [Phoenix](#the-phoenix-viewer-eval-phoenix)):
 
 ```bash
-docker compose --profile prefect-exporter up -d   # flow/task-run metrics polled from the Prefect API
-docker compose --profile gpu-metrics up -d        # dcgm-exporter: GPU VRAM/utilization
-docker compose --profile phoenix up -d            # Arize Phoenix: per-question drill-down of saved eval runs
+docker compose --profile prefect-exporter up -d         # flow/task-run metrics polled from the Prefect API
+docker compose --profile gpu-metrics up -d              # dcgm-exporter: GPU VRAM/utilization
+docker compose --profile phoenix up -d --wait phoenix   # Arize Phoenix alone: per-question drill-down of saved eval runs
 ```
 
 `prefect-exporter` exposes no host port (Prometheus scrapes it in-network at
@@ -910,9 +910,10 @@ you need it:
 `docker compose down -v` drops all of them — the full factory reset, and
 since stage 2 that **includes the message graph** — except `phoenixdata`:
 compose only removes the volumes of the profiles it was given, so the
-Phoenix imports go with `docker compose --profile phoenix down -v`. The two host binds
-(`./docs`, `./graph-docs`) are not volumes and always survive — and with
-them any backup bundles in `docs/varagity-exports/` and
+Phoenix imports go with `docker compose --profile phoenix down -v`. The three
+host binds (`./docs`, `./graph-docs`, and `./data/eval/results`, the saved
+eval runs the `api` mounts read-only) are not volumes and always survive. So
+do any backup bundles in `docs/varagity-exports/` and
 `graph-docs/varagity-exports/` ([above](#backups)), which bring both corpora
 back without a rebuild ([the drill](#the-wiped-stack-drill)).
 
@@ -1099,15 +1100,32 @@ single-user host account. This matters twice:
 - **`api` and `app` share the `model_cache` volume**, so their uids must
   agree — always override both images together.
 
-**`./data/eval/results` is the one bind the API only reads** (`:ro`): the runs
-the host's `main.py eval*` saved, which `/evals` lists. The folder is tracked
-(`data/eval/results/.gitkeep`) while the runs in it stay gitignored, because
-Docker creates a missing bind source as an empty **root-owned** directory,
-and the next host eval, running as you, could not save into it. The runs are
-also in `.dockerignore`: they reach the API only through the bind, so a new
-run appears without a rebuild, and no image bakes in whatever runs its build
-host had. Read-only access needs no uid match under the usual umask (the
-evals save their runs world-readable).
+**`./data/eval/results` is the one bind the API only reads** (read-only): the
+runs the host's `main.py eval*` saved, which `/evals` lists. Docker's
+short-form bind recreates a missing source as an empty **root-owned**
+directory, which the next host eval, running as you, could not save into. So
+the folder is tracked (`data/eval/results/.gitkeep`) while the runs in it
+stay gitignored, and the bind is long-form with `create_host_path: false`.
+Two things follow:
+
+- **No folder, no `api`.** With `data/eval/results` missing, the `api`
+  refuses to start (`bind source path does not exist`), after a reboot too,
+  rather than recreate it: `mkdir -p data/eval/results`, then
+  `docker compose up -d`.
+- **A running `api` keeps the folder it mounted.** Delete or recreate
+  `data/eval/results` while it runs and the container goes on reading the
+  old one, so new runs don't list until `docker compose restart api`.
+
+Each eval that saves a run (every target but `eval phoenix`) also tries a
+write in the folder before it measures anything, and stops in one line if
+it can't, so a long run is never lost at the end. A folder Docker did
+recreate root-owned (an `api` container created from the old short-form bind
+still can) takes `sudo chown -R "$USER" data/eval/results`.
+
+The runs are also in `.dockerignore`: they reach the API only through the
+bind, so a new run appears without a rebuild, and no image bakes in whatever
+runs its build host had. Read-only access needs no uid match under the usual
+umask (the evals save their runs world-readable).
 
 Both images also ship the `tesseract` binary (EasyOCR arrives as a Python
 dependency of Docling), so either OCR engine works from either front-end.
@@ -1432,11 +1450,14 @@ context):
 | Ingest warns `no served token count — cutting the document preamble…` | llama.cpp's `/tokenize` (at the server root, not under `/v1`) didn't answer, or `BASE_MODEL_API_URL` names a server that isn't llama.cpp. The file still ingests, situated in a shorter byte-safe head. Check with `curl -sX POST <server root>/tokenize -d '{"content":"x"}'` |
 | A file fails contextualization with `exceed_context_size_error` (HTTP 400) | The prompt alone overflows `LLM_CONTEXT_TOKENS`. The document preamble is fitted with the served tokenizer, so this means a chunk far past its 2048-token allowance — a token-based `CHUNK_SIZE` set very high; lower it |
 | GUI upload fails; `EACCES` in `api` logs | uid mismatch on the `./docs` mount — rebuild with the `APP_UID`/`APP_GID` build args ([above](#containers-file-permissions)) |
+| `api` won't start: `bind source path does not exist: …/data/eval/results` | The saved-runs folder is gone, and the bind won't recreate it root-owned — `mkdir -p data/eval/results`, then `docker compose up -d` ([above](#containers-file-permissions)) |
+| `/evals` doesn't list a run the host just saved | `data/eval/results` was deleted or recreated while the `api` ran, so it still reads the old folder — `docker compose restart api` ([above](#containers-file-permissions)) |
 | Ingestion dashboard stays empty after a CLI ingest | Metrics are per-process — run the ingest through the GUI/API ([above](#observability-operations)) |
 | Changed `NEXT_PUBLIC_API_URL`, browser still calls the old origin | Build-time constant — `docker compose build web && docker compose up -d web` |
 | Browser on another machine gets CORS errors | That origin must be in `API_CORS_ORIGINS` *and* baked into `NEXT_PUBLIC_API_URL` ([above](#web-app-dev-vs-prod)) |
 | `POST /api/ingest` answers 409 | One run at a time — watch `GET /api/ingest/status`, retry once it's terminal; `corpus_busy` means a backup export or restore holds the corpus (watch `GET /api/backups/rag/status`) |
 | `main.py ingest` / `chat` prints "Not ingesting: the corpus is being restored" | A GUI/API restore holds the corpus lock — wait for it to finish ([above](#backups)) |
+| `main.py eval*` prints "Not evaluating: data/eval/results can't be written" | Nothing was measured. On `Permission denied`, Docker likely recreated the folder root-owned while it was missing — `sudo chown -R "$USER" data/eval/results` ([above](#containers-file-permissions)) |
 | Restore answers `409 corpus_busy` "an ingest in another process" | A CLI `ingest` (or `chat`'s startup ingest) holds the corpus lock shared — let it finish, then restore ([above](#backups)) |
 | Restore answers `422 bundle_incompatible` | The bundle was embedded with another `EMBEDDING_MODEL` / `EMBEDDING_DIM` — restore it on a stack configured like the one that exported it ([above](#backups)) |
 | First PDF ingest very slow | One-time Docling/EasyOCR model downloads ([above](#first-run-model-downloads)) |

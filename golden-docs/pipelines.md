@@ -937,10 +937,11 @@ saved lists at once, newest first. `GET /api/evals/{run}` returns one file
 whole, as written. The page opens the run the URL names, else the newest
 one it can chart, as the tables the CLI printed for it.
 
-A matrix or cookbook run whose configs carry their label and index group
-(the list's `chartable`) also draws **failed retrievals @k** above its
-configs table: (1 − recall@k) × 100 for each config, the share of golden
-chunks missing from its top k, so lower is better. Each index group the run
+A matrix or cookbook run whose configs carry their label and index group,
+and whose `k_values` hold a k to draw at (the list's `chartable`), also
+draws **failed retrievals @k** above its configs table:
+(1 − recall@k) × 100 for each config, the share of golden chunks missing
+from its top k, so lower is better. Each index group the run
 names is a facet, with its configs in file order. The six are in the accent
 color and every other config is grey, all facets share one value axis, and
 each facet's lowest bar carries its value. Every bar's recall@k, pass@k
@@ -954,8 +955,9 @@ another. A run in which every config failed 0.0% at that k says so in a
 sentence instead of drawing bars, as a matrix run over the 16-chunk
 fixtures corpus does. Any other run says why it has no chart and keeps its
 tables: a file from before the strategy table carries no labels or groups,
-and the other kinds have no configs to chart. Every kind opens as the
-tables its eval prints in the terminal, with the same titles, columns and
+one edited by hand to hold no k values has no recall@k to draw, and the
+other kinds have no configs to chart. Every kind opens as the tables its
+eval prints in the terminal, with the same titles, columns and
 number formatting: a chat, OCR or graph run as its own tables, and a matrix
 or cookbook run as its configs table with the lines printed under it, a
 matrix run's chunker sweep folded below until opened (a kind the page has
