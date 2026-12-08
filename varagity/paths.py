@@ -35,7 +35,9 @@ def resolve_contained(path: Path, root: Path) -> Path | None:
     The shared containment backstop (spec_v3 §5.2 rule 6): symlinks are
     followed, so a link inside the corpus that points out of it is caught,
     and an unresolvable path (a symlink loop, a vanished prefix) counts as
-    *not* contained rather than raising.
+    *not* contained rather than raising. A loop is unresolvable on Python
+    3.12, which the project runs; 3.13 and later resolve one to the looping
+    link's own path instead, which is then checked like any other.
 
     ``root`` is compared verbatim — each caller passes exactly the boundary
     it means (already ``resolve()``d, or freshly resolved at the call site),
@@ -51,7 +53,9 @@ def resolve_contained(path: Path, root: Path) -> Path | None:
     """
     try:
         resolved = path.resolve()
-    except OSError:
+    except (OSError, RuntimeError):
+        # RuntimeError is how Python 3.12's non-strict resolve() reports a
+        # symlink loop; 3.13 stopped raising on one.
         return None
     return resolved if resolved.is_relative_to(root) else None
 
