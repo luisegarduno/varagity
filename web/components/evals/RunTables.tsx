@@ -14,20 +14,36 @@ import type { RunTable } from "@/lib/evals";
  * under it. A table that opens collapsed (the chunker sweep) is a button
  * named by its title until it is opened. What the tables hold is
  * `runTables`' call (`lib/evals.ts`); this only lays them out.
+ *
+ * `run` and `baseline` say whose tables these are: the picked run's name,
+ * and the name of the run it is compared with, or `null` when it is shown
+ * alone. They are in every table's key, because a collapsed table keeps
+ * whether it is open, and a cached run switches in without unmounting
+ * these: keyed by title alone, the next run's sweep would open as this
+ * one's was left.
  */
-export function RunTables({ tables }: { tables: RunTable[] }) {
+export function RunTables({
+  run,
+  baseline,
+  tables,
+}: {
+  run: string;
+  baseline: string | null;
+  tables: RunTable[];
+}) {
   return (
     <section aria-label="Run tables" className="flex flex-col gap-6">
-      {tables.map((table, index) =>
-        table.collapsed ? (
-          <CollapsedTable key={`${index}:${table.title}`} table={table} />
+      {tables.map((table, index) => {
+        const key = `${run}:${baseline ?? ""}:${index}:${table.title}`;
+        return table.collapsed ? (
+          <CollapsedTable key={key} table={table} />
         ) : (
-          <div key={`${index}:${table.title}`} className="flex flex-col gap-2">
+          <div key={key} className="flex flex-col gap-2">
             <ScoreTable table={table} />
             <TableNotes notes={table.notes} />
           </div>
-        ),
-      )}
+        );
+      })}
     </section>
   );
 }
@@ -37,8 +53,9 @@ export function RunTables({ tables }: { tables: RunTable[] }) {
  * its title is the button that opens it, and the table, with the lines
  * under it, sits in the panel. The panel stays in the page while it is
  * closed (`hiddenUntilFound`), so the browser's find in page opens it on a
- * match, as a `<details>` would. Nothing is remembered: the run opens with
- * it closed again.
+ * match, as a `<details>` would. Nothing is remembered: its key names the
+ * runs it is from (`RunTables`), so another run, or another comparison,
+ * opens with it closed again.
  */
 function CollapsedTable({ table }: { table: RunTable }) {
   return (

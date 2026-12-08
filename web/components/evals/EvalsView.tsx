@@ -26,6 +26,7 @@ import {
   runTables,
   UNREADABLE_KIND,
   type ChartModel,
+  type ComparedRuns,
   type EvalsParams,
   type RunDocument,
 } from "@/lib/evals";
@@ -34,10 +35,13 @@ import { evalRunQuery, evalRunsQuery } from "@/lib/queries";
 /** The command that saves a run the page can chart. */
 const EVAL_COMMAND = "uv run --group eval main.py eval cookbook";
 
-/** The command that starts the optional Phoenix viewer. */
-const PHOENIX_COMMAND = "docker compose --profile phoenix up -d";
+/**
+ * The command that starts the optional Phoenix viewer: named, so compose
+ * starts nothing else, and waited on, so it returns once Phoenix answers.
+ */
+const PHOENIX_COMMAND = "docker compose --profile phoenix up -d --wait phoenix";
 
-/** The API's code for a run whose file is not a JSON object (`422`). */
+/** The API's code for a run whose file is not a JSON object it can send (`422`). */
 const UNREADABLE_CODE = "eval_run_unreadable";
 
 /**
@@ -84,6 +88,13 @@ export function EvalsView() {
   const doc = detail.data?.document;
   const baselineDoc =
     baseline === null ? undefined : baselineDetail.data?.document;
+  // The two runs compared, once the baseline's file is in, each as the list
+  // has it: the chart and the table name them by the times their badges
+  // and the picker show.
+  const compared: ComparedRuns | undefined =
+    run === null || baseline === null || baselineDoc === undefined
+      ? undefined
+      : { selected: run, baseline, baselineDoc };
   // What the run shows above its tables: the notice that says why it has no
   // chart, else its chart at the URL's k when the run has it (else at its
   // largest), alone or beside the baseline's once that file is in.
@@ -91,7 +102,7 @@ export function EvalsView() {
     run !== null && doc !== undefined ? chartNotice(run, doc) : null;
   const k = doc !== undefined && notice === null ? pickK(doc, params.k) : null;
   const chart =
-    doc !== undefined && k !== null ? chartModel(doc, k, baselineDoc) : null;
+    doc !== undefined && k !== null ? chartModel(doc, k, compared) : null;
   // The page's next URL, written without a history entry.
   const go = (next: EvalsParams) =>
     router.replace(evalsHref(next), { scroll: false });
@@ -135,23 +146,25 @@ export function EvalsView() {
               <span className="font-medium">{notice.lead}</span> {notice.body}
             </Notice>
           )}
-          <RunTables tables={runTables(doc)} />
+          <RunTables run={run.name} baseline={null} tables={runTables(doc)} />
         </>
       );
     } else if (baseline === null) {
       tables = (
         <>
           <FailedRetrievalsChart model={chart} />
-          <RunTables tables={runTables(doc)} />
+          <RunTables run={run.name} baseline={null} tables={runTables(doc)} />
         </>
       );
     } else {
       tables = (
         <Comparison
+          run={run.name}
+          baseline={baseline.name}
           note={compareNote(run, baseline)}
           doc={doc}
           chart={chart}
-          baselineDoc={baselineDoc}
+          compared={compared}
           baselineError={baselineDetail.error}
         />
       );
@@ -168,6 +181,7 @@ export function EvalsView() {
         <RunControls
           runs={runs}
           run={run}
+          requested={params}
           details={doc === undefined ? [] : docBadges(doc)}
           // A new run keeps the URL's k, which applies when that run has
           // it, and the comparison while it is still a candidate for it.
@@ -201,32 +215,40 @@ export function EvalsView() {
 
 /**
  * Two runs side by side: the line that says when they aren't like for
- * like, then, once the baseline's file is in, the paired chart (`chart`,
- * drawn with it) and the baseline · selected · Δ table in place of the
- * run's own, followed by what the CLI prints after the run's own table
- * (its lines, a matrix run's chunker sweep). Until then their outlines
- * stand in. A baseline that can't be opened says so, and the selected run
- * shows alone under it.
+ * like, then, once the baseline's file is in (`compared`), the paired
+ * chart (`chart`, drawn with it) and the baseline · selected · Δ table in
+ * place of the run's own, followed by what the CLI prints after the run's
+ * own table (its lines, a matrix run's chunker sweep). Until then their
+ * outlines stand in. A baseline that can't be opened says so, and the
+ * selected run shows alone under it.
  */
 function Comparison({
+  run,
+  baseline,
   note,
   doc,
   chart,
-  baselineDoc,
+  compared,
   baselineError,
 }: {
+  run: string;
+  baseline: string;
   note: string | null;
   doc: RunDocument;
   chart: ChartModel;
-  baselineDoc: RunDocument | undefined;
+  compared: ComparedRuns | undefined;
   baselineError: Error | null;
 }) {
   let shown: React.ReactNode;
-  if (baselineDoc !== undefined) {
+  if (compared !== undefined) {
     shown = (
       <>
         <FailedRetrievalsChart model={chart} />
-        <RunTables tables={comparisonTables(doc, baselineDoc, chart.k)} />
+        <RunTables
+          run={run}
+          baseline={baseline}
+          tables={comparisonTables(doc, compared, chart.k)}
+        />
       </>
     );
   } else if (baselineError !== null) {
@@ -237,7 +259,7 @@ function Comparison({
           error={baselineError}
         />
         <FailedRetrievalsChart model={chart} />
-        <RunTables tables={runTables(doc)} />
+        <RunTables run={run} baseline={baseline} tables={runTables(doc)} />
       </>
     );
   } else {
@@ -407,8 +429,10 @@ function NoRuns() {
 }
 
 /**
- * The picked run's file is not a JSON object, so there is nothing to
- * tabulate. It still lists, so a run caught half-written isn't missing.
+ * The picked run's file is not a JSON object the API can send, so there is
+ * nothing to tabulate. Such a run still lists, as kind `unreadable` and
+ * never charted, so a run caught half-written isn't missing; one the list
+ * showed under its own kind lands here only if its file changed since.
  */
 function Unreadable({ run }: { run: EvalRun }) {
   return (
@@ -418,8 +442,9 @@ function Unreadable({ run }: { run: EvalRun }) {
       <code className="font-mono text-xs">
         data/eval/results/{run.name}.json
       </code>
-      , is not a JSON object: a run caught half-written, or a file damaged by
-      hand. If its eval is still running, reload once it has finished.
+      , is not a JSON object the API can send: a run caught half-written, a
+      file damaged by hand, or a run that saved a path that isn&apos;t UTF-8.
+      If its eval is still running, reload once it has finished.
     </Notice>
   );
 }

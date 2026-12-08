@@ -13,7 +13,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { EvalRun } from "@/lib/api";
-import { compareOptions, runBadges, runOptionLabel } from "@/lib/evals";
+import {
+  changesCompare,
+  changesRun,
+  compareOptions,
+  runBadges,
+  runOptionLabel,
+  type EvalsParams,
+} from "@/lib/evals";
 
 /**
  * The picked run's header: the run picker (every saved run, newest first),
@@ -22,8 +29,13 @@ import { compareOptions, runBadges, runOptionLabel } from "@/lib/evals";
  *
  * Holds no state. The picked run, the comparison and k come from the URL
  * through the page, and `onRun`, `onCompare` and `onK` are how a pick gets
- * back into the URL, so the controls always show what the address bar
- * says. `details` are the badges only the run's file knows (`docBadges`);
+ * back into the URL, so the controls show what the address bar says, or
+ * what the page shows in its place when it names a run the page can't
+ * show. A pick is weighed against `requested`, what the URL asks for,
+ * rather than against what is shown (`changesRun`, `changesCompare`), so
+ * picking the run shown in place of a stale `?run=`, or "None" in place of
+ * a `?compare=` the page ignores, rewrites the URL to match the screen.
+ * `details` are the badges only the run's file knows (`docBadges`);
  * they arrive with the file, after the run's own, so nothing already shown
  * moves when they do. "Compare with" shows for a run the page charts,
  * offering the `candidates` (`compareCandidates`), and stays, disabled,
@@ -34,6 +46,7 @@ import { compareOptions, runBadges, runOptionLabel } from "@/lib/evals";
 export function RunControls({
   runs,
   run,
+  requested,
   details,
   onRun,
   candidates,
@@ -45,6 +58,7 @@ export function RunControls({
 }: {
   runs: EvalRun[];
   run: EvalRun;
+  requested: EvalsParams;
   details: string[];
   onRun: (name: string) => void;
   candidates: EvalRun[];
@@ -77,7 +91,10 @@ export function RunControls({
             items={items}
             value={run.name}
             onValueChange={(value) => {
-              if (typeof value === "string" && value !== run.name) {
+              if (
+                typeof value === "string" &&
+                changesRun(requested, run, value)
+              ) {
                 onRun(value);
               }
             }}
@@ -115,7 +132,7 @@ export function RunControls({
               value={current}
               disabled={candidates.length === 0}
               onValueChange={(value) => {
-                if (value !== current) onCompare(value);
+                if (changesCompare(requested, value)) onCompare(value);
               }}
             >
               <SelectTrigger

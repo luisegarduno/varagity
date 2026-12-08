@@ -248,7 +248,7 @@ test("a picked run opens as its tables, each under its title", async ({
     await page.goto(evalsHref({ run: run.name, compare: null, k: null }));
     await expectShowing(page, run);
     if (run.kind === UNREADABLE_KIND) {
-      // Its file is not a JSON object: a notice stands in for the tables.
+      // Its file can't be opened: a notice stands in for the tables.
       await expect(
         page.getByRole("status").filter({ hasText: "can't be opened" }),
       ).toBeVisible();
@@ -425,7 +425,9 @@ test("?compare= pairs a second run's bars with the picked run's, and the table s
   const { run, baseline, doc, baselineDoc } = await comparedRuns(request);
   const k = pickK(doc, null);
   test.skip(k === null, `${run.name} records no k values`);
-  const model = chartModel(doc, k!, baselineDoc);
+  // The two runs as the page compares them: each as the list has it.
+  const compared = { selected: run, baseline, baselineDoc };
+  const model = chartModel(doc, k!, compared);
 
   await primeAppState(page);
   await page.goto(
@@ -476,7 +478,7 @@ test("?compare= pairs a second run's bars with the picked run's, and the table s
 
   // One table, in place of the run's own: baseline, selected and Δ at k.
   const tables = page.getByRole("region", { name: "Run tables" });
-  const table = compareTable(doc, baselineDoc, model.k);
+  const table = compareTable(doc, compared, model.k);
   await expect(tables.getByRole("table")).toHaveCount(1);
   const drawn = tables.getByRole("table", { name: table.title, exact: true });
   await expect(drawn).toBeVisible();

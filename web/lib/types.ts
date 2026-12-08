@@ -1190,9 +1190,11 @@ export interface paths {
          * List Eval Runs
          * @description List every saved eval run, newest first.
          *
-         *     A file that is not a JSON object still lists, as kind ``unreadable``
-         *     (a run caught half-written stays visible); only files named like a run
-         *     (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list at all.
+         *     A file that is not a JSON object the API can send still lists, as kind
+         *     ``unreadable`` and never chartable (a run caught half-written stays
+         *     visible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.
+         *     Only files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list
+         *     at all.
          *
          *     Args:
          *         results_dir: The folder the evals save their runs in.
@@ -1238,8 +1240,10 @@ export interface paths {
          *             run saved in the folder — names not shaped like a run, and names
          *             or symlinks leading out of the folder, included;
          *             ``422 eval_run_unreadable`` when the run's file is there but is
-         *             not a JSON object (a run caught half-written, or damaged by
-         *             hand).
+         *             not a JSON object the API can send — a run caught half-written,
+         *             damaged by hand, or holding text that isn't UTF-8 or nesting too
+         *             deep (:func:`~varagity.eval.runs.load_run`) — the runs the list
+         *             shows as ``unreadable``.
          */
         get: operations["get_eval_run_api_evals__run__get"];
         put?: never;
@@ -1855,7 +1859,9 @@ export interface components {
          *         kind: The document's own ``kind`` (``retrieval_matrix``,
          *             ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
          *             ``graph_eval``); ``unreadable`` when the file is not a JSON
-         *             object, ``unknown`` when it is one that names no kind.
+         *             object the API can send (opening it answers
+         *             ``422 eval_run_unreadable``), ``unknown`` when it is one that
+         *             names no kind.
          *         timestamp: When the run was saved (UTC): the document's
          *             ``timestamp``, else the stamp in its name.
          *         corpus: What the run measured, when the file says: a cookbook run's
@@ -1864,7 +1870,8 @@ export interface components {
          *         n_queries: How many questions it asked: ``n_queries``, else a chat
          *             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
          *         chartable: Whether the page can chart it — a matrix or cookbook run
-         *             whose every config carries its label and index group.
+         *             whose every config carries its label and index group, and whose
+         *             ``k_values`` hold a k the page reads: a finite number.
          *         size_bytes: The file's size.
          */
         EvalRunOut: {

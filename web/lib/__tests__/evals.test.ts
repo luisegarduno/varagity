@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EvalRun } from "@/lib/api";
 import {
@@ -8,6 +8,8 @@ import {
   cellRepeat,
   cellText,
   cellTone,
+  changesCompare,
+  changesRun,
   chartModel,
   chartNotice,
   chartSubtitle,
@@ -42,6 +44,8 @@ import {
   tableSections,
   type ChartBar,
   type ChartModel,
+  type ComparedRuns,
+  type EvalsParams,
   type RunDocument,
   type RunRow,
   type RunTable,
@@ -248,6 +252,44 @@ describe("pickRun", () => {
   it("picks nothing when nothing is saved", () => {
     expect(pickRun([], null)).toBeNull();
     expect(pickRun([], COOKBOOK.name)).toBeNull();
+  });
+});
+
+describe("changesRun", () => {
+  const RUNS = [COOKBOOK, GRAPH, OLD_MATRIX];
+  const asking = (name: string | null): EvalsParams => ({
+    run: name,
+    compare: null,
+    k: null,
+  });
+
+  it("pins the run shown in place of a ?run= that names no saved run", () => {
+    // /evals?run=…-cookbok (a typo) shows the default under a notice; picking
+    // that run writes its name over the typo, which clears the notice.
+    const requested = asking("20261203T224004Z-cookbok");
+    const shown = pickRun(RUNS, requested.run)!;
+    expect(shown).toBe(COOKBOOK);
+    expect(changesRun(requested, shown, COOKBOOK.name)).toBe(true);
+    expect(changesRun(requested, shown, GRAPH.name)).toBe(true);
+  });
+
+  it("pins the only saved run, one without a chart, in place of a stale name", () => {
+    // No compare or k control shows for it: the run picker is the only way out.
+    const requested = asking("nope");
+    const shown = pickRun([GRAPH], requested.run)!;
+    expect(shown).toBe(GRAPH);
+    expect(changesRun(requested, shown, GRAPH.name)).toBe(true);
+  });
+
+  it("leaves the URL as it is for the run it asks for", () => {
+    expect(changesRun(asking(GRAPH.name), GRAPH, GRAPH.name)).toBe(false);
+    // Bare /evals asks for the default run: the run it shows.
+    expect(changesRun(asking(null), COOKBOOK, COOKBOOK.name)).toBe(false);
+  });
+
+  it("moves to any other run", () => {
+    expect(changesRun(asking(GRAPH.name), GRAPH, COOKBOOK.name)).toBe(true);
+    expect(changesRun(asking(null), COOKBOOK, OLD_MATRIX.name)).toBe(true);
   });
 });
 
@@ -1348,6 +1390,42 @@ describe("sweepTable", () => {
     ]);
   });
 
+  it("escapes every character Python's repr() does: what str.isprintable() rejects", () => {
+    // The facts, and the line Python printed for them (the CLI's
+    // `f"…{data['unresolved_facts']}"`), as Python wrote both: an NBSP that
+    // missed reads `\xa0`, as in the terminal, not as a plain space.
+    const facts = [
+      "foo\xa0bar",
+      "next\x85line",
+      "file\x1cseparator",
+      "zero\u{200b}width",
+      "\u{feff}bom",
+      "thin\u{2009}space",
+      "ideographic\u{3000}space",
+      "line\u{2028}separator",
+      "paragraph\u{2029}separator",
+      "del\x7f",
+      "nul\x00",
+      "soft\xadhyphen",
+      "caf\xe9",
+      "lone\u{d800}surrogate",
+      "rocket \u{1f680}",
+      "tag\u{e0001}",
+      "private\u{e000}",
+      "unassigned\u{378}",
+      `it's\xa0"x"`,
+      "Moorhen's\u{200b}dredge",
+      "back\\slash\ttab",
+    ];
+    const unprintable = {
+      ...MATRIX_DOC,
+      chunker_sweep: { semantic: sweptChunker(13, 128.12, facts, 0.5) },
+    };
+    expect(sweepTable(unprintable)!.notes).toEqual([
+      "semantic: 21 golden fact(s) not found in any chunk (guaranteed misses): ['foo\\xa0bar', 'next\\x85line', 'file\\x1cseparator', 'zero\\u200bwidth', '\\ufeffbom', 'thin\\u2009space', 'ideographic\\u3000space', 'line\\u2028separator', 'paragraph\\u2029separator', 'del\\x7f', 'nul\\x00', 'soft\\xadhyphen', 'café', 'lone\\ud800surrogate', 'rocket 🚀', 'tag\\U000e0001', 'private\\ue000', 'unassigned\\u0378', 'it\\'s\\xa0\"x\"', \"Moorhen's\\u200bdredge\", 'back\\\\slash\\ttab']",
+    ]);
+  });
+
   it("prints a sweep from before the strategy table by its raw keys", () => {
     const old = {
       ...MATRIX_DOC,
@@ -1579,6 +1657,60 @@ describe("chatTables", () => {
       80,
     );
     expect(second).toBe("simple: How deep is the second corridor?");
+  });
+
+  it("collapses whitespace as Python's str.split() does, not as JavaScript's \\s", () => {
+    const engines = CHAT_DOC.engines as Record<string, Record<string, unknown>>;
+    // One engine that searched with the turn's own words.
+    const asked = (words: string): RunDocument => ({
+      ...CHAT_DOC,
+      engines: {
+        condense_context: {
+          ...engines.condense_context,
+          conversations: [
+            {
+              name: "kelp-corridor",
+              turns: [
+                savedTurn(0, null, "Q?", "Q?", false, { a: 1 }),
+                savedTurn(1, "pronoun", words, words, true, { a: 2 }),
+              ],
+            },
+          ],
+        },
+      },
+    });
+    // Each text, then the CLI's `_snippet` of it at 48 characters (the
+    // follow-up) and at 80 (what it searched with), as Python printed them.
+    const cases: [string, string, string][] = [
+      // U+001C–U+001F and U+0085 are whitespace to Python, not to \s.
+      [
+        "How\x1cdeep\x1dis\x1ethe\x1fkelp\x85corridor?",
+        "How deep is the kelp corridor?",
+        "How deep is the kelp corridor?",
+      ],
+      // U+FEFF is whitespace to \s, not to Python.
+      [
+        "\u{feff}How deep is it?\u{feff}",
+        "\u{feff}How deep is it?\u{feff}",
+        "\u{feff}How deep is it?\u{feff}",
+      ],
+      // Both split on these; neither on U+200B.
+      [
+        "a\xa0b\u{3000}c\u{2028}d\u{2029}e\u{200b}f",
+        "a b c d e\u{200b}f",
+        "a b c d e\u{200b}f",
+      ],
+      // The cut counts what the collapse left.
+      [
+        Array(12).fill("word").join("\x85"),
+        "word word word word word word word word word wo…",
+        "word word word word word word word word word word word word",
+      ],
+    ];
+    for (const [words, followUp, searched] of cases) {
+      const [row] = terminal(chatTables(asked(words))![1]);
+      expect([row[2], row[4]]).toEqual([followUp, searched]);
+    }
   });
 
   it("scores the follow-ups under the first method when the run has no reranked one", () => {
@@ -2326,11 +2458,43 @@ describe("chartNotice", () => {
     );
   });
 
-  it("says a chartable run with no k values has nothing to draw", () => {
-    expect(chartNotice(COOKBOOK, { ...COOKBOOK_DOC, k_values: [] })).toEqual({
-      lead: "No chart for this run.",
-      body: "Its file records no k values, so there is no recall@k to draw.",
-    });
+  /** The notice of a matrix or cookbook run whose file records no k values. */
+  const NO_K_NOTICE = {
+    lead: "No chart for this run.",
+    body: "Its file records no k values, so there is no recall@k to draw. Showing this run's top-level fields.",
+  };
+
+  it("says a matrix or cookbook run with no k values has nothing to draw", () => {
+    // The API calls none of these chartable (its is_chartable reads k values
+    // as kValues does), so the list shows each as table only; and with no k
+    // there is no configs table either, so the file's fields show.
+    const listed = { ...COOKBOOK, chartable: false };
+    const unset = Object.fromEntries(
+      Object.entries(COOKBOOK_DOC).filter(([key]) => key !== "k_values"),
+    );
+    for (const doc of [
+      unset,
+      { ...COOKBOOK_DOC, k_values: [] },
+      { ...COOKBOOK_DOC, k_values: [true] },
+      { ...COOKBOOK_DOC, k_values: ["5"] },
+      { ...COOKBOOK_DOC, k_values: [null] },
+    ]) {
+      expect(runTables(doc).map((table) => table.title)).toEqual([
+        "Top-level fields",
+      ]);
+      expect(chartNotice(listed, doc)).toEqual(NO_K_NOTICE);
+    }
+    // One from before the strategy table too: never "matrix runs have no chart".
+    expect(chartNotice(OLD_MATRIX, { ...OLD_MATRIX_DOC, k_values: [] })).toEqual(
+      NO_K_NOTICE,
+    );
+  });
+
+  it("says the same of a run listed as chartable whose file has no k values when opened", () => {
+    // Edited by hand between the two reads: the list's row is the older.
+    expect(chartNotice(COOKBOOK, { ...COOKBOOK_DOC, k_values: [] })).toEqual(
+      NO_K_NOTICE,
+    );
   });
 
   it("names the tables the page draws under it, by the same rule", () => {
@@ -2427,6 +2591,19 @@ const FIRST_COOKBOOK_DOC: RunDocument = {
   ),
 };
 
+/**
+ * A comparison with `baselineDoc` as the page makes one: the two runs as
+ * the list has them, by default the newest cookbook run (selected) and the
+ * first (baseline), whose listed times are their files'.
+ */
+function versus(
+  baselineDoc: RunDocument,
+  baseline: EvalRun = COOKBOOK_FIRST,
+  selected: EvalRun = COOKBOOK,
+): ComparedRuns {
+  return { selected, baseline, baselineDoc };
+}
+
 /** Each facet's pairs as the chart draws them: label, baseline → selected, status. */
 function paired(model: ChartModel): string[][] {
   return model.facets.map((facet) =>
@@ -2519,6 +2696,45 @@ describe("keptCompare", () => {
   });
 });
 
+describe("changesCompare", () => {
+  const asking = (compare: string | null): EvalsParams => ({
+    run: COOKBOOK.name,
+    compare,
+    k: null,
+  });
+
+  it("clears a ?compare= the page ignores when None is picked", () => {
+    // The picker shows None for each: unknown, another kind, the run itself,
+    // a run without a chart.
+    for (const ignored of [
+      "nope",
+      MATRIX.name,
+      COOKBOOK.name,
+      UNREADABLE.name,
+    ]) {
+      const requested = asking(ignored);
+      expect(pickCompare(LISTED, COOKBOOK, requested.compare)).toBeNull();
+      expect(changesCompare(requested, null), ignored).toBe(true);
+    }
+  });
+
+  it("leaves the URL as it is for the comparison it asks for", () => {
+    expect(changesCompare(asking(null), null)).toBe(false);
+    expect(
+      changesCompare(asking(COOKBOOK_FIRST.name), COOKBOOK_FIRST.name),
+    ).toBe(false);
+  });
+
+  it("moves to any other comparison, or to none", () => {
+    expect(changesCompare(asking(null), COOKBOOK_FIRST.name)).toBe(true);
+    expect(changesCompare(asking(COOKBOOK_FIRST.name), COOKBOOK_MID.name)).toBe(
+      true,
+    );
+    expect(changesCompare(asking(COOKBOOK_FIRST.name), null)).toBe(true);
+    expect(changesCompare(asking("nope"), COOKBOOK_MID.name)).toBe(true);
+  });
+});
+
 describe("compareOptions", () => {
   it("offers None, then each candidate as the run picker prints it", () => {
     expect(
@@ -2579,7 +2795,9 @@ describe("chartModel, comparing two runs", () => {
   it("pairs the bars by config key, the selected run's order first", () => {
     // The page's manual check: three pairs at 15.7% and below, then five
     // configs only the newer run measured.
-    expect(paired(chartModel(COOKBOOK_DOC, 20, FIRST_COOKBOOK_DOC))).toEqual([
+    expect(
+      paired(chartModel(COOKBOOK_DOC, 20, versus(FIRST_COOKBOOK_DOC))),
+    ).toEqual([
       [
         "semantic 15.7% → 15.7% (both)",
         "hybrid 10.7% → 10.7% (both)",
@@ -2596,7 +2814,11 @@ describe("chartModel, comparing two runs", () => {
   });
 
   it("marks a config only the baseline has dropped, under a group only it names", () => {
-    const swapped = chartModel(FIRST_COOKBOOK_DOC, 20, COOKBOOK_DOC);
+    const swapped = chartModel(
+      FIRST_COOKBOOK_DOC,
+      20,
+      versus(COOKBOOK_DOC, COOKBOOK, COOKBOOK_FIRST),
+    );
     expect(swapped.facets.map((facet) => facet.label)).toEqual([
       "non-contextual index",
       "contextual index",
@@ -2615,7 +2837,7 @@ describe("chartModel, comparing two runs", () => {
   it("puts a config only the baseline has after the selected run's, in its group", () => {
     const selected = scored({ b: [0.9, 0.9], c: [0.8, 0.8] });
     const baseline = scored({ a: [0.7, 0.7], b: [0.95, 0.95] });
-    expect(paired(chartModel(selected, 20, baseline))).toEqual([
+    expect(paired(chartModel(selected, 20, versus(baseline)))).toEqual([
       [
         "b 5.0% → 10.0% (both) best",
         "c — → 20.0% (new)",
@@ -2635,7 +2857,7 @@ describe("chartModel, comparing two runs", () => {
         },
       },
     };
-    const model = chartModel(COOKBOOK_DOC, 20, moved);
+    const model = chartModel(COOKBOOK_DOC, 20, versus(moved));
     expect(
       model.facets.map((facet) =>
         facet.bars
@@ -2646,9 +2868,11 @@ describe("chartModel, comparing two runs", () => {
   });
 
   it("gives the paired bars no fill of their own, so each run's bar keeps its color", () => {
-    const bars = chartModel(COOKBOOK_DOC, 20, FIRST_COOKBOOK_DOC).facets.flatMap(
-      (facet) => facet.bars,
-    );
+    const bars = chartModel(
+      COOKBOOK_DOC,
+      20,
+      versus(FIRST_COOKBOOK_DOC),
+    ).facets.flatMap((facet) => facet.bars);
     expect(bars).toHaveLength(8);
     // Recharts spreads a row over its bars' props: even `fill: undefined`
     // would override the <Bar>'s own fill.
@@ -2660,7 +2884,7 @@ describe("chartModel, comparing two runs", () => {
   });
 
   it("keeps the selected run's numbers for the tooltip, and the pair's", () => {
-    const [semantic] = chartModel(COOKBOOK_DOC, 20, FIRST_COOKBOOK_DOC)
+    const [semantic] = chartModel(COOKBOOK_DOC, 20, versus(FIRST_COOKBOOK_DOC))
       .facets[0].bars;
     expect(semantic).toEqual<ChartBar>({
       key: "semantic_noncontextual",
@@ -2674,8 +2898,11 @@ describe("chartModel, comparing two runs", () => {
       baseline: expect.closeTo(15.7402, 4),
       status: "both",
     });
-    const [dropped] = chartModel(FIRST_COOKBOOK_DOC, 20, COOKBOOK_DOC)
-      .facets[1].bars;
+    const [dropped] = chartModel(
+      FIRST_COOKBOOK_DOC,
+      20,
+      versus(COOKBOOK_DOC, COOKBOOK, COOKBOOK_FIRST),
+    ).facets[1].bars;
     expect(dropped).toMatchObject({
       label: "semantic",
       failed: null,
@@ -2686,19 +2913,22 @@ describe("chartModel, comparing two runs", () => {
     });
   });
 
-  it("names the two runs by their save times", () => {
-    expect(chartModel(COOKBOOK_DOC, 20, FIRST_COOKBOOK_DOC).comparison).toEqual(
-      {
-        baseline: "2026-12-02 21:54 (baseline)",
-        selected: "2026-12-03 22:40 (selected)",
-        baselineLacksK: false,
-      },
-    );
+  it("names the two runs by the save times the run list gives them", () => {
+    expect(
+      chartModel(COOKBOOK_DOC, 20, versus(FIRST_COOKBOOK_DOC)).comparison,
+    ).toEqual({
+      baseline: "2026-12-02 21:54 (baseline)",
+      selected: "2026-12-03 22:40 (selected)",
+      baselineLacksK: false,
+    });
     expect(chartModel(COOKBOOK_DOC, 20).comparison).toBeNull();
+    // Not by the files' own: a file without one is named all the same.
     const untimed = { ...FIRST_COOKBOOK_DOC, timestamp: undefined };
-    expect(chartModel(untimed, 20, untimed).comparison).toMatchObject({
-      baseline: "Baseline",
-      selected: "Selected",
+    expect(
+      chartModel(untimed, 20, versus(untimed)).comparison,
+    ).toMatchObject({
+      baseline: "2026-12-02 21:54 (baseline)",
+      selected: "2026-12-03 22:40 (selected)",
     });
   });
 
@@ -2706,10 +2936,10 @@ describe("chartModel, comparing two runs", () => {
     const selected = scored({ a: [0.96, 0.96] });
     const baseline = scored({ a: [0.82, 0.82] });
     expect(chartModel(selected, 20).max).toBe(5);
-    expect(chartModel(selected, 20, baseline).max).toBe(20);
+    expect(chartModel(selected, 20, versus(baseline)).max).toBe(20);
     // A dropped bar counts too.
     const gone = scored({ b: [0.82, 0.82] });
-    expect(chartModel(selected, 20, gone).max).toBe(20);
+    expect(chartModel(selected, 20, versus(gone)).max).toBe(20);
   });
 
   it("keeps k the selected run's, and says when the baseline has no scores there", () => {
@@ -2724,7 +2954,7 @@ describe("chartModel, comparing two runs", () => {
         },
       },
     };
-    const model = chartModel(COOKBOOK_DOC, 20, chatty);
+    const model = chartModel(COOKBOOK_DOC, 20, versus(chatty));
     expect(model.k).toBe(20);
     expect(model.kValues).toEqual([5, 10, 20]);
     expect(model.comparison?.baselineLacksK).toBe(true);
@@ -2733,18 +2963,20 @@ describe("chartModel, comparing two runs", () => {
       "Share of golden chunks missing from each configuration's top 20, averaged over 248 questions (1 − recall@20). Lower is better. The baseline run records no recall@20, so only the selected run's bars are drawn.",
     );
     // At a k both have, it draws.
-    expect(chartModel(COOKBOOK_DOC, 5, chatty).comparison?.baselineLacksK).toBe(
-      false,
-    );
+    expect(
+      chartModel(COOKBOOK_DOC, 5, versus(chatty)).comparison?.baselineLacksK,
+    ).toBe(false);
   });
 
   it("counts the questions and chunks only when both runs agree", () => {
-    expect(chartModel(COOKBOOK_DOC, 20, FIRST_COOKBOOK_DOC)).toMatchObject({
+    expect(
+      chartModel(COOKBOOK_DOC, 20, versus(FIRST_COOKBOOK_DOC)),
+    ).toMatchObject({
       questions: 248,
       chunks: 737,
     });
     const other = { ...FIRST_COOKBOOK_DOC, n_queries: 200, chunks_ingested: 9 };
-    const model = chartModel(COOKBOOK_DOC, 20, other);
+    const model = chartModel(COOKBOOK_DOC, 20, versus(other));
     expect(model).toMatchObject({ questions: null, chunks: null });
     expect(chartSubtitle(model)).toBe(
       "Share of golden chunks missing from each configuration's top 20 (1 − recall@20). Lower is better.",
@@ -2752,21 +2984,25 @@ describe("chartModel, comparing two runs", () => {
   });
 
   it("is all zero only when every run that measured a config found everything", () => {
-    const both = chartModel(SATURATED_DOC, 20, SATURATED_DOC);
+    const both = chartModel(SATURATED_DOC, 20, versus(SATURATED_DOC));
     expect(both.allZero).toBe(true);
     expect(allZeroNotice(both)).toEqual({
       lead: "Every configuration found every golden chunk in its top 20, in both runs.",
       body: "Failed retrievals are 0.0% for all 8 configs across the two runs, so neither can tell the strategies apart. Each asked 20 questions over 16 chunks.",
     });
-    expect(chartModel(SATURATED_DOC, 20, COOKBOOK_DOC).allZero).toBe(false);
-    expect(chartModel(COOKBOOK_DOC, 20, SATURATED_DOC).allZero).toBe(false);
+    expect(chartModel(SATURATED_DOC, 20, versus(COOKBOOK_DOC)).allZero).toBe(
+      false,
+    );
+    expect(chartModel(COOKBOOK_DOC, 20, versus(SATURATED_DOC)).allZero).toBe(
+      false,
+    );
     // A config one run lacks counts only where it was measured.
     const fewer = scored({ a: [1, 1] });
     const more = scored({ a: [1, 1], b: [1, 1] });
-    expect(chartModel(more, 20, fewer).allZero).toBe(true);
+    expect(chartModel(more, 20, versus(fewer)).allZero).toBe(true);
     // A baseline with no number for a shared config isn't a zero.
     const blank = scored({ a: { recall: {} } });
-    expect(chartModel(fewer, 20, blank).allZero).toBe(false);
+    expect(chartModel(fewer, 20, versus(blank)).allZero).toBe(false);
   });
 });
 
@@ -2774,14 +3010,18 @@ describe("barSummary", () => {
   it("reads one bar, or both runs' bars of a pair", () => {
     const [alone] = chartModel(COOKBOOK_DOC, 20).facets[0].bars;
     expect(barSummary(alone)).toBe("semantic 15.7%");
-    const model = chartModel(COOKBOOK_DOC, 20, FIRST_COOKBOOK_DOC);
+    const model = chartModel(COOKBOOK_DOC, 20, versus(FIRST_COOKBOOK_DOC));
     expect(barSummary(model.facets[0].bars[0])).toBe(
       "semantic: baseline 15.7%, selected 15.7%",
     );
     expect(barSummary(model.facets[1].bars[3])).toBe(
       "hybrid + rerank: new, selected 4.4%",
     );
-    const swapped = chartModel(FIRST_COOKBOOK_DOC, 20, COOKBOOK_DOC);
+    const swapped = chartModel(
+      FIRST_COOKBOOK_DOC,
+      20,
+      versus(COOKBOOK_DOC, COOKBOOK, COOKBOOK_FIRST),
+    );
     expect(barSummary(swapped.facets[1].bars[1])).toBe(
       "BM25: dropped, baseline 10.9%",
     );
@@ -2790,7 +3030,7 @@ describe("barSummary", () => {
 
 describe("compareTable", () => {
   it("sets each config's scores at k side by side, baseline, selected and Δ", () => {
-    const table = compareTable(COOKBOOK_DOC, FIRST_COOKBOOK_DOC, 20);
+    const table = compareTable(COOKBOOK_DOC, versus(FIRST_COOKBOOK_DOC), 20);
     expect(table.columns).toEqual([
       { label: "Configuration" },
       { label: "recall@20 baseline", numeric: true, dim: true },
@@ -2836,7 +3076,11 @@ describe("compareTable", () => {
   });
 
   it("marks a config only the baseline has dropped", () => {
-    const table = compareTable(FIRST_COOKBOOK_DOC, COOKBOOK_DOC, 5);
+    const table = compareTable(
+      FIRST_COOKBOOK_DOC,
+      versus(COOKBOOK_DOC, COOKBOOK, COOKBOOK_FIRST),
+      5,
+    );
     expect(table.rows[5].cells).toEqual([
       "semantic",
       "0.772",
@@ -2865,7 +3109,7 @@ describe("compareTable", () => {
       still: [0.85, 0.5],
       nudge: [0.8501, 0.4999],
     });
-    const rows = compareTable(selected, baseline, 20).rows.slice(1);
+    const rows = compareTable(selected, versus(baseline), 20).rows.slice(1);
     expect(rows.map((row) => [row.cells[3], row.cells[6]])).toEqual([
       [
         { text: "+0.050", tone: "better" },
@@ -2891,7 +3135,7 @@ describe("compareTable", () => {
   it("shows a dash for a score either run has no number for", () => {
     const baseline = scored({ a: { recall: at(0.5, 0.5, 0.5) } });
     const selected = scored({ a: { pass: at(0.5, 0.5, 0.5) } });
-    expect(compareTable(selected, baseline, 20).rows[1].cells).toEqual([
+    expect(compareTable(selected, versus(baseline), 20).rows[1].cells).toEqual([
       "a",
       "0.500",
       DASH,
@@ -2906,17 +3150,19 @@ describe("compareTable", () => {
     const pairing =
       "Rows pair the two runs by config key. Δ is selected − baseline, so up is better.";
     const note = `Baseline 2026-12-02 21:54 → selected 2026-12-03 22:40. ${pairing}`;
-    expect(compareTable(COOKBOOK_DOC, FIRST_COOKBOOK_DOC, 20).notes).toEqual([
-      note,
-    ]);
+    expect(
+      compareTable(COOKBOOK_DOC, versus(FIRST_COOKBOOK_DOC), 20).notes,
+    ).toEqual([note]);
     const chatty = { ...FIRST_COOKBOOK_DOC, k_values: [1, 3, 5] };
-    expect(compareTable(COOKBOOK_DOC, chatty, 20).notes).toEqual([
+    expect(compareTable(COOKBOOK_DOC, versus(chatty), 20).notes).toEqual([
       note,
       "The baseline run records no scores at k = 20, so its columns are dashes.",
     ]);
-    // A file without a save time can't be named by one: the line says only how rows pair.
+    // The times are the run list's, so a file without its own is named too.
     const untimed = { ...FIRST_COOKBOOK_DOC, timestamp: undefined };
-    expect(compareTable(COOKBOOK_DOC, untimed, 20).notes).toEqual([pairing]);
+    expect(compareTable(COOKBOOK_DOC, versus(untimed), 20).notes).toEqual([
+      note,
+    ]);
   });
 
   it("lists configs that name no listed group after the groups, and skips an empty group", () => {
@@ -2931,15 +3177,59 @@ describe("compareTable", () => {
       ...scored({}),
       configs: { stray: { label: "stray", index: "nowhere", recall: at(1, 1, 1) } },
     };
-    expect(outline(compareTable(selected, baseline, 20))).toEqual([
+    expect(outline(compareTable(selected, versus(baseline), 20))).toEqual([
       "[contextual index]",
       "  a",
       "stray",
     ]);
     // The chart leaves the stray config out.
     expect(
-      chartModel(selected, 20, baseline).facets.map((facet) => facet.key),
+      chartModel(selected, 20, versus(baseline)).facets.map(
+        (facet) => facet.key,
+      ),
     ).toEqual(["contextual"]);
+  });
+});
+
+describe("a compared run's save time", () => {
+  // Far enough from UTC that a stamp read as local time moves by hours.
+  beforeEach(() => {
+    vi.stubEnv("TZ", "America/Chicago");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("reads in the legend, the tooltips and the table's line as in the run's badge", () => {
+    // The pin holds: here an ISO stamp without an offset reads 6 h later.
+    expect(new Date("2026-12-03T22:40:04").toISOString()).toBe(
+      "2026-12-04T04:40:04.000Z",
+    );
+    // A baseline stamped past the years the API reads, so it lists the run
+    // by the stamp in its name, and its row as `summarize_run` makes it.
+    const baselineDoc = {
+      ...FIRST_COOKBOOK_DOC,
+      timestamp: "9999-12-31T23:59:59-05:00",
+    };
+    const baseline = { ...COOKBOOK_FIRST, timestamp: "2026-12-02T21:54:56Z" };
+    // A selected run stamped without an offset, which the API reads as UTC.
+    const selected = { ...COOKBOOK, timestamp: "2026-12-03T22:40:04Z" };
+    expect(runBadges(selected)).toContain("2026-12-03 22:40 UTC");
+    expect(runBadges(baseline)).toContain("2026-12-02 21:54 UTC");
+    const compared = { selected, baseline, baselineDoc };
+
+    // Either form `datetime.fromisoformat` reads.
+    for (const stamp of ["2026-12-03T22:40:04", "2026-12-03 22:40:04"]) {
+      const doc = { ...COOKBOOK_DOC, timestamp: stamp };
+      // The legend and each bar's tooltip print these two labels.
+      expect(chartModel(doc, 20, compared).comparison).toMatchObject({
+        baseline: "2026-12-02 21:54 (baseline)",
+        selected: "2026-12-03 22:40 (selected)",
+      });
+      expect(compareTable(doc, compared, 20).notes[0]).toMatch(
+        /^Baseline 2026-12-02 21:54 → selected 2026-12-03 22:40\. /,
+      );
+    }
   });
 });
 
@@ -2965,8 +3255,9 @@ describe("cellRepeat", () => {
 
 describe("comparisonTables", () => {
   it("puts the selected run's lines under the comparison's own", () => {
-    const tables = comparisonTables(NOTED_COOKBOOK_DOC, FIRST_COOKBOOK_DOC, 20);
-    const compared = compareTable(NOTED_COOKBOOK_DOC, FIRST_COOKBOOK_DOC, 20);
+    const runs = versus(FIRST_COOKBOOK_DOC);
+    const tables = comparisonTables(NOTED_COOKBOOK_DOC, runs, 20);
+    const compared = compareTable(NOTED_COOKBOOK_DOC, runs, 20);
     expect(tables).toEqual([
       {
         ...compared,
@@ -2974,16 +3265,17 @@ describe("comparisonTables", () => {
       },
     ]);
     // The baseline's lines are its own run's: swapped, none of them show.
-    expect(
-      comparisonTables(FIRST_COOKBOOK_DOC, NOTED_COOKBOOK_DOC, 20),
-    ).toEqual([compareTable(FIRST_COOKBOOK_DOC, NOTED_COOKBOOK_DOC, 20)]);
+    const swapped = versus(NOTED_COOKBOOK_DOC, COOKBOOK, COOKBOOK_FIRST);
+    expect(comparisonTables(FIRST_COOKBOOK_DOC, swapped, 20)).toEqual([
+      compareTable(FIRST_COOKBOOK_DOC, swapped, 20),
+    ]);
   });
 
   it("keeps a matrix run's cap line and chunker sweep under the comparison", () => {
     const selected = { ...MATRIX_DOC, rerank_cap_counted_in: "mixed" };
     const [compared, sweep, ...rest] = comparisonTables(
       selected,
-      UNSWEPT_MATRIX_DOC,
+      versus(UNSWEPT_MATRIX_DOC),
       5,
     );
     expect(compared.title).toBe("Recall and pass@5, side by side");
@@ -2994,8 +3286,8 @@ describe("comparisonTables", () => {
 
   it("adds nothing for a kind the CLI prints nothing after, whatever its fields", () => {
     const novel = { ...NOTED_COOKBOOK_DOC, kind: "novel_eval" };
-    expect(comparisonTables(novel, FIRST_COOKBOOK_DOC, 20)).toEqual([
-      compareTable(novel, FIRST_COOKBOOK_DOC, 20),
+    expect(comparisonTables(novel, versus(FIRST_COOKBOOK_DOC), 20)).toEqual([
+      compareTable(novel, versus(FIRST_COOKBOOK_DOC), 20),
     ]);
   });
 });
