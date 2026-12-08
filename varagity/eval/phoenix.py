@@ -47,6 +47,7 @@ from varagity.eval.evaluate import RESULTS_DIR
 from varagity.eval.runs import (
     CHART_KINDS,
     RunUnreadableError,
+    chart_k_values,
     is_chartable,
     load_run,
     newest_chartable,
@@ -57,7 +58,11 @@ from varagity.eval.runs import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_URL = "http://localhost:6006"
-"""Where ``docker compose --profile phoenix up -d`` serves Phoenix (``PHOENIX_PORT`` moves it)."""
+"""Where the compose profile serves Phoenix (``PHOENIX_PORT`` moves it).
+
+``docker compose --profile phoenix up -d --wait phoenix`` starts it and
+nothing else, and returns once it answers.
+"""
 
 # One question's saved ranks under one config: each golden chunk id → its
 # 1-based rank in the retrieved list, or None when it was not retrieved.
@@ -213,12 +218,14 @@ def import_run(
     order: an existing dataset of the run's name is refused (or, with
     ``replace``, its experiments are deleted); the questions are uploaded
     as the dataset; and each config's experiment is created and scored
-    (:func:`import_order`), its task a lookup into the run's saved ranks.
+    (:func:`import_order`), its task a lookup into the run's saved ranks,
+    then read back to check that Phoenix stored every run and score.
 
     Args:
         name: The run to import (``20261203T224004Z-cookbook``); ``None``
             imports the newest run ``/evals`` charts.
-        base_url: Phoenix's address.
+        base_url: Phoenix's address: ``http://`` or ``https://``, with a
+            host.
         replace: Import a run whose dataset Phoenix already has, deleting
             that dataset's experiments first.
         results_dir: The folder the evals save their runs in.
@@ -232,9 +239,11 @@ def import_run(
     Raises:
         PhoenixImportError: If no such run is saved, or it can't be read, or
             it is not a charted matrix or cookbook run with every question's
-            ranks (all before Phoenix is contacted); if Phoenix already has
-            its dataset and ``replace`` is not set; or if Phoenix can't be
-            reached, refuses the request, or stops partway through.
+            ranks, or ``base_url`` is not a valid address (all before
+            Phoenix is contacted); if Phoenix already has its dataset and
+            ``replace`` is not set; or if Phoenix can't be reached,
+            ``base_url`` doesn't answer as its API, or Phoenix refuses or
+            fails the request or stops partway through.
         ModuleNotFoundError: If ``arize-phoenix-client`` (the ``eval``
             dependency group) is not installed.
     """
@@ -245,6 +254,12 @@ def import_run(
     if client is None:
         from phoenix.client import Client
 
+        problem = _address_problem(base_url)
+        if problem is not None:
+            raise PhoenixImportError(
+                f"{base_url} is not a valid address ({problem}): name Phoenix's root address "
+                f"with --url (e.g. {DEFAULT_URL})"
+            )
         client = Client(base_url=base_url)
 
     existing = _existing_datasets(client, upload.name, base_url)
@@ -290,11 +305,18 @@ def import_run(
                 experiment_metadata=experiment.metadata,
                 print_summary=False,
             )
-            shortfall = _shortfall(ran, len(dataset.examples), len(evaluators))
+            shortfall = _shortfall(
+                client, ran["experiment_id"], len(dataset.examples), len(evaluators)
+            )
             if shortfall is not None:
                 raise partway(f"{experiment.key} {shortfall}")
         url = client.experiments.get_dataset_experiments_url(dataset.id)
-    except (httpx.HTTPError, DatasetUploadError) as error:
+    except (httpx.HTTPError, DatasetUploadError, ValueError) as error:
+        # ValueError is how the client reports an answer it can't use: a 404
+        # it names ("Experiment not found"), a dataset its evaluation couldn't
+        # fetch, a body that isn't JSON. None of this block's own code raises
+        # one; the task and evaluators run in run_experiment's executor, which
+        # records their errors as failed runs and scores for _shortfall to find.
         raise partway(error) from error
     return PhoenixImport(
         run=upload.name,
@@ -348,19 +370,27 @@ def _prepare(name: str, document: Mapping[str, Any], size_bytes: int) -> _Upload
 
     Raises:
         PhoenixImportError: If the run is not a charted matrix or cookbook
-            run, or any question lacks its query, its golden chunks, or the
-            ranks of exactly those chunks under every config.
+            run (the reason names its kind, its k values holding no k to
+            chart at, or its configs lacking labels and index groups), if a
+            k is not a positive integer, or if any question lacks its query,
+            its golden chunks, or the ranks of exactly those chunks under
+            every config.
     """
 
     def refuse(reason: str) -> PhoenixImportError:
         return PhoenixImportError(f"{name} can't be imported: {reason}")
 
     kind = document.get("kind")
-    if kind not in CHART_KINDS:
+    # A string first: a list or object kind can't be hashed to look it up.
+    if not isinstance(kind, str) or kind not in CHART_KINDS:
         raise refuse(
             f"its kind is {kind!r}, and only matrix and cookbook runs save each "
             "config's per-question ranks"
         )
+    if not chart_k_values(document):
+        raise refuse("its k_values hold no k that /evals can chart at")
+    # Given a k to chart at, all is_chartable can still find missing is the
+    # strategy table's labels and index groups.
     if not is_chartable(document):
         raise refuse(
             "it was saved before the strategy table, so its configs carry no label "
@@ -468,11 +498,43 @@ def _example_metadata(position: int, entry: Mapping[str, Any]) -> dict[str, Any]
     return metadata
 
 
+def _address_problem(base_url: str) -> str | None:
+    """Say why ``base_url`` can't be Phoenix's address, if it can't.
+
+    Checked before the client is built. An address httpx can't parse fails
+    as the client is built, with an ``InvalidURL`` that is no ``HTTPError``.
+    httpx builds a client for any other, but one with another scheme or
+    none (``localhost:6006`` reads as the scheme ``localhost``), or with no
+    host, then fails its first request as a transport error, which would
+    read as a Phoenix that is down.
+
+    Args:
+        base_url: The address to check.
+
+    Returns:
+        The problem, worded to sit in parentheses after the address: httpx's
+        own reason for one it can't parse, else what the address lacks.
+        ``None`` for an ``http://`` or ``https://`` address with a host.
+    """
+    try:
+        url = httpx.URL(base_url)
+    except httpx.InvalidURL as error:
+        return str(error)
+    if url.scheme not in ("http", "https"):
+        return "it doesn't start with http:// or https://"
+    if not url.host:
+        return "it names no host"
+    return None
+
+
 def _existing_datasets(client: Any, name: str, base_url: str) -> list[str]:
     """Ask Phoenix for the ids of its datasets named ``name``.
 
     The first call an import makes, so it is also where an unreachable
-    Phoenix, or one that wants a login, is told apart from a later failure.
+    Phoenix, one that wants a login (a 401 or a 403), or an address that is
+    not its API is told apart from a later failure. Such an address answers
+    the listing with a 404 or a redirect (which the client doesn't follow),
+    or, at one of Phoenix's pages, with its app's HTML.
 
     Args:
         client: The Phoenix client.
@@ -483,21 +545,39 @@ def _existing_datasets(client: Any, name: str, base_url: str) -> list[str]:
         The matching datasets' ids (Phoenix keeps names unique: at most one).
 
     Raises:
-        PhoenixImportError: If Phoenix can't be reached or refuses the
-            request.
+        PhoenixImportError: If Phoenix can't be reached, or refuses or fails
+            the request, or ``base_url`` doesn't answer as its API.
     """
     try:
         datasets = client.datasets.list()
     except httpx.TransportError as error:
         raise PhoenixImportError(
             f"Phoenix isn't answering at {base_url} ({error}): start it with "
-            "`docker compose --profile phoenix up -d`, or name its address with --url"
+            "`docker compose --profile phoenix up -d --wait phoenix`, or name its address "
+            "with --url"
         ) from error
     except httpx.HTTPStatusError as error:
+        code = error.response.status_code
+        status = f"{code} {error.response.reason_phrase}"
+        if code in (401, 403):
+            message = (
+                f"Phoenix at {base_url} refused the request ({status}): the compose profile "
+                "runs it with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
+            )
+        elif code == 404 or 300 <= code < 400:
+            message = (
+                f"{base_url} doesn't answer as Phoenix's API ({status}): name Phoenix's root "
+                f"address with --url (e.g. {DEFAULT_URL})"
+            )
+        else:
+            # A Phoenix failing (a 5xx, say): no advice that could mislead.
+            message = f"Phoenix at {base_url} couldn't list its datasets ({status})"
+        raise PhoenixImportError(message) from error
+    except ValueError as error:
+        # The listing's only ValueError: an answer that doesn't decode as JSON.
         raise PhoenixImportError(
-            f"Phoenix at {base_url} refused the request "
-            f"({error.response.status_code} {error.response.reason_phrase}): the compose "
-            "profile runs it with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
+            f"{base_url} doesn't answer as Phoenix's API (it didn't return JSON): "
+            f"name Phoenix's root address with --url (e.g. {DEFAULT_URL})"
         ) from error
     return [str(dataset["id"]) for dataset in datasets if dataset.get("name") == name]
 
@@ -515,27 +595,34 @@ def _delete_experiments(client: Any, dataset_id: str) -> None:
     logger.info("deleted %d experiment(s) from the existing dataset", len(experiments))
 
 
-def _shortfall(ran: Mapping[str, Any], examples: int, scores: int) -> str | None:
+def _shortfall(client: Any, experiment_id: str, examples: int, scores: int) -> str | None:
     """Say what one experiment is missing in Phoenix, if anything.
 
-    ``run_experiment`` carries on past a run it could not store, and past a
-    Ctrl-C (its executor catches the signal and returns what it has), so
-    what it returns is checked: a short experiment's means would not be the
-    file's numbers. The task runs it returns are re-read from Phoenix.
+    ``run_experiment`` carries on past a run or a score it could not store,
+    and past a Ctrl-C (its executor catches the signal and returns what it
+    has), so the experiment is checked: a short experiment's means would
+    not be the file's numbers. It is checked as Phoenix holds it, read back
+    with ``get_experiment`` (whose scores are rebuilt from what Phoenix
+    stored), because what ``run_experiment`` returns can't show every lost
+    score: one Phoenix refused (an HTTP error on its
+    ``POST v1/experiment_evaluations``) is logged and returned like a
+    stored one, with no error and a placeholder ``DRY_RUN_…`` id.
 
     Args:
-        ran: What ``run_experiment`` returned.
+        client: The Phoenix client.
+        experiment_id: The experiment's id, as ``run_experiment`` returned it.
         examples: How many examples the dataset holds.
         scores: How many evaluators scored each run.
 
     Returns:
         What is missing, worded to follow the config key; ``None`` when
-        every question has its run and every score.
+        Phoenix holds every question's run and every score.
     """
-    runs = sum(1 for run in ran["task_runs"] if not run.get("error"))
+    stored = client.experiments.get_experiment(experiment_id=experiment_id)
+    runs = sum(1 for run in stored["task_runs"] if not run.get("error"))
     if runs < examples:
         return f"has runs for {runs} of its {examples} questions"
-    scored = sum(1 for evaluation in ran["evaluation_runs"] if evaluation.error is None)
+    scored = sum(1 for evaluation in stored["evaluation_runs"] if evaluation.error is None)
     if scored < examples * scores:
         return f"has {scored} of its {examples * scores} scores"
     return None

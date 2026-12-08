@@ -31,9 +31,11 @@ ResultsDirDep = Annotated[Path, Depends(get_results_dir)]
 def list_eval_runs(results_dir: ResultsDirDep) -> list[EvalRunOut]:
     """List every saved eval run, newest first.
 
-    A file that is not a JSON object still lists, as kind ``unreadable``
-    (a run caught half-written stays visible); only files named like a run
-    (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list at all.
+    A file that is not a JSON object the API can send still lists, as kind
+    ``unreadable`` and never chartable (a run caught half-written stays
+    visible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.
+    Only files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list
+    at all.
 
     Args:
         results_dir: The folder the evals save their runs in.
@@ -69,8 +71,10 @@ def get_eval_run(run: str, results_dir: ResultsDirDep) -> EvalRunResponse:
             run saved in the folder — names not shaped like a run, and names
             or symlinks leading out of the folder, included;
             ``422 eval_run_unreadable`` when the run's file is there but is
-            not a JSON object (a run caught half-written, or damaged by
-            hand).
+            not a JSON object the API can send — a run caught half-written,
+            damaged by hand, or holding text that isn't UTF-8 or nesting too
+            deep (:func:`~varagity.eval.runs.load_run`) — the runs the list
+            shows as ``unreadable``.
     """
     path = run_path(results_dir, run)
     if path is None:
@@ -86,7 +90,8 @@ def get_eval_run(run: str, results_dir: ResultsDirDep) -> EvalRunResponse:
             detail={
                 "code": "eval_run_unreadable",
                 "message": f"Eval run {run!r} can't be read: its file is not a JSON object "
-                "(a run caught half-written, or damaged by hand)",
+                "the API can send (a run caught half-written, damaged by hand, "
+                "or holding text that isn't UTF-8 or nesting too deep)",
             },
         ) from error
     summary = summarize_run(run, document, size_bytes=size_bytes)

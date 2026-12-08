@@ -86,6 +86,7 @@ than the matrix's: the eval corpus ingests ~16 chunks, so recall@20 is
 import json
 import logging
 import os
+import tempfile
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -979,8 +980,49 @@ def measure_strategies(
     )
 
 
+class ResultsUnwritable(RuntimeError):
+    """The results folder can't take a run; the message says why, in one line."""
+
+
+def ensure_results_writable(results_dir: Path = RESULTS_DIR) -> None:
+    """Prove, before an eval measures anything, that its run can be saved.
+
+    :func:`write_results` runs only once a whole eval has finished, so a
+    folder it can't write would cost the measurement and the tables printed
+    from it. The folder is created if it is missing, then a temporary file
+    is created in it and removed: the write is tried, not predicted with
+    ``os.access``, which can say yes to a write that then fails.
+
+    Args:
+        results_dir: The folder the run will be saved in.
+
+    Raises:
+        ResultsUnwritable: The folder can't be created or written. For a
+            permission error the message names the likely cause, Docker
+            recreating the folder root-owned while it was missing, and the
+            ``chown`` that fixes it.
+    """
+    try:
+        results_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=results_dir, prefix=".write-check-"):
+            pass
+    except PermissionError as error:
+        raise ResultsUnwritable(
+            f"{results_dir} can't be written ({error.strerror or error}), so the run would be "
+            "lost. Docker likely recreated the folder root-owned while it was missing: "
+            f'reclaim it with `sudo chown -R "$USER" {results_dir}`'
+        ) from error
+    except OSError as error:
+        raise ResultsUnwritable(
+            f"{results_dir} can't be written ({error.strerror or error}), so the run would be lost"
+        ) from error
+
+
 def write_results(kind: str, payload: dict[str, Any], *, results_dir: Path = RESULTS_DIR) -> Path:
     """Persist one evaluation run's results as timestamped JSON (spec §16).
+
+    The CLI checks the folder with :func:`ensure_results_writable` before
+    the eval starts, since this runs only at its end.
 
     Args:
         kind: Short result-file tag, one per eval target (``"matrix"``,

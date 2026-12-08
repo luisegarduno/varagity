@@ -92,7 +92,7 @@ shows `up == 0`; nothing scrapes or depends on Phoenix:
 |---|---|---|---|
 | `prefect-exporter` | `prefecthq/prometheus-prefect-exporter:3.6.1` | `docker compose --profile prefect-exporter up -d` | Flow/task-run metrics polled from the Prefect API; scraped in-network at `:8000` (no host port — `api` owns host 8000) |
 | `dcgm-exporter` | `nvidia/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04` | `docker compose --profile gpu-metrics up -d` | GPU VRAM/utilization via NVIDIA DCGM; scraped in-network at `:9400` |
-| `phoenix` | `arizephoenix/phoenix:22.1.0` | `docker compose --profile phoenix up -d` | Arize Phoenix, the per-question drill-down of a saved matrix or cookbook run, which `uv run --group eval main.py eval phoenix` imports from the ranks the run saved, re-running nothing ([runbook](runbook.md#the-phoenix-viewer-eval-phoenix)). Host port `${PHOENIX_PORT:-6006}` only; auth off; SQLite on the `phoenixdata` volume |
+| `phoenix` | `arizephoenix/phoenix:22.1.0` | `docker compose --profile phoenix up -d --wait phoenix` (Phoenix alone) | Arize Phoenix, the per-question drill-down of a saved matrix or cookbook run, which `uv run --group eval main.py eval phoenix` imports from the ranks the run saved, re-running nothing ([runbook](runbook.md#the-phoenix-viewer-eval-phoenix)). Host port `${PHOENIX_PORT:-6006}` only; auth off; SQLite on the `phoenixdata` volume |
 
 GPU pinning, VRAM budgets, and healthcheck semantics are operational concerns —
 see the [runbook](runbook.md).

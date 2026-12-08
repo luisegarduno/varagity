@@ -1458,7 +1458,9 @@ class EvalRunOut(BaseModel):
         kind: The document's own ``kind`` (``retrieval_matrix``,
             ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
             ``graph_eval``); ``unreadable`` when the file is not a JSON
-            object, ``unknown`` when it is one that names no kind.
+            object the API can send (opening it answers
+            ``422 eval_run_unreadable``), ``unknown`` when it is one that
+            names no kind.
         timestamp: When the run was saved (UTC): the document's
             ``timestamp``, else the stamp in its name.
         corpus: What the run measured, when the file says: a cookbook run's
@@ -1467,7 +1469,8 @@ class EvalRunOut(BaseModel):
         n_queries: How many questions it asked: ``n_queries``, else a chat
             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
         chartable: Whether the page can chart it — a matrix or cookbook run
-            whose every config carries its label and index group.
+            whose every config carries its label and index group, and whose
+            ``k_values`` hold a k the page reads: a finite number.
         size_bytes: The file's size.
     """
 
