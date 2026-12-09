@@ -8,9 +8,9 @@ Each retrieval method module defines one implementation decorated with
 no caller edits, exactly as the ``reranked`` and ``hyde`` additions proved.
 """
 
-from collections.abc import Callable
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
+from varagity.registry import Registry
 from varagity.stores.records import RetrievedChunk
 
 
@@ -71,39 +71,6 @@ class Retriever(Protocol):
         ...
 
 
-RETRIEVER_REGISTRY: dict[str, Retriever] = {}
-
-
-def register[T: type[Any]](name: str) -> Callable[[T], T]:
-    """Class decorator registering a retriever instance under ``name``.
-
-    Args:
-        name: Registry key (the ``RETRIEVAL_METHOD`` env value).
-
-    Returns:
-        The decorator, which instantiates and registers the class unchanged.
-    """
-
-    def deco(cls: T) -> T:
-        RETRIEVER_REGISTRY[name] = cls()
-        return cls
-
-    return deco
-
-
-def get_retriever(name: str) -> Retriever:
-    """Look up a registered retrieval method by name.
-
-    Args:
-        name: Registry key (e.g. ``"semantic"``).
-
-    Returns:
-        The registered retriever instance.
-
-    Raises:
-        KeyError: If no retriever is registered under ``name`` (message lists
-            the available ones).
-    """
-    if name not in RETRIEVER_REGISTRY:
-        raise KeyError(f"Unknown retrieval method {name!r}. Available: {list(RETRIEVER_REGISTRY)}")
-    return RETRIEVER_REGISTRY[name]
+RETRIEVER_REGISTRY: Registry[Retriever] = Registry("retrieval method")
+register = RETRIEVER_REGISTRY.register
+get_retriever = RETRIEVER_REGISTRY.lookup

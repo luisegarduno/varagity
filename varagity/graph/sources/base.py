@@ -16,13 +16,13 @@ pydantic (not dataclasses) because the fixture generator, eval results, and
 stage-2 wire payloads all serialize them.
 """
 
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
+from varagity.registry import Registry
 from varagity.stores.records import content_hash, derive_doc_id
 
 
@@ -138,44 +138,9 @@ class MessageSource(Protocol):
         ...
 
 
-MESSAGE_SOURCE_REGISTRY: dict[str, MessageSource] = {}
-
-
-def register[T: type[Any]](name: str) -> Callable[[T], T]:
-    """Class decorator registering a message-source instance under ``name``.
-
-    Args:
-        name: Registry key (also the source's stable identifier).
-
-    Returns:
-        The decorator, which instantiates and registers the class unchanged.
-    """
-
-    def deco(cls: T) -> T:
-        MESSAGE_SOURCE_REGISTRY[name] = cls()
-        return cls
-
-    return deco
-
-
-def get_message_source(name: str) -> MessageSource:
-    """Look up a registered message source by name.
-
-    Args:
-        name: Registry key (e.g. ``"imessage"``).
-
-    Returns:
-        The registered source instance.
-
-    Raises:
-        KeyError: If no source is registered under ``name`` (the message
-            lists the available ones).
-    """
-    if name not in MESSAGE_SOURCE_REGISTRY:
-        raise KeyError(
-            f"Unknown message source {name!r}. Available: {list(MESSAGE_SOURCE_REGISTRY)}"
-        )
-    return MESSAGE_SOURCE_REGISTRY[name]
+MESSAGE_SOURCE_REGISTRY: Registry[MessageSource] = Registry("message source")
+register = MESSAGE_SOURCE_REGISTRY.register
+get_message_source = MESSAGE_SOURCE_REGISTRY.lookup
 
 
 def find_message_source(path: Path) -> MessageSource | None:

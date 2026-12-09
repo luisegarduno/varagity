@@ -5,10 +5,11 @@ Each parser module defines one implementation decorated with
 :func:`get_parser` and never import concrete parsers directly.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+
+from varagity.registry import Registry
 
 
 @dataclass
@@ -43,39 +44,6 @@ class Parser(Protocol):
         ...
 
 
-PARSER_REGISTRY: dict[str, Parser] = {}
-
-
-def register[T: type[Any]](name: str) -> Callable[[T], T]:
-    """Class decorator registering a parser instance under ``name``.
-
-    Args:
-        name: Registry key (matches the discovery bucket, e.g. ``"text"``).
-
-    Returns:
-        The decorator, which instantiates and registers the class unchanged.
-    """
-
-    def deco(cls: T) -> T:
-        PARSER_REGISTRY[name] = cls()
-        return cls
-
-    return deco
-
-
-def get_parser(name: str) -> Parser:
-    """Look up a registered parser by name.
-
-    Args:
-        name: Registry key (e.g. ``"text"``, ``"pdf"``).
-
-    Returns:
-        The registered parser instance.
-
-    Raises:
-        KeyError: If no parser is registered under ``name`` (message lists
-            the available ones).
-    """
-    if name not in PARSER_REGISTRY:
-        raise KeyError(f"Unknown parser {name!r}. Available: {list(PARSER_REGISTRY)}")
-    return PARSER_REGISTRY[name]
+PARSER_REGISTRY: Registry[Parser] = Registry("parser")
+register = PARSER_REGISTRY.register
+get_parser = PARSER_REGISTRY.lookup

@@ -5,3 +5,5 @@
 ::: varagity.logging_setup
 
 ::: varagity.tokens
+
+::: varagity.registry

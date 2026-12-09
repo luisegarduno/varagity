@@ -6,11 +6,12 @@ Each strategy module defines one implementation decorated with
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any, Protocol
 
 from langchain_core.documents import Document
 
+from varagity.registry import Registry
 from varagity.tokens import count_tokens
 
 logger = logging.getLogger(__name__)
@@ -37,24 +38,9 @@ class ChunkingStrategy(Protocol):
         ...
 
 
-CHUNKER_REGISTRY: dict[str, ChunkingStrategy] = {}
-
-
-def register[T: type[Any]](name: str) -> Callable[[T], T]:
-    """Class decorator registering a chunking strategy instance under ``name``.
-
-    Args:
-        name: Registry key (the ``CHUNKING_STRATEGY`` env value).
-
-    Returns:
-        The decorator, which instantiates and registers the class unchanged.
-    """
-
-    def deco(cls: T) -> T:
-        CHUNKER_REGISTRY[name] = cls()
-        return cls
-
-    return deco
+CHUNKER_REGISTRY: Registry[ChunkingStrategy] = Registry("chunking strategy")
+register = CHUNKER_REGISTRY.register
+get_chunker = CHUNKER_REGISTRY.lookup
 
 
 def warn_near_token_ceiling(chunks: Sequence[Document], *, strategy: str) -> None:
@@ -84,21 +70,3 @@ def warn_near_token_ceiling(chunks: Sequence[Document], *, strategy: str) -> Non
                 TOKEN_WARN_THRESHOLD,
                 strategy,
             )
-
-
-def get_chunker(name: str) -> ChunkingStrategy:
-    """Look up a registered chunking strategy by name.
-
-    Args:
-        name: Registry key (e.g. ``"recursive_character"``).
-
-    Returns:
-        The registered strategy instance.
-
-    Raises:
-        KeyError: If no strategy is registered under ``name`` (message lists
-            the available ones).
-    """
-    if name not in CHUNKER_REGISTRY:
-        raise KeyError(f"Unknown chunking strategy {name!r}. Available: {list(CHUNKER_REGISTRY)}")
-    return CHUNKER_REGISTRY[name]
