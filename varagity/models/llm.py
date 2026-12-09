@@ -24,17 +24,11 @@ import openai
 from openai import Stream
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionChunk, ChatCompletionMessageParam
-from tenacity import (
-    before_sleep_log,
-    retry,
-    retry_if_exception,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
+from tenacity import retry_if_exception, retry_if_exception_type
 
 from varagity.config import get_settings
 from varagity.debug.show import check_verbose
+from varagity.retry_policy import transient_retry
 from varagity.tokens import count_tokens
 
 logger = logging.getLogger(__name__)
@@ -300,7 +294,7 @@ class LLMClient:
         self._client = openai.OpenAI(
             base_url=resolved_base_url,
             api_key=self._api_key,
-            max_retries=0,  # tenacity owns retries (see class docstring)
+            max_retries=0,  # transient_retry retries; SDK retries would multiply them
         )
         self._tokenize_url = f"{_server_root(resolved_base_url)}{_TOKENIZE_PATH}"
         # Latched when the server permanently rejects /tokenize (a backend
@@ -476,13 +470,7 @@ class LLMClient:
             return None
         return len(tokens)
 
-    @retry(
-        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
-        wait=wait_exponential(multiplier=0.5, max=10),
-        stop=stop_after_attempt(4),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    @transient_retry(retry_if_exception_type(_RETRYABLE_ERRORS), logger)
     def served_models(self) -> list[str]:
         """List the model ids the server reports at ``GET /v1/models``.
 
@@ -501,13 +489,7 @@ class LLMClient:
         """
         return [model.id for model in self._client.models.list().data]
 
-    @retry(
-        retry=retry_if_exception(_is_retryable_http),
-        wait=wait_exponential(multiplier=0.5, max=10),
-        stop=stop_after_attempt(4),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    @transient_retry(retry_if_exception(_is_retryable_http), logger)
     def _post_tokenize(self, text: str) -> object:
         """Send one ``/tokenize`` request, retrying transient failures.
 
@@ -534,13 +516,7 @@ class LLMClient:
         body: object = response.json()
         return body
 
-    @retry(
-        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
-        wait=wait_exponential(multiplier=0.5, max=10),
-        stop=stop_after_attempt(4),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    @transient_retry(retry_if_exception_type(_RETRYABLE_ERRORS), logger)
     def _create_stream(
         self,
         messages: Sequence[ChatCompletionMessageParam],
@@ -573,13 +549,7 @@ class LLMClient:
             extra_body={"timings_per_token": True},
         )
 
-    @retry(
-        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
-        wait=wait_exponential(multiplier=0.5, max=10),
-        stop=stop_after_attempt(4),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    @transient_retry(retry_if_exception_type(_RETRYABLE_ERRORS), logger)
     def _create(
         self,
         messages: Sequence[ChatCompletionMessageParam],

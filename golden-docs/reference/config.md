@@ -7,3 +7,5 @@
 ::: varagity.tokens
 
 ::: varagity.registry
+
+::: varagity.retry_policy

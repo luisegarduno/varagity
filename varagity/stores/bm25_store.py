@@ -25,16 +25,11 @@ from elastic_transport import ConnectionError as ESConnectionError
 from elastic_transport import ConnectionTimeout
 from elasticsearch import ApiError, Elasticsearch, helpers
 from pydantic import BaseModel
-from tenacity import (
-    before_sleep_log,
-    retry,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
+from tenacity import retry_if_exception
 
 from varagity.config import get_settings
 from varagity.debug.show import check_verbose
+from varagity.retry_policy import transient_retry
 from varagity.stores.base import ClosingContextMixin
 from varagity.stores.records import ChunkRecord
 
@@ -78,15 +73,7 @@ def _is_transient(exc: BaseException) -> bool:
 # server-side, so a generous timeout beats a confusing timeout-and-retry.
 _REQUEST_TIMEOUT_S = 30
 
-# Same backoff posture as the embeddings client: tenacity owns retries
-# (the SDK's built-in retry is disabled so behavior is single-layered).
-_es_retry = retry(
-    retry=retry_if_exception(_is_transient),
-    wait=wait_exponential(multiplier=0.5, max=10),
-    stop=stop_after_attempt(4),
-    before_sleep=before_sleep_log(logger, logging.WARNING),
-    reraise=True,
-)
+_es_retry = transient_retry(retry_if_exception(_is_transient), logger)
 
 # A rebuild streams the corpus in bulk requests of this many documents; a
 # 429 (the node shedding load) is retried per request with backoff — the
@@ -172,7 +159,7 @@ class ElasticsearchBM25(ClosingContextMixin):
         self.index_name = index_name or settings.BM25_INDEX_NAME
         self._client = Elasticsearch(
             url or settings.ELASTICSEARCH_URL,
-            max_retries=0,  # tenacity owns retries (see module docstring)
+            max_retries=0,  # transient_retry retries; SDK retries would multiply them
             request_timeout=_REQUEST_TIMEOUT_S,
         )
 
