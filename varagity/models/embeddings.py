@@ -13,16 +13,11 @@ Both modes live here so no caller can format inconsistently.
 import logging
 
 import openai
-from tenacity import (
-    before_sleep_log,
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
+from tenacity import retry_if_exception_type
 
 from varagity.config import get_settings
 from varagity.debug.show import check_verbose
+from varagity.retry_policy import transient_retry
 from varagity.tokens import count_tokens
 
 logger = logging.getLogger(__name__)
@@ -88,7 +83,7 @@ class EmbeddingsClient:
         self._client = openai.OpenAI(
             base_url=base_url or settings.EMBEDDING_API_URL,
             api_key=api_key or settings.EMBEDDING_API_KEY,
-            max_retries=0,  # tenacity owns retries (see class docstring)
+            max_retries=0,  # transient_retry retries; SDK retries would multiply them
         )
 
     def embed_passages(self, texts: list[str], verbose: int | None = None) -> list[list[float]]:
@@ -141,13 +136,7 @@ class EmbeddingsClient:
         check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)
         return self._embed_batch([format_query(query)])[0]
 
-    @retry(
-        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
-        wait=wait_exponential(multiplier=0.5, max=10),
-        stop=stop_after_attempt(4),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    @transient_retry(retry_if_exception_type(_RETRYABLE_ERRORS), logger)
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         """Send one embeddings request, retrying transient failures.
 

@@ -52,17 +52,12 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel
-from tenacity import (
-    before_sleep_log,
-    retry,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
+from tenacity import retry_if_exception
 from tokenizers import Tokenizer
 
 from varagity.config import get_settings
 from varagity.debug.show import check_verbose
+from varagity.retry_policy import transient_retry
 
 logger = logging.getLogger(__name__)
 
@@ -499,13 +494,7 @@ class RerankClient:
             ) from error
         return [RerankResult.model_validate(item) for item in data["results"]]
 
-    @retry(
-        retry=retry_if_exception(_is_retryable),
-        wait=wait_exponential(multiplier=0.5, max=10),
-        stop=stop_after_attempt(4),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    @transient_retry(retry_if_exception(_is_retryable), logger)
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send one rerank request, retrying transient failures.
 
