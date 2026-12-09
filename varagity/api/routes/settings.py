@@ -13,14 +13,12 @@ ingest-time knobs surface the v1 "hashes don't change" footgun as the
 """
 
 import logging
-from typing import Annotated
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
-from varagity.api.corpus_gate import CorpusGate, get_corpus_gates
-from varagity.api.deps import get_app_settings_store, get_vector_store
+from varagity.api.deps import GatesDep, SettingsStoreDep, VectorStoreDep
 from varagity.api.runtime_settings import (
     OVERRIDABLE,
     REINGEST_AFFECTING,
@@ -30,16 +28,10 @@ from varagity.api.runtime_settings import (
 )
 from varagity.api.schemas import SettingOut, SettingsPatchRequest, SettingsResponse
 from varagity.config import Settings, get_settings
-from varagity.stores.app_settings_store import AppSettingsStore
-from varagity.stores.vector_store import ContextualVectorDB
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["settings"])
-
-SettingsStoreDep = Annotated[AppSettingsStore, Depends(get_app_settings_store)]
-VectorStoreDep = Annotated[ContextualVectorDB, Depends(get_vector_store)]
-GatesDep = Annotated[dict[str, CorpusGate], Depends(get_corpus_gates)]
 
 
 def _catalog(

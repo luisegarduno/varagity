@@ -5,11 +5,9 @@ Thin adapters over :class:`~varagity.stores.conversation_store
 runs them in its threadpool), matching the sync psycopg store underneath.
 """
 
-from typing import Annotated
+from fastapi import APIRouter, HTTPException, Response
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-
-from varagity.api.deps import get_conversation_store
+from varagity.api.deps import StoreDep
 from varagity.api.routes.groups import group_not_found
 from varagity.api.schemas import (
     ConversationCreateRequest,
@@ -17,11 +15,8 @@ from varagity.api.schemas import (
     ConversationSummaryOut,
     ConversationUpdateRequest,
 )
-from varagity.stores.conversation_store import ConversationStore
 
 router = APIRouter(tags=["conversations"])
-
-StoreDep = Annotated[ConversationStore, Depends(get_conversation_store)]
 
 
 def _not_found(conversation_id: str) -> HTTPException:

@@ -61,10 +61,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from varagity.api.corpus_gate import CorpusBusy, CorpusGate, Operation, get_corpus_gates
+from varagity.api.corpus_gate import CorpusBusy, Operation
 from varagity.api.deps import (
+    GatesDep,
+    SettingsStoreDep,
     corpus_busy_error,
-    get_app_settings_store,
     get_graph_build_preflight,
     refuse_corpus_busy,
 )
@@ -96,7 +97,6 @@ from varagity.graph.records import GraphExport, GraphExportEdge, GraphExportNode
 from varagity.graph.service import GraphService, GraphUnavailable, get_graph_service
 from varagity.graph.sources.base import find_message_source
 from varagity.paths import is_exports_path, resolve_contained
-from varagity.stores.app_settings_store import AppSettingsStore
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +121,6 @@ _MAX_EXPORT_DEPTH = 5
 
 RunnerDep = Annotated[GraphBuildRunner, Depends(get_graph_build_runner)]
 ServiceDep = Annotated[GraphService, Depends(get_graph_service)]
-SettingsStoreDep = Annotated[AppSettingsStore, Depends(get_app_settings_store)]
-GatesDep = Annotated[dict[str, CorpusGate], Depends(get_corpus_gates)]
 
 # The hold on the graph that refuses a source delete: a restore's. It ends by
 # writing the flag its bundle recorded, which would silently undo the delete's
