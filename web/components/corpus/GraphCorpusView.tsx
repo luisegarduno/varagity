@@ -30,6 +30,7 @@ import {
   type GraphStatus,
 } from "@/lib/api";
 import { describeGraphHolding, graphIsEmpty } from "@/lib/backup-reducer";
+import { formatBytes } from "@/lib/format";
 import {
   initialGraphBuildView,
   reduceGraphBuildEvent,
@@ -46,18 +47,6 @@ interface GraphUploadOutcome {
   fileName: string;
   ok: boolean;
   detail: string;
-}
-
-/** `12345678 → "11.8 MB"` — sizes here run from kilobytes to gigabytes. */
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
 }
 
 /** `2013-08-02T…` → `2013` — the parse summary's coverage is a year range. */

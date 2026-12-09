@@ -20,6 +20,7 @@ import type {
   GraphStatus,
   TargetCorpus,
 } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
 
 /** One relayed `varagity.backup` log line. */
 export interface BackupLogLine {
@@ -370,18 +371,6 @@ export function countNoun(key: string): string {
 export function formatCount(count: number, noun: string): string {
   const unit = count === 1 ? (SINGULAR[noun] ?? noun) : noun;
   return `${count.toLocaleString()} ${unit}`;
-}
-
-/** `12345678 → "11.8 MB"` — bundles run from kilobytes to gigabytes. */
-export function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
 }
 
 /** What one bundle holds, and how it was made — the list row's second line. */

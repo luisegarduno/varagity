@@ -32,12 +32,12 @@ import {
   describeGraphReplacement,
   describeReplacement,
   describeStaleRestore,
-  formatBytes,
   restoredStaleNote,
   restoreSteps,
   restoreSummaryRows,
   type BackupView,
 } from "@/lib/backup-reducer";
+import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Per-corpus copy: where its bundles live and what a bundle saves. */
