@@ -8,17 +8,12 @@ There is no rename: like conversations, a group's identity is its id, and
 the GUI offers create/delete only.
 """
 
-from typing import Annotated
+from fastapi import APIRouter, HTTPException, Response
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-
-from varagity.api.deps import get_conversation_store
+from varagity.api.deps import StoreDep
 from varagity.api.schemas import GroupCreateRequest, GroupOut
-from varagity.stores.conversation_store import ConversationStore
 
 router = APIRouter(tags=["groups"])
-
-StoreDep = Annotated[ConversationStore, Depends(get_conversation_store)]
 
 
 def group_not_found(group_id: str) -> HTTPException:

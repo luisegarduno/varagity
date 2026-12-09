@@ -111,6 +111,9 @@ def get_conversation_store() -> Iterator[ConversationStore]:
         store.close()
 
 
+StoreDep = Annotated[ConversationStore, Depends(get_conversation_store)]
+
+
 def get_app_settings_store() -> Iterator[AppSettingsStore]:
     """Provide a per-request app-settings store, closed after the response.
 
@@ -129,6 +132,9 @@ def get_app_settings_store() -> Iterator[AppSettingsStore]:
         yield store
     finally:
         store.close()
+
+
+SettingsStoreDep = Annotated[AppSettingsStore, Depends(get_app_settings_store)]
 
 
 def get_vector_store() -> Iterator[ContextualVectorDB]:
@@ -151,6 +157,9 @@ def get_vector_store() -> Iterator[ContextualVectorDB]:
         yield store
     finally:
         store.close()
+
+
+VectorStoreDep = Annotated[ContextualVectorDB, Depends(get_vector_store)]
 
 
 def get_bm25_store() -> Iterator[ElasticsearchBM25]:
@@ -524,9 +533,10 @@ def refuse_corpus_restoring(gate: CorpusGate) -> None:
         )
 
 
-def require_rag_readable(
-    gates: Annotated[dict[str, CorpusGate], Depends(get_corpus_gates)],
-) -> None:
+GatesDep = Annotated[dict[str, CorpusGate], Depends(get_corpus_gates)]
+
+
+def require_rag_readable(gates: GatesDep) -> None:
     """Dependency: refuse a ``documents``/``chunks`` read while a RAG restore runs.
 
     Attached to every route that queries those tables (the document list,

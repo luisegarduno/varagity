@@ -47,10 +47,11 @@ import pypdfium2 as pdfium
 from elastic_transport import TransportError
 from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile
 
-from varagity.api.corpus_gate import CorpusGate, Operation, get_corpus_gates
+from varagity.api.corpus_gate import Operation
 from varagity.api.deps import (
+    GatesDep,
+    VectorStoreDep,
     get_bm25_store,
-    get_vector_store,
     refuse_corpus_busy,
     require_rag_readable,
 )
@@ -77,9 +78,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["documents"])
 
-VectorStoreDep = Annotated[ContextualVectorDB, Depends(get_vector_store)]
 BM25StoreDep = Annotated[ElasticsearchBM25, Depends(get_bm25_store)]
-GatesDep = Annotated[dict[str, CorpusGate], Depends(get_corpus_gates)]
 
 # The operations whose hold on the corpus refuses a delete: a backup's. An
 # ingest holding the gate does not — deletes beside an ingest are as they

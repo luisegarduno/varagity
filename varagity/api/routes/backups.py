@@ -73,7 +73,7 @@ from varagity.api.backup_runner import (
     get_damaged_bundles,
 )
 from varagity.api.corpus_gate import CorpusBusy
-from varagity.api.deps import corpus_busy_error, get_backup_preflight, get_vector_store
+from varagity.api.deps import VectorStoreDep, corpus_busy_error, get_backup_preflight
 from varagity.api.schemas import (
     BackupRestoreRequest,
     BackupRunOut,
@@ -144,7 +144,6 @@ def enabled_corpus(corpus: BackupCorpus) -> BackupCorpus:
 EnabledCorpusDep = Annotated[BackupCorpus, Depends(enabled_corpus)]
 RunnersDep = Annotated[dict[str, BackupRunner], Depends(get_backup_runners)]
 PreflightDep = Annotated[Callable[[str, str], Awaitable[None]], Depends(get_backup_preflight)]
-VectorStoreDep = Annotated[ContextualVectorDB, Depends(get_vector_store)]
 DamagedDep = Annotated[DamagedBundles, Depends(get_damaged_bundles)]
 
 
