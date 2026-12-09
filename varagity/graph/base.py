@@ -35,10 +35,10 @@ itself, :meth:`GraphSession.export` to draw the graph,
 exactly one process (the API) ever opens one.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from varagity.graph.records import (
     BuildReport,
@@ -49,6 +49,7 @@ from varagity.graph.records import (
     GraphStats,
 )
 from varagity.graph.sources.base import MessageBatch
+from varagity.registry import Registry
 
 
 class GraphSession(Protocol):
@@ -243,39 +244,6 @@ class GraphEngine(Protocol):
         ...
 
 
-GRAPH_ENGINE_REGISTRY: dict[str, GraphEngine] = {}
-
-
-def register[T: type[Any]](name: str) -> Callable[[T], T]:
-    """Class decorator registering a graph-engine instance under ``name``.
-
-    Args:
-        name: Registry key (the ``--engine`` value the harness takes).
-
-    Returns:
-        The decorator, which instantiates and registers the class unchanged.
-    """
-
-    def deco(cls: T) -> T:
-        GRAPH_ENGINE_REGISTRY[name] = cls()
-        return cls
-
-    return deco
-
-
-def get_graph_engine(name: str) -> GraphEngine:
-    """Look up a registered graph engine by name.
-
-    Args:
-        name: Registry key (e.g. ``"lightrag"``).
-
-    Returns:
-        The registered engine instance.
-
-    Raises:
-        KeyError: If no engine is registered under ``name`` (the message
-            lists the available ones).
-    """
-    if name not in GRAPH_ENGINE_REGISTRY:
-        raise KeyError(f"Unknown graph engine {name!r}. Available: {list(GRAPH_ENGINE_REGISTRY)}")
-    return GRAPH_ENGINE_REGISTRY[name]
+GRAPH_ENGINE_REGISTRY: Registry[GraphEngine] = Registry("graph engine")
+register = GRAPH_ENGINE_REGISTRY.register
+get_graph_engine = GRAPH_ENGINE_REGISTRY.lookup

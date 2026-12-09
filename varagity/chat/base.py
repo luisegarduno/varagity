@@ -17,11 +17,12 @@ signature would force a parameter on three retrievers that will never use
 it.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from varagity.models.llm import LLMClient
+from varagity.registry import Registry
 
 
 @dataclass(frozen=True)
@@ -97,39 +98,6 @@ class ChatEngine(Protocol):
         ...
 
 
-CHAT_ENGINE_REGISTRY: dict[str, ChatEngine] = {}
-
-
-def register[T: type[Any]](name: str) -> Callable[[T], T]:
-    """Class decorator registering a chat engine instance under ``name``.
-
-    Args:
-        name: Registry key (the ``CHAT_ENGINE`` env value).
-
-    Returns:
-        The decorator, which instantiates and registers the class unchanged.
-    """
-
-    def deco(cls: T) -> T:
-        CHAT_ENGINE_REGISTRY[name] = cls()
-        return cls
-
-    return deco
-
-
-def get_chat_engine(name: str) -> ChatEngine:
-    """Look up a registered chat engine by name.
-
-    Args:
-        name: Registry key (e.g. ``"simple"``).
-
-    Returns:
-        The registered engine instance.
-
-    Raises:
-        KeyError: If no engine is registered under ``name`` (message lists
-            the available ones).
-    """
-    if name not in CHAT_ENGINE_REGISTRY:
-        raise KeyError(f"Unknown chat engine {name!r}. Available: {list(CHAT_ENGINE_REGISTRY)}")
-    return CHAT_ENGINE_REGISTRY[name]
+CHAT_ENGINE_REGISTRY: Registry[ChatEngine] = Registry("chat engine")
+register = CHAT_ENGINE_REGISTRY.register
+get_chat_engine = CHAT_ENGINE_REGISTRY.lookup
