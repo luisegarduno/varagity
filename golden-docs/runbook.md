@@ -1130,10 +1130,12 @@ umask (the evals save their runs world-readable).
 Both images also ship the `tesseract` binary (EasyOCR arrives as a Python
 dependency of Docling), so either OCR engine works from either front-end.
 
-The `api` container runs a **single uvicorn worker** by design:
-process-local state (the in-memory ingest runner, the Prometheus registry)
-stays coherent, and `/metrics` needs a single-process registry. Scale with
-container replicas, not `--workers`.
+The `api` container runs a **single uvicorn worker** by design, and only
+one `api` container runs: the ingest, graph and backup runners, the
+per-corpus gates, the graph's single writer and the Prometheus registry are
+all process-local state. A second process, from `--workers` or from a
+second replica, would be a second graph writer with its own corpus gates,
+and would split `/metrics` across two registries.
 
 ## OCR fallback operations
 
