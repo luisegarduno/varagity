@@ -1,14 +1,14 @@
 """Offline evaluation harness (spec §16).
 
 Measures retrieval quality — recall@k / pass@k over a hand-authored golden
-set — across the strategy table (:mod:`varagity.eval.strategies`: each
+set — across the strategy table (``varagity.eval.strategies``: each
 retrieval strategy on the non-contextual and the contextual index it
 lists), benchmarks the pluggable OCR engines, and compares the registered
 chat engines over multi-turn conversation fixtures (spec_v3 §4.9). Runs
 against ephemeral testcontainers stores (plan decision #4) with the live
 GPU services for embeddings/LLM.
 
-The cookbook eval (``eval cookbook``, :mod:`varagity.eval.cookbook`) runs
+The cookbook eval (``eval cookbook``, ``varagity.eval.cookbook``) runs
 the same strategy table over a second, larger corpus: the vendored dataset
 of Anthropic's Contextual Retrieval cookbook, whose documents arrive
 already chunked and whose answer key resolves from the dataset alone.
@@ -21,10 +21,10 @@ working directories, and the only live services are llama.cpp and
 infinity.
 
 Every target saves its run as one JSON document in ``data/eval/results/``
-(:func:`~varagity.eval.evaluate.write_results`). :mod:`varagity.eval.runs`
+(``varagity.eval.evaluate.write_results``). ``varagity.eval.runs``
 is the read side: what counts as a run, the summary of each that the
 ``/evals`` page lists through the API, and the read that opens one.
-:mod:`varagity.eval.phoenix` (``eval phoenix``) reads through it too, and
+``varagity.eval.phoenix`` (``eval phoenix``) reads through it too, and
 uploads a saved matrix or cookbook run to the optional Phoenix viewer: a
 dataset of its questions and one experiment per config, scored from the
 ranks the run saved, so nothing is re-run.

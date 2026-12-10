@@ -3,9 +3,9 @@
 Each retrieved chunk is formatted with its provenance
 (``[SOURCE]/[CONTEXT]/[CONTENT]``), joined into ``formatted_context``, and
 fed to the LLM under the grounding prompt: answer from the context only,
-admit ignorance otherwise, cite sources. :func:`answer_query` threads the
+admit ignorance otherwise, cite sources. ``answer_query`` threads the
 whole query pipeline through the spec §10.1 state dict.
-:func:`generate_answer_stream` is :func:`generate_answer`'s streaming twin
+``generate_answer_stream`` is ``generate_answer``'s streaming twin
 (spec_v2 §4.3): same prompt, but deltas flow to a callback as they arrive.
 """
 
@@ -50,11 +50,11 @@ class QueryState(TypedDict):
         prepared: The chat engine's two-string split (spec_v3 §4.2):
             ``search_query`` drove retrieval while ``original_query``
             (always ``query``) drove the answer prompt. The plain path
-            (:func:`answer_query`) never condenses and fills the identity
+            (``answer_query``) never condenses and fills the identity
             split; the Prefect flows run the engine as its own tracked
             stage.
         query_vector: The query embedding. ``None`` on the plain path
-            (:func:`answer_query`), where the retrieval seam encapsulates
+            (``answer_query``), where the retrieval seam encapsulates
             query encoding (bm25 has no vector at all); the Prefect
             ``query_flow`` runs embedding as its own tracked stage and
             fills it.
@@ -75,12 +75,12 @@ def format_source_block(*, source: str, context: str, content: str) -> str:
     """Render one ``[SOURCE]/[CONTEXT]/[CONTENT]`` provenance block (spec §10.2).
 
     The single owner of the block format, because ``[SOURCE]`` is a
-    contract, not a decoration: :data:`ANSWER_PROMPT` tells the model to cite
+    contract, not a decoration: ``ANSWER_PROMPT`` tells the model to cite
     it, the web rewrites those citations into chips *before* markdown parsing
     (``web/lib/citations.ts``), and the evidence panel matches a chip to a
     card by that exact label. A second renderer with its own spacing would
     break citation matching silently — which is why the graph query path
-    (:func:`varagity.graph.answer.graph_answer_context`) grounds through this
+    (``varagity.graph.answer.graph_answer_context``) grounds through this
     function rather than a copy of the template.
 
     Args:
@@ -134,14 +134,14 @@ def generate_answer(
         query: The user's question.
         chunks: The retrieved chunks to ground the answer in.
         llm: Chat client; resolved via the model registry when omitted.
-        formatted_context: Pre-computed :func:`format_context` output, if the
+        formatted_context: Pre-computed ``format_context`` output, if the
             caller already built it; formatted from ``chunks`` when omitted.
         verbose: Console verbosity (0–2); defaults to
             ``settings.DEFAULT_VERBOSE``.
 
     Returns:
         The answer, post-processed with
-        :func:`~varagity.models.llm.clean_response`.
+        ``varagity.models.llm.clean_response``.
 
     Raises:
         ValueError: If ``verbose`` is invalid.
@@ -171,7 +171,7 @@ class StreamedAnswer(TypedDict):
             ``completion_tokens``), or ``None`` when the server sent none.
         tokens_per_second: Final decode throughput reported by llama.cpp,
             or ``None`` on any server that doesn't report ``timings``
-            (see :class:`~varagity.models.llm.GenerationTimings`). Kept
+            (see ``varagity.models.llm.GenerationTimings``). Kept
             out of ``usage`` deliberately: that dict is token *counts*,
             and this is a rate.
     """
@@ -196,9 +196,9 @@ def generate_answer_stream(
 ) -> StreamedAnswer:
     """Generate a grounded answer, streaming deltas to a callback.
 
-    The streaming twin of :func:`generate_answer`: the same spec §10.2
+    The streaming twin of ``generate_answer``: the same spec §10.2
     grounding prompt, but each text delta is classified by
-    :class:`~varagity.models.stream.ThinkStreamSplitter` and handed to
+    ``varagity.models.stream.ThinkStreamSplitter`` and handed to
     ``on_delta`` as it arrives — reasoning deltas for a collapsible
     "reasoning" surface, answer deltas for the visible answer.
 
@@ -208,7 +208,7 @@ def generate_answer_stream(
         on_delta: Called with ``(kind, text)`` per classified fragment, in
             stream order (``kind`` is ``"reasoning"`` or ``"answer"``).
         llm: Chat client; resolved via the model registry when omitted.
-        formatted_context: Pre-computed :func:`format_context` output, if the
+        formatted_context: Pre-computed ``format_context`` output, if the
             caller already built it; formatted from ``chunks`` when omitted.
         should_abort: Polled between deltas; returning ``True`` stops
             generation (the underlying HTTP stream closes, which frees the
@@ -221,7 +221,7 @@ def generate_answer_stream(
             ``settings.DEFAULT_VERBOSE``.
 
     Returns:
-        The completed :class:`StreamedAnswer`.
+        The completed ``StreamedAnswer``.
 
     Raises:
         ValueError: If ``verbose`` is invalid.
@@ -315,7 +315,7 @@ def answer_query(
             owning any rendering.
 
     Returns:
-        The completed :class:`QueryState`.
+        The completed ``QueryState``.
 
     Raises:
         ValueError: If ``verbose`` is invalid.

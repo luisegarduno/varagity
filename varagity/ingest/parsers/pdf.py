@@ -153,7 +153,7 @@ def extraction_stats(text: str, page_char_counts: dict[int, int]) -> ExtractionS
         page_char_counts: Non-whitespace character count per page number.
 
     Returns:
-        The pass's :class:`ExtractionStats`.
+        The pass's ``ExtractionStats``.
     """
     return ExtractionStats(
         non_ws_chars=sum(1 for char in text if not char.isspace()),
@@ -331,7 +331,7 @@ class PdfParser:
             extraction: ``"text"`` or ``"ocr_fallback"``.
 
         Returns:
-            The :class:`RawDocument` handed to the chunker (assembled by the
-            shared :func:`~varagity.ingest.parsers.docling_base.raw_document`).
+            The ``RawDocument`` handed to the chunker (assembled by the
+            shared ``varagity.ingest.parsers.docling_base.raw_document``).
         """
         return raw_document(path, text, page_counts, extraction=extraction)

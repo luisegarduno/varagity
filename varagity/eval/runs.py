@@ -1,21 +1,21 @@
-"""Saved eval runs: the read side of :func:`~varagity.eval.evaluate.write_results`.
+"""Saved eval runs: the read side of ``varagity.eval.evaluate.write_results``.
 
 Every eval target saves one JSON document per run in
-:data:`~varagity.eval.evaluate.RESULTS_DIR`, named
+``varagity.eval.evaluate.RESULTS_DIR``, named
 ``{YYYYMMDDTHHMMSSZ}-{tag}.json`` (``20261203T224004Z-cookbook.json``).
 This module reads them back for the ``/evals`` page — the API's eval
 routes list and open them through it, and so does the Phoenix importer
-(:mod:`varagity.eval.phoenix`) — and never writes.
+(``varagity.eval.phoenix``) — and never writes.
 
 **What counts as a run** is decided by the file name alone
-(:data:`RUN_NAME`, a real UTC date, a ``.json`` suffix), so the folder's
+(``RUN_NAME``, a real UTC date, a ``.json`` suffix), so the folder's
 ``.gitkeep`` and anything else dropped beside the runs never list. A run's
 *name* is the file's stem: the id the page puts in its URL, which
-:func:`run_path` turns back into the file — by the same rule, so a name
+``run_path`` turns back into the file — by the same rule, so a name
 the list would never show never opens either.
 
 **A run the API can't send is unreadable** — everywhere, by the one
-check (:func:`_parse`) that listing a run and opening it share. Its file
+check (``_parse``) that listing a run and opening it share. Its file
 is not a JSON object — a run caught half-written (the eval writes its
 file in one go, not atomically) or damaged by hand — or holds what
 ``json.loads`` reads but pydantic-core, which writes the API's
@@ -25,12 +25,12 @@ checkout's own path can hold one), or nesting past its depth guard
 (about 255 levels). Such a run still lists, as kind ``unreadable``, so
 it is visible rather than silently missing; but it is never chartable,
 so bare ``/evals`` and a bare ``eval phoenix`` pass over it, and opening
-it (:func:`load_run`) raises :class:`RunUnreadableError`.
+it (``load_run``) raises ``RunUnreadableError``.
 
-**Chartable** is one rule, :func:`is_chartable`: a matrix or cookbook run
+**Chartable** is one rule, ``is_chartable``: a matrix or cookbook run
 whose configs carry the label and index group the strategy table
-(:mod:`varagity.eval.strategies`) gives them, and whose ``k_values`` hold
-a k the page reads (:func:`chart_k_values`, its ``kValues()`` mirrored).
+(``varagity.eval.strategies``) gives them, and whose ``k_values`` hold
+a k the page reads (``chart_k_values``, its ``kValues()`` mirrored).
 Runs saved before the table existed carry no labels or groups, so they
 open as tables only, as does a file edited by hand to hold no k values:
 the matrix and cookbook evals always save ``[5, 10, 20]``.
@@ -76,7 +76,7 @@ class RunUnreadableError(ValueError):
     A run caught half-written (the eval writes its file in one go, not
     atomically) or damaged by hand, or one holding a lone surrogate or
     nesting too deep (see the module docstring): it still lists, as
-    :data:`UNREADABLE_KIND`, but there is no document to open.
+    ``UNREADABLE_KIND``, but there is no document to open.
     """
 
 
@@ -84,15 +84,15 @@ class RunUnreadableError(ValueError):
 class RunSummary:
     """One saved run, as the ``/evals`` picker lists it.
 
-    :class:`varagity.api.schemas.EvalRunOut` mirrors it field for field.
+    ``varagity.api.schemas.EvalRunOut`` mirrors it field for field.
 
     Attributes:
         name: The file's stem (``20261203T224004Z-cookbook``) — the run's id.
         kind: The document's ``kind`` (``retrieval_matrix``,
             ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
-            ``graph_eval``); :data:`UNREADABLE_KIND` when the file is not a
-            JSON object the API can send (:class:`RunUnreadableError`),
-            :data:`UNKNOWN_KIND` when it is one without a kind.
+            ``graph_eval``); ``UNREADABLE_KIND`` when the file is not a
+            JSON object the API can send (``RunUnreadableError``),
+            ``UNKNOWN_KIND`` when it is one without a kind.
         timestamp: When the run was saved (UTC): the document's
             ``timestamp``, else the stamp in its name.
         corpus: What the run measured, when the file says: a cookbook run's
@@ -100,7 +100,7 @@ class RunSummary:
             conversation fixtures folder, else a graph run's corpus stem.
         n_queries: How many questions it asked: ``n_queries``, else a chat
             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
-        chartable: Whether the page can chart it (:func:`is_chartable`).
+        chartable: Whether the page can chart it (``is_chartable``).
         size_bytes: The file's size.
     """
 
@@ -127,8 +127,8 @@ def list_runs(results_dir: Path) -> list[RunSummary]:
     few dozen small documents, and a run saved a moment ago must list at
     once. A file that can't be read at all (it vanished mid-listing, or its
     permissions deny this process) is skipped with a warning; one that reads
-    but is not a JSON object the API can send — a run :func:`load_run`
-    refuses — lists as :data:`UNREADABLE_KIND`.
+    but is not a JSON object the API can send — a run ``load_run``
+    refuses — lists as ``UNREADABLE_KIND``.
 
     Args:
         results_dir: The folder ``write_results`` saves into.
@@ -167,13 +167,13 @@ def newest_chartable(results_dir: Path) -> RunSummary | None:
     """Find the newest run the page can chart — the run bare ``/evals`` opens on.
 
     An unreadable run is never chartable, so it is passed over: the run
-    found opens (:func:`load_run`), unless its file changes in between.
+    found opens (``load_run``), unless its file changes in between.
 
     Args:
         results_dir: The folder ``write_results`` saves into.
 
     Returns:
-        The newest chartable run's summary (:func:`is_chartable`), or
+        The newest chartable run's summary (``is_chartable``), or
         ``None`` when the folder holds none (or is missing).
     """
     return next((summary for summary in list_runs(results_dir) if summary.chartable), None)
@@ -183,7 +183,7 @@ def run_path(results_dir: Path, name: str) -> Path | None:
     """Find a saved run's file from the run's name.
 
     The rule every requested name goes through, and the one that decides
-    what lists: the name must be a run name (:data:`RUN_NAME` with a real
+    what lists: the name must be a run name (``RUN_NAME`` with a real
     date), and ``{name}.json`` must be a file inside the folder, symlinks
     followed. So a path, a hidden name, a file name with its ``.json``, or a
     symlink leading out of the folder is simply not a run here.
@@ -208,7 +208,7 @@ def load_run(path: Path) -> dict[str, Any]:
     """Read one run file whole, as written.
 
     Args:
-        path: The run's file (:func:`run_path`).
+        path: The run's file (``run_path``).
 
     Returns:
         The run's document — one the API's response can carry whole.
@@ -217,10 +217,10 @@ def load_run(path: Path) -> dict[str, Any]:
         RunUnreadableError: If the file is not a JSON object the API can
             send — a run caught half-written, one damaged by hand, or one
             holding a lone surrogate (a saved path byte that isn't UTF-8) or
-            nesting too deep: the runs :func:`list_runs` lists as
-            :data:`UNREADABLE_KIND`.
+            nesting too deep: the runs ``list_runs`` lists as
+            ``UNREADABLE_KIND``.
         OSError: If the file can't be read at all: it vanished since it was
-            found (:class:`FileNotFoundError`), or this process may not
+            found (``FileNotFoundError``), or this process may not
             read it.
     """
     return _parse(path.read_bytes(), path.name)
@@ -236,16 +236,16 @@ def summarize_run(name: str, document: Mapping[str, Any] | None, *, size_bytes: 
 
     Args:
         name: The run's name (the file's stem).
-        document: The run's document as :func:`load_run` reads it — one the
+        document: The run's document as ``load_run`` reads it — one the
             API can send, so the row is too — or ``None`` when the run is
-            unreadable (:class:`RunUnreadableError`).
+            unreadable (``RunUnreadableError``).
         size_bytes: The file's size.
 
     Returns:
         The run's summary.
 
     Raises:
-        ValueError: If ``name`` is not a run name (:data:`RUN_NAME` with a
+        ValueError: If ``name`` is not a run name (``RUN_NAME`` with a
             real date).
     """
     stamp = _name_stamp(name)
@@ -277,10 +277,10 @@ def is_chartable(document: Mapping[str, Any]) -> bool:
 
     The chart draws one facet per index group the run names, labels every
     bar with its config's own label, and draws them at one of the run's k
-    values, so it needs a matrix or cookbook run (:data:`CHART_KINDS`) that
+    values, so it needs a matrix or cookbook run (``CHART_KINDS``) that
     lists its index groups, whose every config carries a label and an
     index, and whose ``k_values`` hold a k the page reads
-    (:func:`chart_k_values`). Runs saved before the strategy table carry no
+    (``chart_k_values``). Runs saved before the strategy table carry no
     labels or index groups; the matrix and cookbook evals always save their
     k values, so only a file edited by hand lacks those.
 
@@ -348,7 +348,7 @@ def _name_stamp(name: str) -> datetime | None:
 
     Returns:
         The stamp at the head of the name, when the name matches
-        :data:`RUN_NAME` and the stamp is a real date and time.
+        ``RUN_NAME`` and the stamp is a real date and time.
     """
     if RUN_NAME.fullmatch(name) is None:
         return None
@@ -362,17 +362,17 @@ def _parse(raw: bytes, file_name: str) -> dict[str, Any]:
     """Parse a run file into a document the API can send, or refuse it.
 
     The one check both listing a run and opening it go through, so a run
-    lists as :data:`UNREADABLE_KIND` exactly when :func:`load_run` refuses
+    lists as ``UNREADABLE_KIND`` exactly when ``load_run`` refuses
     it. ``json.loads`` reads more than pydantic-core, which writes the
     API's responses, will write: a lone surrogate (``json.dumps`` escapes
     one rather than refusing it) can't be encoded as UTF-8, and nesting
     past the serializer's depth guard (about 255 levels) is refused as a
     possible cycle. In a response, either raises
-    :class:`~pydantic_core.PydanticSerializationError` once the route has
+    ``pydantic_core.PydanticSerializationError`` once the route has
     returned — a 500 — so the document is written here first, with the
     response's own serializer (``_DOCUMENT_JSON``). The run's row needs no
     check of its own: its text is the document's, bar the name
-    :data:`RUN_NAME` admits, and the rest are dates, counts and flags.
+    ``RUN_NAME`` admits, and the rest are dates, counts and flags.
 
     Args:
         raw: The file's bytes.

@@ -244,7 +244,7 @@ export interface paths {
          *
          *     ``stats`` is optional in the protocol: it appears only when the model
          *     server reports its own decode counters (llama.cpp does; see
-         *     :class:`~varagity.models.llm.GenerationTimings`), so clients must treat
+         *     ``varagity.models.llm.GenerationTimings``), so clients must treat
          *     zero ``stats`` frames as normal rather than as a stalled stream.
          *
          *     Args:
@@ -702,7 +702,7 @@ export interface paths {
          *     The document comes back whole and uninterpreted — the run file is the
          *     source of truth, and the page reads it the way the CLI's renderers do.
          *     A name opens exactly when the list would show it
-         *     (:func:`~varagity.eval.runs.run_path`).
+         *     (``varagity.eval.runs.run_path``).
          *
          *     Args:
          *         run: The run's name (``20261203T224004Z-cookbook``), as the list
@@ -719,7 +719,7 @@ export interface paths {
          *             ``422 eval_run_unreadable`` when the run's file is there but is
          *             not a JSON object the API can send — a run caught half-written,
          *             damaged by hand, or holding text that isn't UTF-8 or nesting too
-         *             deep (:func:`~varagity.eval.runs.load_run`) — the runs the list
+         *             deep (``varagity.eval.runs.load_run``) — the runs the list
          *             shows as ``unreadable``.
          */
         get: operations["get_eval_run_api_evals__run__get"];
@@ -979,7 +979,7 @@ export interface paths {
          *             takes the whole graph.
          *         max_depth: Hops to walk out from ``label`` (ignored for ``"*"``).
          *         max_nodes: Node cap, defaulting to its own ceiling
-         *             :data:`MAX_EXPORT_NODES` (the view draws the fullest slice the
+         *             ``MAX_EXPORT_NODES`` (the view draws the fullest slice the
          *             contract allows). Above it the request is a ``422`` rather than
          *             a silent clamp: a caller asking for more than the view can
          *             render should hear so.
@@ -1481,7 +1481,7 @@ export interface components {
          * BundleManifestOut
          * @description A backup bundle's ``bundle.json``, as the backups list reports it (ADR-019).
          *
-         *     The file format's own model (:class:`varagity.backup.bundle.BundleManifest`)
+         *     The file format's own model (``varagity.backup.bundle.BundleManifest``)
          *     on the wire unchanged — the panel shows what a bundle holds (``counts``)
          *     and what it was made under (the embedding model and dimension, a RAG
          *     bundle's ingest settings, a graph bundle's engine format, the stale
@@ -1910,7 +1910,7 @@ export interface components {
          *     A graph backup is the workdir verbatim (ADR-019), so it is only as
          *     portable as the engine's on-disk format: a bundle records this beside
          *     its files, and a restore holds it to the running engine's. The engine
-         *     reports its own format (:meth:`~varagity.graph.base.GraphEngine.storage_format`)
+         *     reports its own format (``varagity.graph.base.GraphEngine.storage_format``)
          *     — the registry is pluggable, so nothing outside an adapter names a
          *     library.
          *
@@ -1975,9 +1975,9 @@ export interface components {
          * EvalRunOut
          * @description One saved eval run in ``GET /api/evals`` — a row of the ``/evals`` picker.
          *
-         *     Mirrors :class:`varagity.eval.runs.RunSummary` field for field: the
+         *     Mirrors ``varagity.eval.runs.RunSummary`` field for field: the
          *     route reads each file in ``data/eval/results/`` through
-         *     :func:`varagity.eval.runs.list_runs` and returns what it found, so a run
+         *     ``varagity.eval.runs.list_runs`` and returns what it found, so a run
          *     the evals saved a moment ago lists at once, and one caught half-written
          *     lists too (as ``unreadable``) instead of going missing.
          *
@@ -2525,7 +2525,7 @@ export interface components {
          *     Every size field is optional because "nothing has been built here yet"
          *     and "the engine would not say" are both real states, and reporting them
          *     as ``0`` would read like an empty graph (the honesty rule
-         *     :class:`~varagity.graph.records.GraphStats` sets).
+         *     ``varagity.graph.records.GraphStats`` sets).
          *
          *     Attributes:
          *         enabled: The ``GRAPH_ENABLED`` kill switch.
@@ -2607,7 +2607,7 @@ export interface components {
          * GraphTranscriptRefOut
          * @description One transcript day an entity was extracted from (the drill-down).
          *
-         *     The evidence panel's :class:`GraphTranscriptOut` without the retrieved
+         *     The evidence panel's ``GraphTranscriptOut`` without the retrieved
          *     text: this is a *pointer* into the corpus ("Bob was talked about on
          *     these days"), not a retrieval hit, so there is no excerpt to show.
          *
@@ -3059,7 +3059,7 @@ export interface components {
          *     Attributes:
          *         chunks: The retrieved chunks, best first, each carrying its full
          *             metadata record and (when the method fills it) the
-         *             :class:`~varagity.stores.records.RetrievalTrace`. Empty for a
+         *             ``varagity.stores.records.RetrievalTrace``. Empty for a
          *             graph turn.
          *         method: What actually retrieved, in the corpus's own vocabulary: the
          *             retrieval-method registry name for a chunk turn, the engine
@@ -3171,7 +3171,7 @@ export interface components {
          * @description A chunk returned by a store search, with its relevance score.
          *
          *     Field set mirrors the spec §11.2 ``SELECT`` list; ``metadata`` holds the
-         *     full :class:`ChunkRecord` dump persisted at ingest time.
+         *     full ``ChunkRecord`` dump persisted at ingest time.
          *
          *     Attributes:
          *         chunk_id: The chunk's primary key.

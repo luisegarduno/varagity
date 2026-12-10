@@ -41,7 +41,7 @@ def derive_doc_id(relative_path: str, file_hash: str) -> str:
     Args:
         relative_path: POSIX-style path of the document **relative to**
             ``DOCS_PATH`` (portable across host/container/machines).
-        file_hash: The document's :func:`content_hash`.
+        file_hash: The document's ``content_hash``.
 
     Returns:
         ``sha256(relative_path + ":" + file_hash)`` truncated to 16 hex chars.
@@ -53,7 +53,7 @@ class ChunkRecord(BaseModel):
     """One chunk's full metadata record (every spec §8.1 field).
 
     Attributes:
-        doc_id: Stable id per source document (see :func:`derive_doc_id`).
+        doc_id: Stable id per source document (see ``derive_doc_id``).
         chunk_id: ``f"{doc_id}::{chunk_index}"`` — the pgvector primary key.
         original_index: Global monotonic chunk index across the corpus (the
             hybrid-fusion identity key, spec §8).
@@ -72,7 +72,7 @@ class ChunkRecord(BaseModel):
         chunking_strategy: Registry name of the chunker used.
         embedding_model: Served embedding model name.
         n_tokens: Approximate token count of ``content`` (plan decision #8).
-        content_hash: The parent document's :func:`content_hash`.
+        content_hash: The parent document's ``content_hash``.
         created_at: Ingestion timestamp (UTC) — when the chunk was made,
             not a property of the source file (see ``file_modified_at``).
         file_created_at: Filesystem birth time of the source file (UTC).
@@ -237,7 +237,7 @@ class RetrievedChunk(BaseModel):
     """A chunk returned by a store search, with its relevance score.
 
     Field set mirrors the spec §11.2 ``SELECT`` list; ``metadata`` holds the
-    full :class:`ChunkRecord` dump persisted at ingest time.
+    full ``ChunkRecord`` dump persisted at ingest time.
 
     Attributes:
         chunk_id: The chunk's primary key.
@@ -267,15 +267,15 @@ class RetrievedChunk(BaseModel):
 class GraphSourceSnapshot(BaseModel):
     """One cited transcript day of a graph-targeted turn (spec_graphrag §4.2).
 
-    The graph twin of :class:`RetrievedChunk` *for persistence only*: a graph
+    The graph twin of ``RetrievedChunk`` *for persistence only*: a graph
     answer's evidence is document-grain (ADR-017's priced regret — the
     engines cannot honestly attribute a single message), so what gets
     snapshotted into ``message_sources`` is the transcript day the answer
     cited, keyed by its ``doc_key``.
 
     A plain record rather than
-    :class:`varagity.graph.records.TranscriptExcerpt` on purpose: the store
-    layer must not import :mod:`varagity.graph` (the same rule that keeps
+    ``varagity.graph.records.TranscriptExcerpt`` on purpose: the store
+    layer must not import ``varagity.graph`` (the same rule that keeps
     ``recent_turns`` returning primitive pairs instead of chat turns), and
     the snapshot is a *frozen* shape — it has to keep explaining a
     conversation after the graph it came from was rebuilt.

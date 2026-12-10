@@ -2,7 +2,7 @@
 
 Runs the real ``schema.sql`` in a throwaway ``pgvector/pgvector:pg16``
 container and a throwaway single-node Elasticsearch (the
-:mod:`varagity.eval.containers` helpers), seeds documents and chunks through
+``varagity.eval.containers`` helpers), seeds documents and chunks through
 the ingest's own write paths, and exports them: the bundle's members must
 match the rows, and every vector must come back **bit-exact** (the snapshot
 reads pgvector's binary format; nothing round-trips through decimal text).

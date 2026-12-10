@@ -1,10 +1,10 @@
 """Prefect evaluation flows: tracked runs of the spec §16 harness.
 
-Thin ``@flow`` shells over :func:`varagity.eval.evaluate.run_matrix`,
-:func:`varagity.eval.evaluate.run_chat_eval`,
-:func:`varagity.eval.ocr_benchmark.run_ocr_benchmark` and
-:func:`varagity.eval.graph_eval.run_graph_eval`, passing the tracked
-:func:`~varagity.pipeline.ingest_flow.ingest_flow` through the harness's
+Thin ``@flow`` shells over ``varagity.eval.evaluate.run_matrix``,
+``varagity.eval.evaluate.run_chat_eval``,
+``varagity.eval.ocr_benchmark.run_ocr_benchmark`` and
+``varagity.eval.graph_eval.run_graph_eval``, passing the tracked
+``varagity.pipeline.ingest_flow.ingest_flow`` through the harness's
 ingest seam — every eval ingest (one per index and one per further swept
 chunker for the matrix, one each for the chat eval and per OCR engine) is
 a subflow with per-stage task runs at the Prefect UI, and the eval run
@@ -12,13 +12,13 @@ itself is one flow run. The graph
 bake-off has no ingest seam to thread: graph engines self-store, so its
 flow is a pure tracking shell.
 
-:func:`varagity.eval.cookbook.run_cookbook_eval` gets the seam one level
+``varagity.eval.cookbook.run_cookbook_eval`` gets the seam one level
 down. Its dataset is already chunked, so it has no ingest flow to hand
 over; it takes the ingest's task-wrapped stages
-(:data:`~varagity.pipeline.ingest_flow.TASK_STAGES`) instead, and each
+(``varagity.pipeline.ingest_flow.TASK_STAGES``) instead, and each
 document's embed and store calls are task runs of the eval flow run itself.
 So is each document's blurb fill, through
-:func:`fill_document_blurbs_task`, the one task defined here.
+``fill_document_blurbs_task``, the one task defined here.
 
 Like the other flows, parameter validation is off (duck-typed internals)
 and the measurement work carries no Prefect-level retries: an unreachable
@@ -74,7 +74,7 @@ def fill_document_blurbs_task(
     blurb is in the cache file as soon as it is generated, so the retry
     generates only what is still missing. A server that comes back with
     another model fails every attempt at that model's first blurb, which
-    is never written (:func:`~varagity.eval.cookbook.fill_document_blurbs`
+    is never written (``varagity.eval.cookbook.fill_document_blurbs``
     checks the served model after each generation).
 
     Args:
@@ -102,7 +102,7 @@ def eval_flow(verbose: int | None = None) -> dict[str, Any]:
 
     Returns:
         The results document (see
-        :func:`varagity.eval.evaluate.run_matrix`).
+        ``varagity.eval.evaluate.run_matrix``).
     """
     return run_matrix(ingest=ingest_flow, verbose=verbose)
 
@@ -117,7 +117,7 @@ def chat_eval_flow(verbose: int | None = None) -> dict[str, Any]:
 
     Returns:
         The results document (see
-        :func:`varagity.eval.evaluate.run_chat_eval`).
+        ``varagity.eval.evaluate.run_chat_eval``).
     """
     return run_chat_eval(ingest=ingest_flow, verbose=verbose)
 
@@ -136,7 +136,7 @@ def cookbook_eval_flow(verbose: int | None = None) -> dict[str, Any]:
 
     Returns:
         The results document (see
-        :func:`varagity.eval.cookbook.run_cookbook_eval`).
+        ``varagity.eval.cookbook.run_cookbook_eval``).
     """
     return run_cookbook_eval(
         stages=TASK_STAGES, fill_document=fill_document_blurbs_task, verbose=verbose
@@ -168,7 +168,7 @@ def graph_eval_flow(
 
     Returns:
         The results document (see
-        :func:`varagity.eval.graph_eval.run_graph_eval`).
+        ``varagity.eval.graph_eval.run_graph_eval``).
     """
     return run_graph_eval(
         profile=profile,
@@ -190,6 +190,6 @@ def ocr_benchmark_flow(verbose: int | None = None) -> dict[str, Any]:
 
     Returns:
         The results document (see
-        :func:`varagity.eval.ocr_benchmark.run_ocr_benchmark`).
+        ``varagity.eval.ocr_benchmark.run_ocr_benchmark``).
     """
     return run_ocr_benchmark(ingest=ingest_flow, verbose=verbose)

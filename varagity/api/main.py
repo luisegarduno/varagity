@@ -7,7 +7,7 @@ volume gains the v2 tables without ``down -v``), and replays persisted
 runtime setting overrides (spec_v2 §4.7); every error response carries the
 ``{error: {code, message}}`` envelope the GUI banners on.
 
-Importing this module imports :mod:`varagity.pipeline` (via the chat
+Importing this module imports ``varagity.pipeline`` (via the chat
 route), which exports ``PREFECT_API_URL`` before ``prefect`` loads — the
 same ordering invariant the CLI honors.
 """
@@ -133,7 +133,7 @@ def _run_startup_migrations() -> None:
 def _load_runtime_overrides() -> None:
     """Replay persisted setting overrides, tolerating an unreachable database.
 
-    Mirrors :func:`_run_startup_migrations`' posture: unreachability means a
+    Mirrors ``_run_startup_migrations``' posture: unreachability means a
     host-mode run without the stack — the API serves on env defaults and
     the settings routes 503 until postgres returns. Invalid persisted rows
     are dropped-with-a-log inside the loader (the API must boot).
@@ -321,7 +321,7 @@ class StructuredServerErrors:
 def _install_sse_event_schemas(app: FastAPI) -> None:
     """Publish the SSE event payload models in the app's OpenAPI schema.
 
-    The chat protocol's payloads (:data:`_SSE_EVENT_MODELS`, plus whatever
+    The chat protocol's payloads (``_SSE_EVENT_MODELS``, plus whatever
     they reference — ``RetrievedChunk``, ``RetrievalTrace``, ``UsageInfo``)
     cross the wire inside ``text/event-stream`` frames, which FastAPI's
     route inspection never sees. Merging their JSON schemas into

@@ -1,6 +1,6 @@
 """Sparse (BM25) retrieval over Elasticsearch (spec §10.1 step 3, §11.3).
 
-A thin wrapper over :class:`~varagity.stores.bm25_store.ElasticsearchBM25`:
+A thin wrapper over ``varagity.stores.bm25_store.ElasticsearchBM25``:
 search the contextual BM25 index, then hydrate the full chunk records from
 pgvector by the ``(doc_id, original_index)`` identity — Elasticsearch only
 stores the identity and text fields, and grounded answers need the full

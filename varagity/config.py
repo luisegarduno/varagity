@@ -1,8 +1,8 @@
 """Typed application configuration.
 
 Settings load from the process environment and the repo-root ``.env`` file
-(see ``.env.example``). Modules read the :class:`Settings` object obtained via
-:func:`get_settings` — never ``os.getenv`` — so configuration stays typed,
+(see ``.env.example``). Modules read the ``Settings`` object obtained via
+``get_settings`` — never ``os.getenv`` — so configuration stays typed,
 validated, and mockable in tests.
 """
 
@@ -16,7 +16,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 def _parse_handle_name_pairs(text: str, *, source: str) -> dict[str, str]:
     """Parse ``handle=Name`` pairs from comma- and/or newline-separated text.
 
-    The shared parser behind :attr:`Settings.graph_handle_name_map`: commas
+    The shared parser behind ``Settings.graph_handle_name_map``: commas
     and newlines both separate entries, so the inline setting and a contacts
     file with one pair per line (with or without trailing commas) parse the
     same way. Blank entries are skipped; handle and name are stripped; a
@@ -143,7 +143,7 @@ class Settings(BaseSettings):
             ``docker-compose.yml``. llama.cpp (context shift disabled, its
             default) fails a request with a hard 500 once prompt + generated
             tokens reach the window, so generation caps are clamped against
-            this value (:class:`varagity.models.llm.LLMClient`).
+            this value (``varagity.models.llm.LLMClient``).
         CONTEXTUALIZE_MAX_TOKENS: Generation cap for the per-chunk situating
             blurbs (spec §9.4) — sized for a reasoning preamble plus a short
             blurb, deliberately far below the chat-sized ``MAX_TOKENS``: an
@@ -152,7 +152,7 @@ class Settings(BaseSettings):
             via the empty-blurb path, never a failed ingest.
         CHAT_MODEL_TYPE: Model-registry type the chat surfaces (API + GUI)
             resolve their LLM with (``default`` | ``reasoning`` | ``tool``
-            — the LLM aliases of :func:`varagity.models.registry.get_model`;
+            — the LLM aliases of ``varagity.models.registry.get_model``;
             spec_v2 §4.7's Generation "model type" knob). All three resolve
             to the single llama.cpp server in v2; the knob exists so the
             composer quick-toggle survives the aliases becoming separate
@@ -225,7 +225,7 @@ class Settings(BaseSettings):
             while the served name is also the repo id: set this when
             infinity serves the reranker under an alias. Env-only by
             design, like the caps
-            (:func:`varagity.models.rerank.truncate_rerank_tokens`).
+            (``varagity.models.rerank.truncate_rerank_tokens``).
         RERANK_API_URL: OpenAI-style base URL of the infinity server
             serving the reranker (``/rerank`` lives under the same ``/v1``
             prefix as embeddings).
@@ -245,7 +245,7 @@ class Settings(BaseSettings):
             corpus).
         RERANK_MAX_DOC_TOKENS: Ceiling on each rerank document, counted in
             the reranker's own tokens — the blurb is trimmed before the
-            chunk (:func:`varagity.retrieval.reranked.rerank_document`).
+            chunk (``varagity.retrieval.reranked.rerank_document``).
             With ``RERANK_MAX_QUERY_TOKENS`` it holds every pair inside the
             1,028 tokens infinity proves at startup (768 of document, 256
             of question, 4 special tokens); longer pairs can exhaust the
@@ -260,7 +260,7 @@ class Settings(BaseSettings):
             judges, counted in the reranker's own tokens: the other half of
             the pair budget ``RERANK_MAX_DOC_TOKENS`` describes. Only the
             cross-encoder sees the cut
-            (:meth:`varagity.retrieval.reranked.RerankedRetriever.retrieve`);
+            (``varagity.retrieval.reranked.RerankedRetriever.retrieve``);
             the base retriever, HyDE included, and the condenser get the
             whole question. The cut keeps the head, so when a question
             follows a long paste (a traceback, a log), the cross-encoder
@@ -340,26 +340,26 @@ class Settings(BaseSettings):
             **api** service only: the API process is the single writer, which
             is why there is deliberately no CLI graph build.
         GRAPH_ENGINE: Registry name of the graph engine
-            (:data:`varagity.graph.base.GRAPH_ENGINE_REGISTRY`). Env-only —
+            (``varagity.graph.base.GRAPH_ENGINE_REGISTRY``). Env-only —
             switching engines re-indexes the corpus from scratch, which is
             not a settings-drawer action. ADR-017 chose ``lightrag``.
         GRAPH_OWNER_ALIASES: Comma-separated names the owner is referred to
             by *in message text* (e.g. ``"John,John Doe"``); the first is
-            the owner's display label (:attr:`graph_owner_label`). iMessage
+            the owner's display label (``graph_owner_label``). iMessage
             ego is structural (``is_from_me``); these only cover in-text
             mentions (spec_graphrag §10.1, Q6).
         GRAPH_HANDLE_NAMES: Comma-separated ``handle=Name`` pairs mapping raw
             iMessage handles (phone/email) to display names (e.g.
             ``"+15551234567=Bob,jane@x.com=Jane"``); unmapped handles fall
             back to the raw handle. Merged over the file's entries by
-            :attr:`graph_handle_name_map` (an inline pair wins).
+            ``graph_handle_name_map`` (an inline pair wins).
         GRAPH_HANDLE_NAMES_FILE: Optional path to a contacts file holding
             the same ``handle=Name`` pairs, one per line (trailing commas
             fine) — the bulk alternative to the inline setting (e.g.
             ``"./graph-docs/contacts.txt"``). Empty = no file.
         GRAPH_QUERY_MODE: Engine query mode a graph-targeted chat turn
             retrieves with (``local`` | ``global`` | ``hybrid`` | ``naive`` |
-            ``mix``; :data:`varagity.graph.engines.lightrag.QUERY_MODES` is
+            ``mix``; ``varagity.graph.engines.lightrag.QUERY_MODES`` is
             the vocabulary this validator mirrors). ``mix`` is the ADR-017
             acceptance gate's measured winner — it fuses the dual-level
             keyword retrieval with the chunk plane, which is what the
@@ -368,7 +368,7 @@ class Settings(BaseSettings):
             different way costs a query, not a re-index.
         GRAPH_QUERY_PREFIX: Whether graph-engine *queries* are wrapped in
             e5's asymmetric instruction format (spec §9.5;
-            :func:`varagity.models.embeddings.format_query` owns the format).
+            ``varagity.models.embeddings.format_query`` owns the format).
             Passages are never prefixed either way — which is what e5
             requires of documents — so this changes retrieval **without**
             re-embedding the graph. Off was the ADR-017 bake-off's recorded
@@ -586,7 +586,7 @@ class Settings(BaseSettings):
         ``GRAPH_HANDLE_NAMES`` pairs overlay it — an inline pair overrides
         the file's for the same handle. Both accept ``handle=Name`` pairs
         separated by commas and/or newlines (see
-        :func:`_parse_handle_name_pairs`). The file is read on access, not
+        ``_parse_handle_name_pairs``). The file is read on access, not
         at load time, so it only needs to exist where graph parsing runs.
 
         Returns:
@@ -636,7 +636,7 @@ class Settings(BaseSettings):
     def _validate_upload_limits(self) -> "Settings":
         """Reject upload batch caps that cannot admit a valid batch (spec_v3 §5.2).
 
-        ``UPLOAD_MAX_MB``'s own positivity lives in :meth:`_validate_api`;
+        ``UPLOAD_MAX_MB``'s own positivity lives in ``_validate_api``;
         this validator owns the batch-level caps and their one cross
         constraint: a per-file cap above the whole batch's budget is a
         config bug, not a tighter limit.
@@ -797,7 +797,7 @@ class Settings(BaseSettings):
         """Reject retrieval methods outside the spec §10.1 / spec_v2 §5 / ADR-016 vocabulary.
 
         Membership in the vocabulary is validated here; registry membership
-        is enforced by :func:`varagity.retrieval.get_retriever` at lookup
+        is enforced by ``varagity.retrieval.get_retriever`` at lookup
         time. The vocabulary is hard-coded (importing the retriever
         registry here would be circular — the retrievers read this module
         through their model/store clients); the tuple is regression-tested
@@ -892,7 +892,7 @@ class Settings(BaseSettings):
         query — compose the pair as ``RERANK_BASE_METHOD=hyde`` instead),
         and ``hyde`` would recurse. ``HYDE_MODEL_TYPE``'s vocabulary is
         hard-coded for the same circular-import reason as
-        :meth:`_validate_chat_model_type`.
+        ``_validate_chat_model_type``.
 
         Returns:
             The validated settings instance.
@@ -1002,7 +1002,7 @@ class Settings(BaseSettings):
         """Reject condense-stage parameters outside their domains (spec_v3 §4.6).
 
         ``CONDENSE_MODEL_TYPE``'s vocabulary is hard-coded for the same
-        circular-import reason as :meth:`_validate_chat_model_type` — the
+        circular-import reason as ``_validate_chat_model_type`` — the
         model registry's clients read this module.
 
         Returns:
@@ -1070,7 +1070,7 @@ class Settings(BaseSettings):
     def _validate_graph_engine(cls, value: str) -> str:
         """Reject graph engines outside the spec_graphrag §5.2 vocabulary.
 
-        The vocabulary is hard-coded (mirroring :meth:`_validate_chat_engine`)
+        The vocabulary is hard-coded (mirroring ``_validate_chat_engine``)
         because importing the engine registry here would be circular —
         ``varagity/graph/`` reads this module through its model clients and
         its own adapter. The tuple is regression-tested to equal
@@ -1097,9 +1097,9 @@ class Settings(BaseSettings):
         """Reject graph query modes the engine would not accept.
 
         Hard-coded for the same circular-import reason as
-        :meth:`_validate_graph_engine` — the adapter reads this module — and
+        ``_validate_graph_engine`` — the adapter reads this module — and
         pinned by a regression test to
-        :data:`varagity.graph.engines.lightrag.QUERY_MODES`, which is the
+        ``varagity.graph.engines.lightrag.QUERY_MODES``, which is the
         engine's own vocabulary. Catching a typo here matters more than
         usual: the engine treats an unknown mode as its own default and
         answers anyway, so a misconfigured mode would be invisible.
@@ -1123,11 +1123,11 @@ class Settings(BaseSettings):
     def _validate_graph_handle_names(cls, value: str) -> str:
         """Reject ``GRAPH_HANDLE_NAMES`` entries that are not ``handle=Name`` pairs.
 
-        Delegates to :func:`_parse_handle_name_pairs` so a typo surfaces at
+        Delegates to ``_parse_handle_name_pairs`` so a typo surfaces at
         load time, not as a silently mis-parsed handle. The file variant
         (``GRAPH_HANDLE_NAMES_FILE``) is deliberately *not* validated here —
         the file may not exist where settings load (e.g. in a container);
-        :attr:`graph_handle_name_map` validates it on access instead.
+        ``graph_handle_name_map`` validates it on access instead.
 
         Args:
             value: The configured ``GRAPH_HANDLE_NAMES`` value.
@@ -1144,11 +1144,11 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return the process-wide :class:`Settings` instance.
+    """Return the process-wide ``Settings`` instance.
 
     The instance is created on first call and cached. Tests that need a
     fresh load (e.g. after patching the environment) call
-    ``get_settings.cache_clear()`` or construct :class:`Settings` directly.
+    ``get_settings.cache_clear()`` or construct ``Settings`` directly.
 
     Returns:
         The cached application settings.

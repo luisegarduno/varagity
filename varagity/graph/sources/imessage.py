@@ -1,6 +1,6 @@
 """The iMessage ``chat.db`` message source (spec_graphrag §10.1).
 
-Parses a copied iMessage SQLite store into :class:`SourceMessage` objects
+Parses a copied iMessage SQLite store into ``SourceMessage`` objects
 with full fidelity — the structure today's prose parsers throw away:
 
 - **Stable identity** is ``message.guid`` (never the volatile ``ROWID``), so
@@ -141,7 +141,7 @@ class IMessageSource:
 
         Args:
             path: The ``chat.db`` to parse (already accepted by
-                :meth:`matches`).
+                ``matches``).
             verbose: Validated console verbosity (0–2); the parse summary is
                 a ``logging`` line independent of it (the R3 tool prints the
                 human-facing view).
@@ -257,7 +257,7 @@ class IMessageSource:
     def _apple_timestamp(raw: int | None) -> datetime:
         """Decode a ``message.date`` into a tz-aware UTC datetime.
 
-        Detects the epoch era per row by magnitude (:data:`_NS_THRESHOLD`);
+        Detects the epoch era per row by magnitude (``_NS_THRESHOLD``);
         a ``0``/NULL date resolves to the epoch base rather than being
         dropped (dropping would silently lose rows, and goldens never depend
         on undated ones). Integer arithmetic keeps the decode exact.
@@ -408,7 +408,7 @@ def _first_ns_string(obj: object) -> str | None:
 
 
 def _children(obj: object) -> Iterator[object]:
-    """Yield the child nodes of a decoded typedstream node, for :func:`_first_ns_string`.
+    """Yield the child nodes of a decoded typedstream node, for ``_first_ns_string``.
 
     Args:
         obj: A decoded typedstream node.

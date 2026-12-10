@@ -10,71 +10,71 @@ checksums and the licenses). The dataset is two files:
 - ``evaluation_set.jsonl`` — questions, each with the chunks that answer
   it: the answer key.
 
-The fixtures matrix (:mod:`varagity.eval.evaluate`) runs over a corpus of
+The fixtures matrix (``varagity.eval.evaluate``) runs over a corpus of
 fewer chunks than its deepest cut, so its recall@20 retrieves the whole
 store. This dataset holds hundreds of chunks, and its answer key is public.
 
 **Identity.** A document's ``doc_id`` comes from the production recipe
-(:func:`~varagity.stores.records.derive_doc_id`) over the dataset's own
+(``varagity.stores.records.derive_doc_id``) over the dataset's own
 document uuid and the hash of its text, and a chunk's id is
 ``{doc_id}::{index}`` with the dataset's per-document chunk index. The
 answer key names its golden chunks by exactly that pair (document uuid,
 chunk index), so it resolves to ``chunk_id``s from the two files alone,
 with no store round-trip — the property
-:func:`~varagity.eval.datasets.resolve_golden` has over the fixtures
+``varagity.eval.datasets.resolve_golden`` has over the fixtures
 corpus. The cookbook's own labels (``doc_81_chunk_0``) are reported beside
 our ids.
 
-**Ingest.** The chunks go in as they are: :func:`ingest_prechunked`
+**Ingest.** The chunks go in as they are: ``ingest_prechunked``
 replaces production's discover, parse and chunk stages with the dataset's
 own chunks and keeps the rest of the per-file recipe — the record builder,
 the delete order of a reingest, and the embed and store stages, behind the
-same :class:`~varagity.ingest.loader.IngestStages` seam.
+same ``varagity.ingest.loader.IngestStages`` seam.
 
 **Scoring.** A hit is the golden chunk itself, by ``chunk_id``. A few
 golden chunks are license headers that several files of one project repeat
 word for word, and the cookbook's own notebook, which compares chunk
-*text*, also counts another file's copy there. :func:`ambiguous_golden`
+*text*, also counts another file's copy there. ``ambiguous_golden``
 lists those golden chunks in every results document, so a gap to the
 notebook's numbers can be read against them.
 
 **Blurbs.** The contextual index needs a situating blurb for every chunk:
 one LLM generation each, hundreds in all, and sampled, so no two fills
 write the same words. They are written once and kept, in a
-:class:`~varagity.eval.blurbs.BlurbCache` file under the dataset folder's
+``varagity.eval.blurbs.BlurbCache`` file under the dataset folder's
 ``blurbs/`` (gitignored), one file per LLM and prompt.
-:func:`fill_blurb_cache` generates what the file lacks, with production's
-own :func:`~varagity.context.contextual.fit_document_preamble` and
-:func:`~varagity.context.contextual.situate_context`, and each blurb is on
+``fill_blurb_cache`` generates what the file lacks, with production's
+own ``varagity.context.contextual.fit_document_preamble`` and
+``varagity.context.contextual.situate_context``, and each blurb is on
 disk as soon as it exists, so an interrupted fill resumes where it stopped.
 The fit refuses the byte cut it falls back to when the server cannot count
 a document's tokens, so no blurb is kept that was written against one.
 A run whose cache is full calls no LLM and measures the blurbs the run
-before it measured. :func:`check_served_model` makes sure the server has
+before it measured. ``check_served_model`` makes sure the server has
 loaded the model the file is named for: before anything is generated, and
 again after each generation, before its blurb is written. A server
 restarted with another model mid-fill therefore stops the fill, and none
 of that model's blurbs goes into the file.
 
-**The run.** :func:`run_cookbook_eval` fills the blurb cache, then builds
+**The run.** ``run_cookbook_eval`` fills the blurb cache, then builds
 the two indexes in turn — the chunks as they are, then the same chunks each
 with its blurb — and measures on each the strategy table's rows that call
-no LLM per question (:data:`~varagity.eval.strategies.NO_LLM_PER_QUERY`):
+no LLM per question (``varagity.eval.strategies.NO_LLM_PER_QUERY``):
 semantic, hybrid and hybrid + rerank on both, plus BM25 and the
 content-only rerank on the contextual one. It goes through
-:func:`~varagity.eval.evaluate.measure_strategies`, the loop the fixtures
+``varagity.eval.evaluate.measure_strategies``, the loop the fixtures
 matrix runs, under the matrix's
-:data:`~varagity.eval.evaluate.PINNED_EVAL_SETTINGS`; the chunking pins
+``varagity.eval.evaluate.PINNED_EVAL_SETTINGS``; the chunking pins
 among them change nothing here, since no chunker runs. Before the fill, and
 so before any container starts, one tiny request goes to the reranker: one
 that has stopped answering then fails the run in a single timeout, not
 after a fill and an ingest.
 
 **The rerank reports.** Two more things go into the results document, both
-about what the reranker reads. :func:`count_rerank_docs_over_cap` counts
+about what the reranker reads. ``count_rerank_docs_over_cap`` counts
 the rerank documents that the rerank rows' cap cuts, with and without
 their blurbs. That cap is ``RERANK_MAX_DOC_TOKENS`` as the evals pin it,
-never the host's. :func:`compare_rerank_inputs` sets the two rerank rows of
+never the host's. ``compare_rerank_inputs`` sets the two rerank rows of
 the contextual index side by side, question by question: the same candidate
 pool judged as content + blurb, and as content alone.
 """
@@ -181,7 +181,7 @@ class CookbookChunk:
     Attributes:
         index: The chunk's position in its document, from 0. The dataset
             calls it ``original_index``; on a
-            :class:`~varagity.stores.records.ChunkRecord` it is the
+            ``varagity.stores.records.ChunkRecord`` it is the
             ``chunk_index``, since the record's own ``original_index``
             counts across the whole corpus.
         content: The chunk's text.
@@ -329,11 +329,11 @@ def load_cookbook_golden(path: Path, corpus: CookbookCorpus) -> list[ResolvedGol
 
     Each line's ``golden_chunk_uuids`` holds ``[document uuid, chunk
     index]`` pairs. A pair resolves through the corpus to
-    ``{doc_id}::{index}`` — the id :func:`ingest_prechunked` gives that
+    ``{doc_id}::{index}`` — the id ``ingest_prechunked`` gives that
     chunk — and keeps the dataset's label and index as its portable ref.
 
     Blank lines are ignored and any malformed line fails the load, as in
-    :func:`~varagity.eval.datasets.load_golden`: a silently skipped
+    ``varagity.eval.datasets.load_golden``: a silently skipped
     question would quietly inflate every score. A question's text may
     repeat — the vendored key asks two of its questions twice, of different
     documents.
@@ -469,9 +469,9 @@ def check_served_model(llm: LLMClient, base_model: str) -> None:
     The ``model`` field of a chat request is provenance, not routing: the
     server answers with whatever it has loaded. A blurb cache is named and
     headed with ``BASE_MODEL``, so a fill asks the server what it serves
-    (:meth:`~varagity.models.llm.LLMClient.served_models`) before its first
-    generation (:func:`fill_blurb_cache`), and again after each one, before
-    that blurb is written (:func:`fill_document_blurbs`). A server restarted
+    (``varagity.models.llm.LLMClient.served_models``) before its first
+    generation (``fill_blurb_cache``), and again after each one, before
+    that blurb is written (``fill_document_blurbs``). A server restarted
     with another model mid-fill then stops the fill at that model's first
     blurb, which is not written.
 
@@ -515,9 +515,9 @@ def fill_document_blurbs(
 
     Production's contextualize stage for one document, with the cache in
     between: the document is fitted into the situating prompt once
-    (:func:`~varagity.context.contextual.fit_document_preamble`), then each
+    (``varagity.context.contextual.fit_document_preamble``), then each
     chunk without a usable blurb is situated
-    (:func:`~varagity.context.contextual.situate_context`) and its blurb
+    (``varagity.context.contextual.situate_context``) and its blurb
     appended before the next one is asked for. The chunks share the one
     preamble, so llama.cpp reuses its prompt cache from the second call on.
 
@@ -531,7 +531,7 @@ def fill_document_blurbs(
     generation.
 
     Between each generation and its append, the server is asked which
-    model it has loaded (:func:`check_served_model`). llama.cpp answers
+    model it has loaded (``check_served_model``). llama.cpp answers
     with whatever it has loaded, so a server restarted with another model
     in the middle of a fill would otherwise go on writing that model's
     blurbs into the file named for the model the fill started with. A blurb
@@ -611,9 +611,9 @@ def fill_blurb_cache(
     ``fill_document``.
 
     When there is something to generate, the server is first asked which
-    model it has loaded (:func:`check_served_model`), so a server with
+    model it has loaded (``check_served_model``), so a server with
     another model fails the fill before anything is generated.
-    :func:`fill_document_blurbs` asks again after each generation, before
+    ``fill_document_blurbs`` asks again after each generation, before
     the blurb is written, so a server restarted with another model mid-fill
     stops it there. A cache file is thus never written by another model
     than the one it is named for. When there is nothing to generate, no
@@ -626,7 +626,7 @@ def fill_blurb_cache(
         fill_document: Fills one document. Called as
             ``fill_document(document, cache, llm, verbose=verbose)``; it
             must leave every chunk of the document with a blurb in
-            ``cache``, or raise. :func:`fill_document_blurbs` by default;
+            ``cache``, or raise. ``fill_document_blurbs`` by default;
             the eval flow passes its Prefect task, so each document is a
             tracked task run that a retry resumes.
         verbose: Console verbosity (0–2), passed to ``fill_document``;
@@ -749,20 +749,20 @@ def ingest_prechunked(
 ) -> int:
     r"""Ingest the corpus's chunks as they are into both stores.
 
-    Production ingest (:func:`~varagity.ingest.loader.ingest_corpus`) minus
+    Production ingest (``varagity.ingest.loader.ingest_corpus``) minus
     its discover, parse and chunk stages, which the dataset has already
     done. What follows them is kept: one
-    :meth:`ChunkRecord.create <varagity.stores.records.ChunkRecord.create>`
+    ``varagity.stores.records.ChunkRecord.create``
     per chunk, the corpus-global index read once and counted on from there,
     a reingest deleting from BM25 before Postgres, and the embed and store
     stages called through ``stages`` — Elasticsearch first, the Postgres
     commit last.
 
     Each record's ``chunk_index`` is the dataset's chunk index, so its
-    ``chunk_id`` is the one :func:`load_cookbook_golden` resolves the answer
+    ``chunk_id`` is the one ``load_cookbook_golden`` resolves the answer
     key to. Its provenance fields name the dataset document: ``source``
     carries the uuid, ``file_name`` the label. No chunker ran, so
-    ``chunking_strategy`` is :data:`PRECHUNKED_STRATEGY` and the two chunk
+    ``chunking_strategy`` is ``PRECHUNKED_STRATEGY`` and the two chunk
     parameters are 0.
 
     Unlike production, one failing document fails the whole ingest: an eval
@@ -781,7 +781,7 @@ def ingest_prechunked(
             (the stores already hold another index of the same corpus).
         stages: Per-stage call seam; only ``embed`` and ``store`` are
             called. The plain stage functions by default
-            (:data:`PLAIN_STAGES`); the eval flow passes its Prefect tasks,
+            (``PLAIN_STAGES``); the eval flow passes its Prefect tasks,
             so each call is a tracked task run.
         verbose: Validated console verbosity.
 
@@ -843,7 +843,7 @@ def count_rerank_docs_over_cap(
     """Count the rerank documents the cap cuts, with and without their blurbs.
 
     Every chunk is one rerank document, built the way the rerank rows build
-    it (:func:`~varagity.retrieval.reranked.rerank_document`): the chunk
+    it (``varagity.retrieval.reranked.rerank_document``): the chunk
     alone for the content-only row, the chunk then its blurb otherwise. A
     document is over the cap when capping it at ``max_tokens`` gives other
     text than leaving it whole. On the content-only side that is a chunk
@@ -852,7 +852,7 @@ def count_rerank_docs_over_cap(
 
     The count is in whatever the cap counts in: the reranker's tokens, or
     characters when its tokenizer could not be loaded
-    (:func:`~varagity.models.rerank.rerank_cap_unit`).
+    (``varagity.models.rerank.rerank_cap_unit``).
 
     Args:
         corpus: The documents whose chunks are counted.
@@ -860,8 +860,7 @@ def count_rerank_docs_over_cap(
             empty one is no blurb, as in the index.
         max_tokens: The cap the rerank rows are measured under
             (``RERANK_MAX_DOC_TOKENS`` as the evals pin it:
-            :attr:`RerankCapWatch.max_doc_tokens
-            <varagity.eval.evaluate.RerankCapWatch.max_doc_tokens>`).
+            ``varagity.eval.evaluate.RerankCapWatch.max_doc_tokens``).
 
     Returns:
         The number of chunks over the cap as ``content_only``, and as
@@ -916,8 +915,8 @@ def compare_rerank_inputs(
 
     Both rows rerank the same hybrid candidate pool. One has the reranker
     judge each candidate as content + blurb
-    (:data:`RERANK_WITH_BLURB_CONFIG`), the other as content alone
-    (:data:`RERANK_CONTENT_ONLY_CONFIG`). Two averages can sit close
+    (``RERANK_WITH_BLURB_CONFIG``), the other as content alone
+    (``RERANK_CONTENT_ONLY_CONFIG``). Two averages can sit close
     together while the rows disagree on many questions, so this counts the
     questions each row wins on recall@k.
 
@@ -927,7 +926,7 @@ def compare_rerank_inputs(
 
     Args:
         ranks: Each config's golden ranks per question, in answer-key order
-            (a :class:`~varagity.eval.evaluate.StrategyRun`'s ``ranks``).
+            (a ``varagity.eval.evaluate.StrategyRun``'s ``ranks``).
         k: The depth to compare at.
 
     Returns:
@@ -970,23 +969,22 @@ def run_cookbook_eval(
 
     1. Load the corpus and the answer key.
     2. Ask the reranker one tiny question.
-    3. Fill the blurb cache (:func:`fill_blurb_cache`). This is the only
+    3. Fill the blurb cache (``fill_blurb_cache``). This is the only
        step that calls the LLM, and it calls none when the cache is full.
     4. Read the caps the rerank rows will be measured under, and what they
-       count in (:meth:`RerankCapWatch.start
-       <varagity.eval.evaluate.RerankCapWatch.start>`): the pinned
+       count in (``varagity.eval.evaluate.RerankCapWatch.start``): the pinned
        ``RERANK_MAX_DOC_TOKENS`` and ``RERANK_MAX_QUERY_TOKENS``, whatever
        the host env sets. Then count the rerank documents over the document
-       cap (:func:`count_rerank_docs_over_cap`).
+       cap (``count_rerank_docs_over_cap``).
     5. Start the ephemeral stores and hand
-       :func:`~varagity.eval.evaluate.measure_strategies` both indexes and
+       ``varagity.eval.evaluate.measure_strategies`` both indexes and
        the rows that call no LLM per question. Each index is one
-       :func:`ingest_prechunked`: the chunks as they are, then the same
+       ``ingest_prechunked``: the chunks as they are, then the same
        chunks with the cache's blurbs. The loop analyzes the tables after
        each, so both indexes are searched exactly and neither one's scores
        depend on when autovacuum ran.
     6. Read what the cap counts in again, compare the two rerank inputs
-       (:func:`compare_rerank_inputs`) and write the results document.
+       (``compare_rerank_inputs``) and write the results document.
 
     The model clients resolve from settings — the live GPU services.
 
@@ -1003,11 +1001,11 @@ def run_cookbook_eval(
             blurb cache is read from, and written to, its ``blurbs/``
             subfolder.
         results_dir: Directory for the timestamped results JSON.
-        stages: Ingest stage seam for :func:`ingest_prechunked` (the plain
+        stages: Ingest stage seam for ``ingest_prechunked`` (the plain
             stage functions, or the Prefect tasks when invoked through the
             eval flow).
         fill_document: Per-document seam of the blurb fill
-            (:func:`fill_blurb_cache`): :func:`fill_document_blurbs`, or
+            (``fill_blurb_cache``): ``fill_document_blurbs``, or
             its Prefect task when invoked through the eval flow.
         verbose: Console verbosity (0–2); defaults to
             ``settings.DEFAULT_VERBOSE``.
@@ -1019,13 +1017,13 @@ def run_cookbook_eval(
         ``ambiguous_golden`` and each question's ``golden_labels``. For the
         contextual index it also holds ``chat_model`` (the LLM that wrote
         the blurbs) and ``blurbs`` (the cache file and the fill's counts,
-        a :class:`BlurbFill`). For the rerank rows it holds
+        a ``BlurbFill``). For the rerank rows it holds
         ``rerank_max_doc_tokens`` (the document cap they and the over-cap
         count used), ``rerank_max_query_tokens`` (the question cap they
         used), ``rerank_cap_counted_in`` (``"tokens"``; ``"chars"`` when the
         reranker's tokenizer could not be loaded; ``"mixed"`` when it loaded
         partway through the run — the matrix's three fields, from
-        :class:`~varagity.eval.evaluate.RerankCapWatch`),
+        ``varagity.eval.evaluate.RerankCapWatch``),
         ``rerank_docs_over_cap`` and ``rerank_input``, the
         question-by-question comparison.
 

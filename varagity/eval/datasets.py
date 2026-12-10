@@ -31,7 +31,7 @@ The **graph golden set** (``data/eval/graph_golden_qa.jsonl``,
 spec_graphrag §12) anchors differently again, because a graph engine
 returns prose rather than chunk ids: each entry carries
 ``expected_facts`` (an AND of OR-groups matched case-insensitively against
-the answer — :func:`resolve_golden_by_fact`'s substring trick applied to
+the answer — ``resolve_golden_by_fact``'s substring trick applied to
 answers instead of chunks) and ``required_guids`` (the messages a
 provenance-surfacing engine should cite). Its ``kind`` slices the report
 into the question shapes the bake-off discriminates on and is golden
@@ -202,7 +202,7 @@ class ConversationTurn(BaseModel):
             follow-up turns deliberately keep their pronouns and ellipses;
             resolving them is what the eval measures.
         kind: The follow-up case this turn exercises (one of
-            :data:`CONVERSATION_KINDS`). ``None`` on a conversation's first
+            ``CONVERSATION_KINDS``). ``None`` on a conversation's first
             turn, which is standalone by construction; required on every
             later turn so the by-kind report has no untagged follow-ups.
         assistant: The scripted assistant reply appended to the history
@@ -268,7 +268,7 @@ def load_conversations(directory: Path) -> list[ConversationFixture]:
     """Load and validate every conversation fixture in a directory.
 
     Files are read in sorted name order (the report order); any malformed
-    fixture fails the load loudly, mirroring :func:`load_golden` — a
+    fixture fails the load loudly, mirroring ``load_golden`` — a
     silently skipped conversation would quietly inflate every score.
 
     Args:
@@ -314,7 +314,7 @@ class GraphGoldenEntry(BaseModel):
     """One golden question over the synthetic message corpus (spec_graphrag §12).
 
     Scoring is fact-anchored and house style — no LLM judge (plan decision
-    #10). :attr:`expected_facts` is an **AND of OR-groups**: every group
+    #10). ``expected_facts`` is an **AND of OR-groups**: every group
     must be satisfied, and a group is satisfied when any of its variants is
     a case-insensitive substring of the engine's answer. Variants exist so
     that a right answer phrased differently still scores (``"march 14"`` /
@@ -324,7 +324,7 @@ class GraphGoldenEntry(BaseModel):
     Attributes:
         query: The question, exactly as it is put to the engine.
         kind: The question shape this entry exercises (one of
-            :data:`GRAPH_GOLDEN_KINDS`) — report metadata only; engines
+            ``GRAPH_GOLDEN_KINDS``) — report metadata only; engines
             never see it.
         expected_facts: One OR-group of acceptable variants per fact the
             answer must contain (≥ 1 group, each ≥ 1 non-blank variant).
@@ -371,7 +371,7 @@ class GraphGoldenEntry(BaseModel):
 def load_graph_golden(path: Path) -> list[GraphGoldenEntry]:
     """Load and validate the graph golden dataset from a JSONL file.
 
-    Mirrors :func:`load_golden` — blank lines ignored, any malformed line
+    Mirrors ``load_golden`` — blank lines ignored, any malformed line
     fails the load loudly with its 1-based line number — and additionally
     rejects a repeated ``query``, which would silently double-weight one
     question in the per-kind averages.

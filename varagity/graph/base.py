@@ -1,36 +1,36 @@
 """Graph-engine protocol and registry (spec_graphrag §5.2, §8; the spec §5.1 pattern).
 
 Each engine module defines one adapter decorated with ``@register("name")``;
-callers resolve one by name from :attr:`~varagity.config.Settings.GRAPH_ENGINE`
-via :func:`get_graph_engine`. ADR-017 chose ``lightrag`` and the losing
+callers resolve one by name from ``varagity.config.Settings.GRAPH_ENGINE``
+via ``get_graph_engine``. ADR-017 chose ``lightrag`` and the losing
 bake-off adapters were deleted at stage-2 start; **the seam is what stays**,
 so the decision remains benchmark-revisitable exactly as the retriever and
 chat-engine registries are.
 
 The family is split in two on purpose:
 
-* :class:`GraphEngine` is the registered singleton — stateless, zero-arg
+* ``GraphEngine`` is the registered singleton — stateless, zero-arg
   constructible, and cheap to import (adapters import their heavy engine libs
-  *inside* :meth:`GraphEngine.session`, stage-1 decision #8).
-* :class:`GraphSession` holds every piece of per-run state — the engine
+  *inside* ``GraphEngine.session``, stage-1 decision #8).
+* ``GraphSession`` holds every piece of per-run state — the engine
   handle, its working directory, its event loop, the transcript→guid index —
   behind a context manager, because teardown is not optional.
 
-:meth:`GraphSession.build` takes a **sequence of batches and upserts at
+``GraphSession.build`` takes a **sequence of batches and upserts at
 message grain**: adapters guid-merge across source files
-(:func:`varagity.graph.render.merge_batches`) before rendering, so an
+(``varagity.graph.render.merge_batches``) before rendering, so an
 overlapping ``chat.db`` upload or a re-export of a grown database never
 duplicates a message. A second ``build`` call with an overlapping batch must
 not duplicate either, and — the harder half — a *changed* document must not
 be silently kept: the shipped adapter diffs rendered content hashes against
-:mod:`varagity.graph.manifest` and deletes before re-inserting.
+``varagity.graph.manifest`` and deletes before re-inserting.
 
 The rest of the protocol is what an application needs beyond a benchmark
-(stage-2 decision #11): :meth:`GraphSession.resume` to finish a killed build,
-:meth:`GraphSession.retrieve` to feed a *streamed* answer the app writes
-itself, :meth:`GraphSession.export` to draw the graph,
-:meth:`GraphSession.delete_documents` to retract sources, and
-:meth:`GraphSession.document_statuses` to report progress. Sessions are
+(stage-2 decision #11): ``GraphSession.resume`` to finish a killed build,
+``GraphSession.retrieve`` to feed a *streamed* answer the app writes
+itself, ``GraphSession.export`` to draw the graph,
+``GraphSession.delete_documents`` to retract sources, and
+``GraphSession.document_statuses`` to report progress. Sessions are
 **single-writer per working directory** by engine invariant, which is why
 exactly one process (the API) ever opens one.
 """
@@ -55,7 +55,7 @@ from varagity.registry import Registry
 class GraphSession(Protocol):
     """One engine's open working session over one working directory.
 
-    Sessions are handed out by :meth:`GraphEngine.session` and are valid only
+    Sessions are handed out by ``GraphEngine.session`` and are valid only
     inside its ``with`` block.
     """
 
@@ -111,7 +111,7 @@ class GraphSession(Protocol):
         The shipped query path's first half (ADR-017's retrieval-only
         decision): the app streams its own grounded answer over what this
         returns, so an engine must be able to retrieve *without* spending its
-        own answer call. :meth:`query` is this composed with an answer stage,
+        own answer call. ``query`` is this composed with an answer stage,
         which is what keeps the harness measuring the shipped diet.
 
         Args:
@@ -178,7 +178,7 @@ class GraphSession(Protocol):
                 graph, ordered so the cap keeps the most connected nodes.
             max_depth: Hops to walk out from ``label``.
             max_nodes: Node cap; the engine may clamp it further and says so
-                through :attr:`~varagity.graph.records.GraphExport.truncated`.
+                through ``varagity.graph.records.GraphExport.truncated``.
 
         Returns:
             The slice, empty when the graph cannot be read.
@@ -202,11 +202,11 @@ class GraphEngine(Protocol):
     """Opens working sessions against a graph engine (spec_graphrag §8).
 
     It also names the format its working-directory files are in
-    (:meth:`storage_format`), which is what lets a graph backup refuse a
+    (``storage_format``), which is what lets a graph backup refuse a
     bundle another engine version wrote rather than hand it the wrong files.
 
     ``runtime_checkable`` for the same reason
-    :class:`~varagity.chat.base.ChatEngine` is: the protocol will appear in
+    ``varagity.chat.base.ChatEngine`` is: the protocol will appear in
     stage-2 Prefect flow signatures, and Prefect builds a pydantic parameter
     schema from the annotations at decoration time, which requires types
     usable with ``isinstance``.

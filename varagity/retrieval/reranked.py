@@ -6,7 +6,7 @@ configured ``RERANK_BASE_METHOD``, cross-encode every candidate against the
 query, and keep the ``RERANK_TOP_N`` most relevant — the Anthropic
 cookbook's 150→20 over-fetch, scaled to this corpus. Each candidate is
 judged as its original ``content`` **plus** its situating blurb
-(:func:`rerank_document`, the cookbook's ``"{content}\n\nContext: {blurb}"``
+(``rerank_document``, the cookbook's ``"{content}\n\nContext: {blurb}"``
 format): the blurb carries document-level facts (file, section, what the
 chunk belongs to) that a query may name and the bare chunk lacks — the same
 reason it is in the embedded and BM25-indexed text.
@@ -16,7 +16,7 @@ tokens, the blurb trimmed before the chunk, and the question to
 ``RERANK_MAX_QUERY_TOKENS``. With the defaults, 768 + 256 + the pair's 4
 special tokens is the 1,028 that infinity proves at startup, so no pair is
 longer. A longer pair can exhaust the reranker's GPU memory, after which it
-stops answering (:mod:`varagity.models.rerank`). While the reranker's
+stops answering (``varagity.models.rerank``). While the reranker's
 tokenizer can't be loaded, both caps count characters instead, which
 approximates that bound without guaranteeing it: the cut is usually deeper
 than it needs to be, but text full of characters the tokenizer's
@@ -58,7 +58,7 @@ def rerank_document(chunk: RetrievedChunk, *, include_context: bool = True, max_
     the chunk *and* where it sits in its document.
 
     The text is held to ``max_tokens`` of the reranker's own tokens
-    (:func:`~varagity.models.rerank.truncate_rerank_tokens`), or to that
+    (``varagity.models.rerank.truncate_rerank_tokens``), or to that
     many characters, an approximation, while its tokenizer can't be
     loaded. Content leads, so the blurb is trimmed first and the chunk is
     cut only when the chunk alone is over the cap. A blurb with no room
@@ -161,7 +161,7 @@ class RerankedRetriever:
             rerank: Cross-encoder client; resolved via the model registry
                 (``get_model("rerank")``) per call when omitted.
             include_context: Cross-encode each candidate's blurb alongside
-                its content (:func:`rerank_document`). ``False`` exists for
+                its content (``rerank_document``). ``False`` exists for
                 the eval's plain-content baseline.
         """
         self._base = base
@@ -217,7 +217,7 @@ class RerankedRetriever:
         off, the base ranking passes through the same cut, logged as a
         degradation.
 
-        The cross-encoder judges each candidate's :func:`rerank_document`,
+        The cross-encoder judges each candidate's ``rerank_document``,
         held to ``RERANK_MAX_DOC_TOKENS``, against the head of the query,
         held to ``RERANK_MAX_QUERY_TOKENS``. A query over that cap is
         logged at INFO when it is cut. The base retriever always gets the
@@ -231,7 +231,7 @@ class RerankedRetriever:
             k: Number of chunks the caller wants (bounds the ``top_n`` cut).
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed :meth:`encode_query` output; passed
+            query_vector: Pre-computed ``encode_query`` output; passed
                 through to the base retriever.
 
         Returns:
@@ -245,7 +245,7 @@ class RerankedRetriever:
                 cross-encoder).
             RuntimeError: If the reranker does not answer within its
                 timeout (one attempt; see
-                :meth:`varagity.models.rerank.RerankClient.rerank`).
+                ``varagity.models.rerank.RerankClient.rerank``).
             httpx.HTTPError: If the rerank request still fails after
                 retries.
         """

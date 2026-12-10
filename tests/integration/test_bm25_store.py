@@ -1,7 +1,7 @@
 """Integration tests for ElasticsearchBM25 against a real Elasticsearch.
 
 Runs a throwaway single-node Elasticsearch (same image as compose, via the
-shared :mod:`varagity.eval.containers` helpers) and exercises the spec §8.3
+shared ``varagity.eval.containers`` helpers) and exercises the spec §8.3
 mapping shape, contextual ``multi_match`` ranking, idempotent indexing, and
 ``delete_by_query`` — including that term queries work against the
 ``index: false`` identity fields (doc-values scan).

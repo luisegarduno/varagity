@@ -76,10 +76,10 @@ def fuse_with_traces(
 ) -> tuple[list[tuple[Identity, float]], dict[Identity, RetrievalTrace]]:
     """Fuse two *scored* ranked lists, keeping the per-arm ranks (spec_v2 §9.2).
 
-    The trace-building sibling of :func:`fuse`: fusion math is identical
-    (delegated), but the per-arm rank/score maps :func:`fuse` builds and
-    discards are preserved into a :class:`~varagity.stores.records
-    .RetrievalTrace` per fused survivor — the "why it ranked here" data the
+    The trace-building sibling of ``fuse``: fusion math is identical
+    (delegated), but the per-arm rank/score maps ``fuse`` builds and
+    discards are preserved into a ``varagity.stores.records.RetrievalTrace``
+    per fused survivor — the "why it ranked here" data the
     provenance panel renders. Raw arm scores still never enter the fusion
     math; they ride along for display only.
 
@@ -92,7 +92,7 @@ def fuse_with_traces(
         k: Number of fused results to keep.
 
     Returns:
-        The :func:`fuse` result (top-k ``(identity, fused_score)`` pairs,
+        The ``fuse`` result (top-k ``(identity, fused_score)`` pairs,
         best first) plus a per-identity trace for each survivor, with
         1-based per-arm/fused ranks and ``final_rank == fused_rank`` (the
         rerank stage, when active, overwrites the final fields downstream).
@@ -188,7 +188,7 @@ class HybridRetriever:
             k: Number of chunks to return.
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed :meth:`encode_query` output; encoded
+            query_vector: Pre-computed ``encode_query`` output; encoded
                 here when omitted.
 
         Returns:

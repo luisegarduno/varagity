@@ -10,8 +10,8 @@ the first — *human-facing console output* — with three levels:
 Conventions:
 
 * Every public function in the codebase accepts
-  ``verbose: int = settings.DEFAULT_VERBOSE`` and raises :class:`ValueError`
-  on invalid levels (enforced via :func:`check_verbose`).
+  ``verbose: int = settings.DEFAULT_VERBOSE`` and raises ``ValueError``
+  on invalid levels (enforced via ``check_verbose``).
 * All rendering lives here as ``v_<function_name>(...)`` helpers (e.g.
   ``v_discover``, ``v_chunk``, ``v_retrieve``), keeping presentation out of
   business logic. Helpers render nothing at level ``0``.
@@ -51,7 +51,7 @@ def check_verbose(verbose: int) -> int:
         The validated level, unchanged.
 
     Raises:
-        ValueError: If ``verbose`` is not one of :data:`VERBOSE_LEVELS`.
+        ValueError: If ``verbose`` is not one of ``VERBOSE_LEVELS``.
     """
     if verbose not in VERBOSE_LEVELS:
         raise ValueError(
@@ -61,7 +61,7 @@ def check_verbose(verbose: int) -> int:
 
 
 def v_discover(buckets: "Buckets", verbose: int) -> None:
-    """Render discovery results (for :func:`~varagity.ingest.discovery.discover_documents`).
+    """Render discovery results (for ``varagity.ingest.discovery.discover_documents``).
 
     Args:
         buckets: The discovered corpus buckets.
@@ -111,7 +111,7 @@ def v_retrieve(chunks: "Sequence[RetrievedChunk]", verbose: int) -> None:
     Mirrors the reference's ``v_retrieve_docs``: at level 2 each retrieved
     chunk becomes a panel with its score, source, content, (when the chunk
     was ingested with ``CONTEXTUALIZE`` on) its situating context, and
-    (when the retriever attached one) its :func:`trace_badges` rank
+    (when the retriever attached one) its ``trace_badges`` rank
     provenance.
 
     Args:
@@ -183,7 +183,7 @@ def v_condensed(original: str, condensed: str, verbose: int) -> None:
 def v_hyde(query: str, passage: str, verbose: int) -> None:
     """Render the hypothetical passage (for ``HydeRetriever``, ADR-016).
 
-    The :func:`v_condensed` counterpart for the HyDE stage: whenever the
+    The ``v_condensed`` counterpart for the HyDE stage: whenever the
     dense arm is about to search with generated text rather than the
     user's words, the substitution is shown rather than silently applied.
 
@@ -217,7 +217,7 @@ def v_hyde(query: str, passage: str, verbose: int) -> None:
 
 
 def v_situate_context(chunk_text: str, context: str, verbose: int) -> None:
-    """Render one situating blurb (for :func:`~varagity.context.contextual.situate_context`).
+    """Render one situating blurb (for ``varagity.context.contextual.situate_context``).
 
     Level 1 stays quiet — the loader's contextualization sub-progress bar is
     the per-chunk signal there; level 2 shows each blurb next to a snippet of

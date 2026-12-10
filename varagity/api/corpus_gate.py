@@ -5,9 +5,9 @@ their own single-flight check, which stops a second run *of the same kind*
 (``ingest_already_running``, ``graph_build_running``). A corpus needs more
 than that once backups exist: an export must not snapshot a corpus a
 restore is replacing, and a restore must not replace one an ingest is
-writing. The gate is that shared rule — one :class:`CorpusGate` per corpus,
+writing. The gate is that shared rule — one ``CorpusGate`` per corpus,
 claimed for the whole of a run by whichever operation got there first, and
-refused to everyone else with :class:`CorpusBusy` (the routes' ``409
+refused to everyone else with ``CorpusBusy`` (the routes' ``409
 corpus_busy``).
 
 It is deliberately small and in-process: the API is the only process that
@@ -19,7 +19,7 @@ corpus is an answer, not a wait.
 process — ``uv run main.py ingest``, and ``main.py chat``, which ingests on
 startup — where no in-process gate can see them. The RAG corpus therefore
 also has a Postgres advisory lock
-(:meth:`~varagity.stores.vector_store.ContextualVectorDB.corpus_lock`): every
+(``varagity.stores.vector_store.ContextualVectorDB.corpus_lock``): every
 ingest, in any process, holds it shared for its whole run, and a restore
 holds it exclusive. The gate orders the API's own operations (and names the
 holder in the ``409``); the lock is what keeps a CLI ingest and a restore
@@ -37,7 +37,7 @@ _ARTICLES: dict[str, str] = {"ingest": "an", "export": "an"}
 
 
 class CorpusBusy(RuntimeError):
-    """Raised by :meth:`CorpusGate.claim` while another operation holds the corpus.
+    """Raised by ``CorpusGate.claim`` while another operation holds the corpus.
 
     Attributes:
         corpus: The corpus that is busy.
@@ -116,7 +116,7 @@ class CorpusGate:
     def ensure_not_held_by(self, operations: Collection[Operation]) -> None:
         """Refuse at once if one of ``operations`` holds the corpus — without claiming it.
 
-        :meth:`ensure_free` narrowed to the operations a caller actually
+        ``ensure_free`` narrowed to the operations a caller actually
         conflicts with: a document delete is fine beside an ingest but not
         beside a backup, a graph source delete only clashes with a restore.
 

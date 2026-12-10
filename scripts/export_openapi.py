@@ -33,8 +33,8 @@ def main() -> None:
     """Build the app and write its OpenAPI schema to the snapshot path.
 
     The ``varagity`` imports are deferred until after ``METRICS_ENABLED``
-    is pinned: importing :mod:`varagity.api.main` already reads settings
-    (the ``PREFECT_API_URL`` export in :mod:`varagity.pipeline`), and the
+    is pinned: importing ``varagity.api.main`` already reads settings
+    (the ``PREFECT_API_URL`` export in ``varagity.pipeline``), and the
     cached ``Settings`` must see the pinned value.
     """
     os.environ["METRICS_ENABLED"] = "true"

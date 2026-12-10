@@ -1,6 +1,6 @@
 """Unit tests for the shared path-containment helper (spec_v3 §5.2).
 
-:func:`varagity.paths.resolve_contained` is the single backstop the upload,
+``varagity.paths.resolve_contained`` is the single backstop the upload,
 corpus-list, delete, and preview sites share, so it carries dedicated tests
 for each branch of "resolve a path and confirm it stays under the root".
 """

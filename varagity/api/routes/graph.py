@@ -1,14 +1,14 @@
 """Graph routes: corpus upload/list/delete, build, status, export (§5.2, §4.4).
 
 The Graph RAG tab's whole server surface, and the deliberate mirror of the
-chunk-RAG corpus routes (:mod:`varagity.api.routes.documents` +
-:mod:`varagity.api.routes.ingest`) with the differences the subject matter
+chunk-RAG corpus routes (``varagity.api.routes.documents`` +
+``varagity.api.routes.ingest``) with the differences the subject matter
 forces:
 
 * **Uploads are sniffed, not allow-listed.** ``ALLOWED_EXTENSIONS`` governs
   the chunk-RAG corpus and says nothing here (``.db`` isn't even in it);
   what decides is whether a registered
-  :class:`~varagity.graph.sources.base.MessageSource` claims the *stored
+  ``varagity.graph.sources.base.MessageSource`` claims the *stored
   bytes* — the ``imessage`` probe checks the SQLite magic header and the
   presence of a ``message`` table (behind a cheap ``.db`` suffix gate of its
   own). A file that lands and then fails the sniff is removed again and
@@ -572,7 +572,7 @@ def _node_out(node: GraphExportNode) -> GraphExportNodeOut:
         The wire model — deliberately without ``doc_keys``, which a
         whole-graph export would carry by the dozen per node for a picture
         that draws none of them (the entity-detail route resolves them into
-        :class:`GraphTranscriptRefOut` instead).
+        ``GraphTranscriptRefOut`` instead).
     """
     return GraphExportNodeOut(
         id=node.id,
@@ -620,7 +620,7 @@ def export_graph(
             takes the whole graph.
         max_depth: Hops to walk out from ``label`` (ignored for ``"*"``).
         max_nodes: Node cap, defaulting to its own ceiling
-            :data:`MAX_EXPORT_NODES` (the view draws the fullest slice the
+            ``MAX_EXPORT_NODES`` (the view draws the fullest slice the
             contract allows). Above it the request is a ``422`` rather than
             a silent clamp: a caller asking for more than the view can
             render should hear so.

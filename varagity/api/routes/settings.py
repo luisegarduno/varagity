@@ -5,7 +5,7 @@ override/reingest flags, registry-derived choices) plus both staleness
 flags — the chunk corpus' and the graph's;
 ``PATCH`` merges new overrides over the active set, validates the
 whole through the config validators, persists to ``app_settings``, clears
-the settings cache (via :mod:`varagity.api.runtime_settings`), and flags
+the settings cache (via ``varagity.api.runtime_settings``), and flags
 the corpus stale when a reingest-affecting knob actually changed on a
 non-empty corpus. Query-time knobs take effect on the next question;
 ingest-time knobs surface the v1 "hashes don't change" footgun as the

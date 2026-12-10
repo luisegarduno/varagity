@@ -1,6 +1,6 @@
 """Unit tests for the RAG export and restore (ADR-019).
 
-A fake store hands :func:`varagity.backup.rag.export_rag` a scripted corpus
+A fake store hands ``varagity.backup.rag.export_rag`` a scripted corpus
 snapshot (the real one is covered against pgvector in the integration
 suite); the bundle it writes is a real zip in ``tmp_path``, read back
 member by member. The restore half reads such bundles back into a fake

@@ -1,6 +1,6 @@
 """Unit tests for the Phoenix importer (``varagity.eval.phoenix``).
 
-Phoenix is never contacted. :class:`FakePhoenix` stands in for
+Phoenix is never contacted. ``FakePhoenix`` stands in for
 ``phoenix.client.Client``: it keeps what an import leaves behind (datasets,
 experiments, each run's output and scores) and records every call, so a
 refusal can be shown to come before any. It runs an experiment as the real
@@ -11,7 +11,7 @@ is JSON, the evaluators are wrapped and scored by the client's own
 no error and only its placeholder id to tell it apart.
 
 The runs under import are measured, not hand-written: each config's scores
-and ranks come from :func:`~varagity.eval.evaluate.measure_retriever` over
+and ranks come from ``varagity.eval.evaluate.measure_retriever`` over
 scripted ranked lists, as the matrix and cookbook runners write them. So
 "the experiment's means equal the file's numbers" checks the importer
 against the eval's own scoring, not against itself.

@@ -1,26 +1,26 @@
 """Rendering messages into what the graph engine eats (spec_graphrag §5.2, §10.2).
 
 Rendering lives here rather than in the adapter — pure functions over
-:class:`~varagity.graph.sources.base.SourceMessage` are where most adapter
+``varagity.graph.sources.base.SourceMessage`` are where most adapter
 correctness actually is, and they are testable without the engine installed.
 The shipped engine is document-shaped (ADR-017), so messages become thread
-transcripts split on day boundaries (:func:`thread_transcripts`). The
+transcripts split on day boundaries (``thread_transcripts``). The
 episode-shaped rendering the bake-off's Graphiti seat ate went out with that
 adapter (stage-2 loser removal); git history has it if an episode-shaped
 engine ever re-enters the seam.
 
-Upstream of it is :func:`merge_batches`, the upsert seam: source
+Upstream of it is ``merge_batches``, the upsert seam: source
 files overlap (a re-export of a grown ``chat.db`` is a superset of the older
 one), so messages are guid-deduped across batches before anything is
 rendered. Rendering is then a **pure function of the merged messages**: the
-same thread-days always produce the same :attr:`TranscriptDoc.doc_key` and
+same thread-days always produce the same ``TranscriptDoc.doc_key`` and
 the same text, so an unchanged conversation stays upsert-identical no matter
 how many times it is re-uploaded — which is exactly what
-:mod:`varagity.graph.manifest`'s content hashes turn into a build diff.
+``varagity.graph.manifest``'s content hashes turn into a build diff.
 
-Purity is why nothing here reads :func:`~varagity.config.get_settings`: the
+Purity is why nothing here reads ``varagity.config.get_settings``: the
 owner's display label rides in on
-:attr:`~varagity.graph.sources.base.SourceMessage.sender_name`, which the
+``varagity.graph.sources.base.SourceMessage.sender_name``, which the
 parser already resolved from ``GRAPH_OWNER_ALIASES``. Re-deriving it at
 render time would let a settings change silently rewrite documents that the
 engines have already indexed under the same key.
@@ -124,7 +124,7 @@ def thread_transcripts(
 
     Days are the atom: consecutive days of one thread are packed into a
     document until the next day would push it past ``max_chars``, and a day
-    is never split in two. That keeps :attr:`TranscriptDoc.doc_key` meaningful
+    is never split in two. That keeps ``TranscriptDoc.doc_key`` meaningful
     and stable, and costs nothing in practice because both document-shaped
     engines chunk documents themselves before extraction. A single day whose
     messages exceed the cap therefore becomes one oversized document, logged
@@ -198,7 +198,7 @@ def guids_in_payload(payload: Any, index: Mapping[str, Sequence[str]]) -> list[s
     Args:
         payload: Anything the engine returned (mapping, sequence, model, or
             string).
-        index: ``doc_key`` → message guids, from :func:`doc_guid_index` plus
+        index: ``doc_key`` → message guids, from ``doc_guid_index`` plus
             whatever aliases the adapter indexed its documents under.
 
     Returns:

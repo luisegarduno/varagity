@@ -42,7 +42,7 @@ class FakeStore:
 
 
 class FakeStoreFactory:
-    """Builds :class:`FakeStore`s, counting calls and scripting failure."""
+    """Builds ``FakeStore``s, counting calls and scripting failure."""
 
     def __init__(self) -> None:
         self.documents = 2

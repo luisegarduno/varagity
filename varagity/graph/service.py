@@ -6,16 +6,16 @@ corpus can only stay coherent if exactly one process ever opens it — which
 is why builds are API-only and there is deliberately no CLI graph build
 (stage-2 decision #4). This module is that single owner: a lazily-opened
 session behind a process singleton, in the shape
-:func:`varagity.api.ingest_runner.get_ingest_runner` established.
+``varagity.api.ingest_runner.get_ingest_runner`` established.
 
 Two locks, doing different jobs:
 
 * **A build lock**, non-reentrant and single-flight — the *write* lock. A
-  second build attempt raises :class:`GraphBuildInProgress` rather than
+  second build attempt raises ``GraphBuildInProgress`` rather than
   queueing, because the caller (an HTTP route) wants a ``409``, not a
   request that blocks for a day. Deletes take it too — they mutate the same
   graph — and so do a backup export and a backup restore (ADR-019), through
-  :meth:`GraphService.writing`: holding it is what guarantees no file changes
+  ``GraphService.writing``: holding it is what guarantees no file changes
   while the workdir is copied, and no build starts while it is swapped.
 * **An open lock**, so two concurrent first-callers cannot open two sessions
   over the same directory.
@@ -27,14 +27,14 @@ That is the whole reason the session's threading model changed at stage 2,
 and the reason the graph corpus is usable during its own backfill.
 
 **A backup restore swaps the whole workdir** (ADR-019):
-:meth:`GraphService.replace_workdir` moves a restored copy into place under
+``GraphService.replace_workdir`` moves a restored copy into place under
 *both* locks — the write lock, so no build can start, and the open lock, so
 no lazy open (a status poll, a ``/graph`` read) can land on a half-swapped
 folder — and puts the previous graph back if the new one won't open.
 Constructing the service finishes a swap that a crash interrupted, before
 anything in the process can read the workdir.
 
-Nothing here raises on a broken engine except :class:`GraphUnavailable`,
+Nothing here raises on a broken engine except ``GraphUnavailable``,
 which callers turn into a structured degrade (ADR-017's degrade semantics) —
 a graph the app cannot open must cost the graph turn, never the process.
 """
@@ -87,7 +87,7 @@ def graph_workdir(engine_name: str | None = None) -> Path:
     and by anything that must read the workdir *without* going through the
     engine — the Prometheus gauges, which resolve a path at scrape time and
     must not depend on the engine registry being warm
-    (:mod:`varagity.observability.graph`).
+    (``varagity.observability.graph``).
 
     Args:
         engine_name: Registry name of the engine; ``None`` reads
@@ -121,7 +121,7 @@ class GraphService:
         make an unbuilt graph an API startup failure, and would open the
         workdir in every process that merely imports this module. The one
         thing construction does on disk is finish a backup restore's swap
-        that a crash interrupted (:meth:`_heal_interrupted_swap`) — first,
+        that a crash interrupted (``_heal_interrupted_swap``) — first,
         before anything in this process can read, open, wipe or restore the
         workdir.
 
@@ -129,7 +129,7 @@ class GraphService:
             engine_name: Registry name of the engine; ``None`` reads
                 ``GRAPH_ENGINE``.
             workdir: The engine's working directory; ``None`` derives
-                :func:`graph_workdir` (``GRAPH_STORAGE_PATH/<engine>``,
+                ``graph_workdir`` (``GRAPH_STORAGE_PATH/<engine>``,
                 resolved absolute).
 
         Raises:
@@ -175,7 +175,7 @@ class GraphService:
         """Name the format the engine's workdir files are in (what a backup records).
 
         Returns:
-            The engine's :meth:`~varagity.graph.base.GraphEngine.storage_format`
+            The engine's ``varagity.graph.base.GraphEngine.storage_format``
             — read from package metadata, so this opens no session.
         """
         return self._engine.storage_format()
@@ -221,7 +221,7 @@ class GraphService:
             batches: Parsed source files.
             verbose: Validated console verbosity (0–2).
             prune_removed: Whether ``batches`` render the whole corpus (see
-                :meth:`varagity.graph.base.GraphSession.build`).
+                ``varagity.graph.base.GraphSession.build``).
 
         Returns:
             What the build did.
@@ -381,7 +381,7 @@ class GraphService:
         """Name the folder a restore extracts a bundle into before the swap.
 
         ``<workdir>.restore-<run>``: beside the workdir, so on the same
-        filesystem — every rename of :meth:`replace_workdir` stays atomic.
+        filesystem — every rename of ``replace_workdir`` stays atomic.
         Nothing is created here.
 
         Args:
@@ -432,7 +432,7 @@ class GraphService:
         *new* graph turns for the whole restore, before they open one).
 
         Args:
-            staged: The restored workdir, complete — at :meth:`staging_dir`,
+            staged: The restored workdir, complete — at ``staging_dir``,
                 so the renames stay on one filesystem.
             run_id: The restore run's id (names the folders beside the
                 workdir).
@@ -565,7 +565,7 @@ class GraphService:
         """Finish a restore's swap that a crash interrupted (best-effort; at construction).
 
         A restore parks folders beside the workdir while it swaps (see
-        :meth:`replace_workdir`), and a crash can leave any of them behind:
+        ``replace_workdir``), and a crash can leave any of them behind:
 
         * **a previous graph** (``.previous-<run>``) — the swap never reached
           its commit point, so the restore did not happen: whatever stands
@@ -640,11 +640,11 @@ class GraphService:
     def writing(self) -> "_WriteLock":
         """Take the single-flight write lock for the duration of a block.
 
-        The lock :meth:`build`, :meth:`resume` and :meth:`delete_documents`
+        The lock ``build``, ``resume`` and ``delete_documents``
         take, public so a caller that must see the workdir hold still can
         take it too — a backup export copies the files under it (ADR-019),
         so no build, resume or delete can start mid-copy, while reads stay
-        unlocked and chat keeps answering (:meth:`replace_workdir` swaps a
+        unlocked and chat keeps answering (``replace_workdir`` swaps a
         restored workdir in under it). Never blocks: a held lock is an
         answer (the caller's ``409``), not a wait.
 
@@ -664,7 +664,7 @@ class GraphService:
 
 
 class _WriteLock:
-    """Releases :class:`GraphService`'s write lock on block exit."""
+    """Releases ``GraphService``'s write lock on block exit."""
 
     def __init__(self, lock: threading.Lock) -> None:
         """Adopt an already-acquired lock.

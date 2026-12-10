@@ -2,7 +2,7 @@
 
 Each parser module defines one implementation decorated with
 ``@register("name")``; callers resolve implementations with
-:func:`get_parser` and never import concrete parsers directly.
+``get_parser`` and never import concrete parsers directly.
 """
 
 from dataclasses import dataclass

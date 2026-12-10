@@ -2,7 +2,7 @@
 
 Embeds the query in e5 **query mode** — the asymmetric counterpart of the
 passage-mode embedding used at ingest time — and runs the cosine top-k
-search of :class:`~varagity.stores.vector_store.ContextualVectorDB`.
+search of ``varagity.stores.vector_store.ContextualVectorDB``.
 """
 
 from varagity.config import get_settings
@@ -75,7 +75,7 @@ class SemanticRetriever:
             k: Number of chunks to return.
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed :meth:`encode_query` output; encoded
+            query_vector: Pre-computed ``encode_query`` output; encoded
                 here when omitted.
 
         Returns:

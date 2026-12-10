@@ -4,16 +4,16 @@ Every adapter normalizes its engine's native payloads into these models —
 which is what let the ADR-017 bake-off score three very different engines
 through one shape, and what keeps the seam benchmark-revisitable now that
 one of them won. They are pydantic (not dataclasses) for the same reason
-:class:`~varagity.graph.sources.base.SourceMessage` is: they go on the wire
+``varagity.graph.sources.base.SourceMessage`` is: they go on the wire
 (graph evidence in the SSE stream, the graph-export endpoint) and into
 persisted eval results.
 
 Two deliberate honesty rules run through the models:
 
 * **Optional counts mean "the engine cannot report this"**, not zero —
-  :class:`GraphStats` fields are ``None`` when an engine exposes no way to
+  ``GraphStats`` fields are ``None`` when an engine exposes no way to
   ask (criterion §8.2#4 is *measured* honesty, not a hidden default).
-* **:attr:`GraphEvidence.raw` keeps the engine-native payload** so the ADR
+* **``GraphEvidence.raw`` keeps the engine-native payload** so the ADR
   autopsy can look at what an adapter *couldn't* map, rather than at a
   silently lossy projection.
 """
@@ -47,7 +47,7 @@ class GraphRelation(BaseModel):
         target: Name of the edge's target entity.
         label: Short relation label/keywords (``None`` when unlabelled).
         description: The engine's longer description of the relation — the
-            *fact* our synthesis grounds on (:func:`varagity.graph.answer.facts_block`).
+            *fact* our synthesis grounds on (``varagity.graph.answer.facts_block``).
     """
 
     source: str
@@ -87,10 +87,10 @@ class TranscriptExcerpt(BaseModel):
 
     Grain is the transcript day-span, not the message: that is what the
     engines can honestly attribute (ADR-017's priced regret), which is why
-    :attr:`message_guids` is a *span* of guids rather than one.
+    ``message_guids`` is a *span* of guids rather than one.
 
     Attributes:
-        doc_key: The :attr:`~varagity.graph.render.TranscriptDoc.doc_key`
+        doc_key: The ``varagity.graph.render.TranscriptDoc.doc_key``
             the passage came from — the join key back to the corpus.
         thread_name: Human-facing thread label, for the answer's citation —
             resolved from the workdir manifest when it knows the key, so a
@@ -143,8 +143,8 @@ class GraphRetrieval(BaseModel):
     The unit ADR-017's retrieval-only design turns on: the engine finds
     entities, relations, and transcript passages, and *this repo* writes the
     answer over them — non-streaming for the harness
-    (:func:`varagity.graph.answer.synthesize`), streamed for a chat turn
-    (:func:`varagity.pipeline.graph_flow.graph_query_stream_flow`). Both
+    (``varagity.graph.answer.synthesize``), streamed for a chat turn
+    (``varagity.pipeline.graph_flow.graph_query_stream_flow``). Both
     paths therefore ground on the same payload, which is what keeps the
     ``eval graph`` harness a regression guard for the shipped query path.
 
@@ -167,7 +167,7 @@ class GraphAnswer(BaseModel):
 
     Attributes:
         answer: The generated answer text, ``<think>``-stripped. On a
-            ``+synthesis`` mode it is :mod:`varagity.graph.answer`'s
+            ``+synthesis`` mode it is ``varagity.graph.answer``'s
             grounded answer over the retrieval (ADR-017's shipped design);
             on an unsuffixed mode it is the engine's own answer pipeline,
             kept so the bake-off's numbers stay reproducible.
@@ -185,7 +185,7 @@ class GraphAnswer(BaseModel):
 
 
 class BuildReport(BaseModel):
-    """What one :meth:`~varagity.graph.base.GraphSession.build` call did.
+    """What one ``varagity.graph.base.GraphSession.build`` call did.
 
     Attributes:
         messages_seen: Messages handed to the engine after guid-merging the
@@ -219,7 +219,7 @@ class GraphExportNode(BaseModel):
         doc_keys: The transcript documents the entity was extracted from —
             the drill-down join back to the corpus (a name in the graph view
             resolves to the days it was said on, resolved through
-            :mod:`varagity.graph.manifest`). Empty when the engine does not
+            ``varagity.graph.manifest``). Empty when the engine does not
             record document provenance on its nodes. Deliberately *not* on
             the export wire schema: a whole-graph export would carry tens of
             keys per node for a picture that draws none of them, so only the
@@ -294,7 +294,7 @@ class EngineFormat(BaseModel):
     A graph backup is the workdir verbatim (ADR-019), so it is only as
     portable as the engine's on-disk format: a bundle records this beside
     its files, and a restore holds it to the running engine's. The engine
-    reports its own format (:meth:`~varagity.graph.base.GraphEngine.storage_format`)
+    reports its own format (``varagity.graph.base.GraphEngine.storage_format``)
     — the registry is pluggable, so nothing outside an adapter names a
     library.
 

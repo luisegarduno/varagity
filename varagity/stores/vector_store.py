@@ -361,7 +361,7 @@ class CorpusIndexRow:
 class CorpusSnapshot:
     """One consistent, read-only view of ``documents`` and ``chunks``.
 
-    Handed out by :meth:`ContextualVectorDB.iter_corpus` for the life of its
+    Handed out by ``ContextualVectorDB.iter_corpus`` for the life of its
     ``with`` block: the counts and both row streams come from the same
     REPEATABLE READ transaction, so an ingest or delete committing mid-export
     can never tear a bundle — every row belongs to one moment, and the
@@ -450,8 +450,8 @@ class ContextualVectorDB(ClosingContextMixin):
     """Dense vector store over PostgreSQL + pgvector.
 
     Owns one connection (autocommit; per-document writes group into an
-    explicit transaction via :meth:`store_document`). Use as a context
-    manager or call :meth:`close` when done.
+    explicit transaction via ``store_document``). Use as a context
+    manager or call ``close`` when done.
     """
 
     def __init__(self, conninfo: str | None = None) -> None:
@@ -567,7 +567,7 @@ class ContextualVectorDB(ClosingContextMixin):
         came through OCR versus the digital text layer.
 
         Returns:
-            One :class:`~varagity.stores.records.DocumentInfo` per
+            One ``varagity.stores.records.DocumentInfo`` per
             ``documents`` row, newest ingest first (0-chunk documents
             included, with an empty mix).
         """
@@ -951,7 +951,7 @@ class ContextualVectorDB(ClosingContextMixin):
         A table that has never been analyzed has no row count, so the
         planner guesses one from its size on disk, and for ``chunks`` the
         guess is several times too high. Planned for that many rows,
-        :meth:`search` can go through the HNSW index: an approximate scan
+        ``search`` can go through the HNSW index: an approximate scan
         that returns at most ``hnsw.ef_search`` rows (40 by default),
         however many ``k`` asks for. With the real count, a small table is
         searched exactly, by a sequential scan. Autovacuum analyzes a
@@ -974,7 +974,7 @@ class ContextualVectorDB(ClosingContextMixin):
 
         Args:
             query_vector: The query embedding (e5 **query mode** — see
-                :meth:`varagity.models.embeddings.EmbeddingsClient.embed_query`).
+                ``varagity.models.embeddings.EmbeddingsClient.embed_query``).
             k: Number of chunks to return.
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
@@ -1045,7 +1045,7 @@ class ContextualVectorDB(ClosingContextMixin):
 
 
 def _row_to_document(row: tuple[Any, ...]) -> DocumentInfo:
-    """Map a documents-table result row onto :class:`DocumentInfo`.
+    """Map a documents-table result row onto ``DocumentInfo``.
 
     Args:
         row: ``(doc_id, source, file_type, content_hash, n_chunks,
@@ -1067,7 +1067,7 @@ def _row_to_document(row: tuple[Any, ...]) -> DocumentInfo:
 
 
 def _row_to_retrieved(row: tuple[Any, ...]) -> RetrievedChunk:
-    """Map a search result row onto :class:`RetrievedChunk`.
+    """Map a search result row onto ``RetrievedChunk``.
 
     Args:
         row: ``(chunk_id, doc_id, original_index, content, context, metadata,

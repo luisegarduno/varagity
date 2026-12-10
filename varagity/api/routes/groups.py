@@ -1,9 +1,9 @@
 """Conversation-group CRUD routes.
 
 Sidebar groups are user-created folders over the conversation list. The
-endpoints mirror :mod:`varagity.api.routes.conversations` — synchronous
+endpoints mirror ``varagity.api.routes.conversations`` — synchronous
 thin adapters (FastAPI runs them in its threadpool) over the same
-per-request :class:`~varagity.stores.conversation_store.ConversationStore`.
+per-request ``varagity.stores.conversation_store.ConversationStore``.
 There is no rename: like conversations, a group's identity is its id, and
 the GUI offers create/delete only.
 """

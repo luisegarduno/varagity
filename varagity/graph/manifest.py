@@ -2,9 +2,9 @@
 
 Two small JSON files live beside the engine's own storage inside the
 workdir, both owned by this module and both written atomically
-(tmp + :func:`os.replace`, the discipline the engine's own storages use):
+(tmp + ``os.replace``, the discipline the engine's own storages use):
 
-* :data:`MANIFEST_FILENAME` — ``doc_key → {content_sha256, message_guids,
+* ``MANIFEST_FILENAME`` — ``doc_key → {content_sha256, message_guids,
   thread_name, span}`` for every transcript document the graph holds. It
   earns its keep twice (stage-2 decision #9):
 
@@ -13,14 +13,14 @@ workdir, both owned by this module and both written atomically
      ``chat.db`` whose most recent thread-day gained messages would silently
      keep the stale transcript. Comparing rendered content hashes against
      the manifest is what turns that into an explicit
-     delete-then-reinsert (:attr:`ManifestDiff.changed`).
+     delete-then-reinsert (``ManifestDiff.changed``).
   2. **It is a durable provenance index.** Stage 1 rebuilt ``doc_key →
      guids`` inside ``build()`` and lost it on every restart, so a
      re-opened session (or a ``--skip-build`` re-score) could not map a
      citation back to messages. The manifest survives both.
 
-* :data:`SUMMARY_FILENAME` — the last known graph size, refreshed by build
-  and delete. It is what :meth:`~varagity.graph.base.GraphSession.stats` and
+* ``SUMMARY_FILENAME`` — the last known graph size, refreshed by build
+  and delete. It is what ``varagity.graph.base.GraphSession.stats`` and
   the Prometheus gauges read, so neither has to walk the graphml at request
   or scrape time.
 
@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 MANIFEST_FILENAME = "varagity_manifest.json"
 SUMMARY_FILENAME = "varagity_graph_summary.json"
 
-# Bump when :class:`ManifestDoc` changes shape. A mismatch is read as "no
+# Bump when ``ManifestDoc`` changes shape. A mismatch is read as "no
 # manifest": re-deriving costs one build's dedup pass, whereas diffing
 # against fields that mean something else costs a wrong graph.
 MANIFEST_VERSION = 1
@@ -87,7 +87,7 @@ class ManifestDiff(BaseModel):
             A **full-corpus** render may delete them all; a bounded build
             (``message_limit`` / ``since``) is deliberately partial, so it
             may delete only the re-span casualties
-            :meth:`WorkdirManifest.respanned` picks out — deleting the
+            ``WorkdirManifest.respanned`` picks out — deleting the
             genuinely out-of-window rest on a partial render's say-so would
             erase the archive.
     """
@@ -111,7 +111,7 @@ class WorkdirManifest(BaseModel):
     """Every transcript document one workdir's graph was built from.
 
     Attributes:
-        version: Schema version (:data:`MANIFEST_VERSION`).
+        version: Schema version (``MANIFEST_VERSION``).
         docs: ``doc_key`` → what was indexed under it.
     """
 
@@ -123,7 +123,7 @@ class WorkdirManifest(BaseModel):
 
         Returns:
             ``doc_key`` → its message guids, the same shape
-            :func:`varagity.graph.render.doc_guid_index` produces from a
+            ``varagity.graph.render.doc_guid_index`` produces from a
             fresh render.
         """
         return {key: list(doc.message_guids) for key, doc in self.docs.items()}
@@ -159,7 +159,7 @@ class WorkdirManifest(BaseModel):
 
         Args:
             docs: The rendered transcripts (see
-                :func:`varagity.graph.render.thread_transcripts`).
+                ``varagity.graph.render.thread_transcripts``).
 
         Returns:
             The four-way split. Rendered order is preserved within each
@@ -197,7 +197,7 @@ class WorkdirManifest(BaseModel):
         out-of-window content and is kept, per the bounded-build contract.
 
         Args:
-            removed: Removed keys from :meth:`diff`, in diff order.
+            removed: Removed keys from ``diff``, in diff order.
             docs: The same build's rendered transcripts.
 
         Returns:

@@ -1,8 +1,8 @@
 """PPTX→PDF conversion for previews (ADR-010).
 
 Headless LibreOffice Impress renders a deck to a PDF whose page N *is*
-slide N — the same identity docling relies on — so :mod:`~varagity.preview.locate`
-and :mod:`~varagity.preview.render` work unchanged on the converted
+slide N — the same identity docling relies on — so ``varagity.preview.locate``
+and ``varagity.preview.render`` work unchanged on the converted
 artifact. Conversions are cached by ``doc_id`` (content-addressed, so a
 hit can never be stale), serialized behind a module lock (LibreOffice's
 profile is single-instance), and bounded by ``PREVIEW_CONVERT_TIMEOUT_S``.

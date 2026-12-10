@@ -1,8 +1,8 @@
 """Conversation CRUD routes (spec_v2 §4.2, §4.4).
 
-Thin adapters over :class:`~varagity.stores.conversation_store
-.ConversationStore` — the endpoints are synchronous on purpose (FastAPI
-runs them in its threadpool), matching the sync psycopg store underneath.
+Thin adapters over ``varagity.stores.conversation_store.ConversationStore`` —
+the endpoints are synchronous on purpose (FastAPI runs them in its threadpool),
+matching the sync psycopg store underneath.
 """
 
 from fastapi import APIRouter, HTTPException, Response

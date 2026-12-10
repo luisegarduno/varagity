@@ -6,26 +6,26 @@ way of retrieving chunks for a question (semantic, hybrid, hybrid + rerank,
 stores: the non-contextual index holds the chunks as they are, the
 contextual one situates each with its LLM-written blurb. A **config** is one
 strategy measured on one index, under the key ``{strategy}_{index}``
-(:func:`config_key`) — ``hybrid_rerank_contextual``, say.
+(``config_key``) — ``hybrid_rerank_contextual``, say.
 
-:data:`STRATEGIES` and :data:`INDEXES` are the declarations. Everything else
+``STRATEGIES`` and ``INDEXES`` are the declarations. Everything else
 is a view derived from them, never a second list:
 
 - the configs an eval reports — each row on each index it lists;
 - **the six** Contextual Retrieval strategies — ``semantic``, ``hybrid`` and
   ``hybrid_rerank``, each on both indexes (the rows flagged ``six``);
-- :data:`NO_LLM_PER_QUERY` — the rows that call no LLM while retrieving;
-- :data:`SWEEP_STRATEGIES` — the rows the chunker sweep measures again for
+- ``NO_LLM_PER_QUERY`` — the rows that call no LLM while retrieving;
+- ``SWEEP_STRATEGIES`` — the rows the chunker sweep measures again for
   every chunking strategy.
 
 Each row's label, its index and its ``six`` flag are written into every
-result config (:func:`varagity.eval.evaluate.measure_strategies`), so a
+result config (``varagity.eval.evaluate.measure_strategies``), so a
 results file describes itself: the CLI table, and any later viewer, takes
 its rows and groups from the document. Adding a strategy is one row here and
 no other edit.
 
 Declarations only: this module imports nothing from
-:mod:`varagity.eval.evaluate`, which imports it.
+``varagity.eval.evaluate``, which imports it.
 """
 
 from collections.abc import Callable

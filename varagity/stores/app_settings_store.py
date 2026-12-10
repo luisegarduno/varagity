@@ -1,16 +1,16 @@
 """``AppSettingsStore`` — persisted runtime setting overrides (spec_v2 §4.7).
 
 A thin psycopg wrapper over the ``app_settings`` table (migration ``002``):
-one row per overridden :class:`~varagity.config.Settings` field, keyed by
+one row per overridden ``varagity.config.Settings`` field, keyed by
 the field name with the value in its **env-string** form — exactly what
 pydantic-settings parses from the environment, so the override layer
-(:mod:`varagity.api.runtime_settings`) replays rows as env vars verbatim.
+(``varagity.api.runtime_settings``) replays rows as env vars verbatim.
 
 Keys beginning with ``_`` are reserved for app metadata and never surface
 as overrides. Two are in use, both "the stores no longer match what would
 be produced today" flags behind a persistent GUI affordance:
-:data:`CORPUS_STALE_KEY` (an ingest-affecting setting changed since the
-last reingest) and :data:`GRAPH_STALE_KEY` (a graph source file was
+``CORPUS_STALE_KEY`` (an ingest-affecting setting changed since the
+last reingest) and ``GRAPH_STALE_KEY`` (a graph source file was
 deleted, so the graph still holds messages whose source is gone —
 stage-2 decision #16). Each is cleared **only** by a completed API-driven
 rebuild of its own corpus.
@@ -42,7 +42,7 @@ class AppSettingsStore(ClosingContextMixin):
     """Persisted key/value overrides over PostgreSQL.
 
     Owns one autocommit connection (every operation is a single statement).
-    Use as a context manager or call :meth:`close` when done.
+    Use as a context manager or call ``close`` when done.
     """
 
     def __init__(self, conninfo: str | None = None) -> None:

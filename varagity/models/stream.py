@@ -1,10 +1,10 @@
 """Streaming ``<think>`` splitter — the token-stream twin of ``clean_response``.
 
-:func:`varagity.models.llm.clean_response` strips reasoning stages from a
+``varagity.models.llm.clean_response`` strips reasoning stages from a
 *complete* response; the SSE chat path (spec_v2 §4.3) needs the same
 classification while tokens are still arriving, so reasoning deltas stream
 as ``reasoning`` events and everything else as ``token`` events.
-:class:`ThinkStreamSplitter` is that state machine. It handles the shapes
+``ThinkStreamSplitter`` is that state machine. It handles the shapes
 ``clean_response`` hardens against:
 
 * balanced ``<think>…</think>`` blocks (however many), with tags split
@@ -16,7 +16,7 @@ as ``reasoning`` events and everything else as ``token`` events.
 The orphan case is the one genuinely streaming-hostile shape: the text
 before the closer *was* reasoning, but a splitter cannot reclassify deltas
 it already emitted as ``answer``. It flags the stream instead
-(:attr:`ThinkStreamSplitter.saw_orphan_closer`), and callers that persist
+(``ThinkStreamSplitter.saw_orphan_closer``), and callers that persist
 the answer reconcile by running ``clean_response`` over the accumulated raw
 text — the streaming display is best-effort, the stored answer is exact.
 """
@@ -56,9 +56,9 @@ def _partial_tag_suffix(text: str, tags: tuple[str, ...]) -> int:
 class ThinkStreamSplitter:
     """Classify streamed LLM deltas as ``reasoning`` or ``answer`` text.
 
-    Feed raw deltas in arrival order with :meth:`feed`; each call returns the
+    Feed raw deltas in arrival order with ``feed``; each call returns the
     fragments that became classifiable (tag characters themselves are never
-    emitted). Call :meth:`finalize` once at end-of-stream to flush any held-
+    emitted). Call ``finalize`` once at end-of-stream to flush any held-
     back partial tag.
 
     Attributes:

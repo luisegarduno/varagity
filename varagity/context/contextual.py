@@ -7,8 +7,8 @@ indexing, which is what lifts retrieval out of the vanilla-RAG baseline
 
 Callers process a document's chunks **sequentially, grouped per document**
 (the loader already iterates this way), fitting the document into its prompt
-budget **once** with :func:`fit_document_preamble` and handing that preamble
-to every :func:`situate_context` call for the document: every call then
+budget **once** with ``fit_document_preamble`` and handing that preamble
+to every ``situate_context`` call for the document: every call then
 shares an identical prompt prefix, so llama.cpp reuses its KV/prompt cache —
 a throughput concern with a local server, not a billing one (spec §9.4).
 """
@@ -78,7 +78,7 @@ def doc_token_budget(settings: Settings) -> int:
 
     Returns:
         The budget in the served model's tokens (what
-        :func:`fit_document_preamble` holds a preamble to); can be
+        ``fit_document_preamble`` holds a preamble to); can be
         non-positive when the configured window is very small — callers
         degrade rather than crash.
     """
@@ -109,7 +109,7 @@ def fit_document_preamble(
 ) -> str:
     """Fit one document into the situating prompt's budget — once per document.
 
-    The :func:`doc_token_budget` is held in the **served model's** tokens.
+    The ``doc_token_budget`` is held in the **served model's** tokens.
     The cl100k approximation makes the cheap first cut, and the served
     tokenizer has the last word: the served model gives every digit its own
     token where cl100k packs up to three, so a digit-dense document
@@ -123,8 +123,8 @@ def fit_document_preamble(
     2. A document over the budget by cl100k is cut to it, with a warning.
        The cut also bounds what step 3 sends to the server.
     3. The (possibly whole) text is counted with
-       :meth:`~varagity.models.llm.LLMClient.count_served_tokens` and,
-       while still over, re-cut in proportion (up to :data:`_MAX_RECUTS`
+       ``varagity.models.llm.LLMClient.count_served_tokens`` and,
+       while still over, re-cut in proportion (up to ``_MAX_RECUTS``
        times), each re-cut warned.
     4. If the server cannot count, or the re-cuts never land, the preamble
        is the document's first ``budget`` UTF-8 bytes — step 1's
@@ -142,7 +142,7 @@ def fit_document_preamble(
     document and tokenizer always repeat, so every run gets the same
     preamble.
 
-    Pass the result to every :func:`situate_context` call for the
+    Pass the result to every ``situate_context`` call for the
     document's chunks: the preamble is then byte-identical across them
     (llama.cpp's prompt cache), and the served count is paid per document,
     not per chunk.
@@ -241,12 +241,12 @@ def situate_context(
     """Generate the blurb situating one chunk within its parent document.
 
     The LLM sees the document preamble and the chunk under the verbatim
-    cookbook prompt (:data:`CONTEXTUAL_PROMPT`); the response is
-    post-processed with :func:`~varagity.models.llm.clean_response` to strip
+    cookbook prompt (``CONTEXTUAL_PROMPT``); the response is
+    post-processed with ``varagity.models.llm.clean_response`` to strip
     reasoning-model ``<think>…</think>`` stages.
 
     The preamble is sent as given, so it must already fit: make it with
-    :func:`fit_document_preamble`, once per document. A document over
+    ``fit_document_preamble``, once per document. A document over
     the budget is then situated within its head, which still beats no
     context at all. Generation runs under ``CONTEXTUALIZE_MAX_TOKENS`` (not
     the chat-sized ``MAX_TOKENS``): a blurb is short, and reserving a
@@ -257,7 +257,7 @@ def situate_context(
 
     Args:
         preamble: The parent document's text as fitted by
-            :func:`fit_document_preamble` — identical for every chunk of
+            ``fit_document_preamble`` — identical for every chunk of
             the document.
         chunk_text: The chunk to situate.
         llm: Chat client; resolved via the model registry when omitted.

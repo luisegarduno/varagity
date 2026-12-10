@@ -3,14 +3,14 @@
 The llama.cpp server speaks the OpenAI ``/v1`` surface, so the ``openai`` SDK
 pointed at ``BASE_MODEL_API_URL`` is the client. Responses from reasoning
 models carry ``<think>…</think>`` blocks; callers strip them with
-:func:`clean_response` (answers and context blurbs) or,
+``clean_response`` (answers and context blurbs) or,
 on the streaming path (spec_v2 §4.3), classify them delta-by-delta with
-:class:`varagity.models.stream.ThinkStreamSplitter`.
+``varagity.models.stream.ThinkStreamSplitter``.
 
 The served model's own tokenizer is reachable too, through llama.cpp's
-non-OpenAI ``/tokenize`` route (:meth:`LLMClient.count_served_tokens`) — for
+non-OpenAI ``/tokenize`` route (``LLMClient.count_served_tokens``) — for
 the callers whose *content* has to fit the window exactly. And
-:meth:`LLMClient.served_models` asks the server which model it has loaded,
+``LLMClient.served_models`` asks the server which model it has loaded,
 for the callers that record which model wrote something.
 """
 
@@ -65,7 +65,7 @@ def _server_root(base_url: str) -> str:
 def _is_retryable_http(error: BaseException) -> bool:
     """Whether a raw ``httpx`` failure is transient (the ``/tokenize`` call).
 
-    The same policy as :data:`_RETRYABLE_ERRORS` applies to the SDK calls —
+    The same policy as ``_RETRYABLE_ERRORS`` applies to the SDK calls —
     connection/timeout trouble, 5xx, and 429 — for the one route the
     ``openai`` SDK cannot reach.
 
@@ -158,7 +158,7 @@ def _fit_max_tokens(messages: Sequence[ChatCompletionMessageParam], max_tokens: 
     ``<think>`` cleans to an empty response, a cut answer stays an answer).
 
     The prompt is counted with the cl100k approximation, deliberately — not
-    :meth:`LLMClient.count_served_tokens`, although cl100k undercounts
+    ``LLMClient.count_served_tokens``, although cl100k undercounts
     digit-dense prompts. On the served build an exact count changes neither
     outcome: a generation that reaches the window stops there with
     ``finish_reason=length`` exactly as a clamped one would (b9935 with
@@ -166,7 +166,7 @@ def _fit_max_tokens(messages: Sequence[ChatCompletionMessageParam], max_tokens: 
     either way — the ``ValueError`` below, or the server's
     ``exceed_context_size_error`` 400. An exact count earns its round trip
     only where it changes *what is sent*: the contextualizer's document
-    preamble (:func:`varagity.context.contextual.fit_document_preamble`).
+    preamble (``varagity.context.contextual.fit_document_preamble``).
 
     Args:
         messages: The chat messages about to be sent (string contents are
@@ -314,7 +314,7 @@ class LLMClient:
 
         The raw response text is returned — reasoning models may include a
         ``<think>…</think>`` stage; callers post-process with
-        :func:`clean_response` (spec §10.2, §11.1).
+        ``clean_response`` (spec §10.2, §11.1).
 
         Args:
             messages: OpenAI-format chat messages.
@@ -358,11 +358,11 @@ class LLMClient:
         """Generate one chat completion, streamed as raw text deltas.
 
         The stream's *establishment* (request sent, response headers read) is
-        retried like :meth:`generate`; once tokens flow, a mid-stream failure
+        retried like ``generate``; once tokens flow, a mid-stream failure
         surfaces immediately — replaying a half-consumed stream would emit
         duplicate text. Reasoning stages are **not** stripped: ``<think>``
         tags pass through in the deltas for
-        :class:`~varagity.models.stream.ThinkStreamSplitter` to classify.
+        ``varagity.models.stream.ThinkStreamSplitter`` to classify.
         Servers that extract reasoning into the non-standard
         ``reasoning_content`` delta field instead (llama.cpp under some
         ``--reasoning-format`` settings) are normalized to the same shape:
@@ -391,7 +391,7 @@ class LLMClient:
                 generation, so callers that surface this are expected to
                 throttle. Never fires on a server that doesn't emit
                 ``timings``, which is what keeps the throughput readout
-                llama.cpp-only (see :class:`GenerationTimings`).
+                llama.cpp-only (see ``GenerationTimings``).
 
         Returns:
             A generator of raw text deltas, in generation order —
@@ -400,7 +400,7 @@ class LLMClient:
 
         Raises:
             ValueError: If ``verbose`` is invalid, or the prompt alone
-                overflows ``LLM_CONTEXT_TOKENS`` (see :meth:`generate` — the
+                overflows ``LLM_CONTEXT_TOKENS`` (see ``generate`` — the
                 same clamp applies here).
             openai.APIError: If establishing the stream still fails after
                 retries, or the stream breaks mid-generation.
@@ -418,7 +418,7 @@ class LLMClient:
     def count_served_tokens(self, text: str) -> int | None:
         """Count ``text`` with the served model's own tokenizer.
 
-        The cl100k approximation (:mod:`varagity.tokens`) undercounts what
+        The cl100k approximation (``varagity.tokens``) undercounts what
         the served model sees whenever text is digit-dense: this model gives
         every digit its own token where cl100k packs up to three, so a
         timestamp-and-coordinate export measured 1.45× its cl100k estimate.
@@ -584,7 +584,7 @@ def _iter_stream_deltas(
     """Yield text deltas from an established SDK stream, closing it on exit.
 
     Normalizes the two reasoning transports into one (see
-    :meth:`LLMClient.generate_stream`): a non-standard ``reasoning_content``
+    ``LLMClient.generate_stream``): a non-standard ``reasoning_content``
     delta field is re-wrapped in synthesized ``<think>…</think>`` tags around
     the contiguous reasoning run.
 
@@ -593,7 +593,7 @@ def _iter_stream_deltas(
         on_usage: Optional callback for the final chunk's token usage.
         on_timings: Optional callback for llama.cpp's decode counters,
             fired per chunk that carries them (see
-            :meth:`LLMClient.generate_stream`).
+            ``LLMClient.generate_stream``).
 
     Yields:
         Raw text deltas in generation order.

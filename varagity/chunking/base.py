@@ -46,7 +46,7 @@ get_chunker = CHUNKER_REGISTRY.lookup
 def warn_near_token_ceiling(chunks: Sequence[Document], *, strategy: str) -> None:
     """Warn for chunks whose content nears e5's 512-token ceiling (research Q6).
 
-    The ingest-time warning :class:`~varagity.models.embeddings.EmbeddingsClient`
+    The ingest-time warning ``varagity.models.embeddings.EmbeddingsClient``
     fires per *contextualized* passage, carried forward to chunking time:
     a chunk already ≥ the threshold **before** its situating
     blurb is prepended is guaranteed to truncate at embedding time, and the

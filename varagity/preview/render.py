@@ -3,7 +3,7 @@
 The image side of the preview pair: the locate route names a page, this
 renders it at ``PREVIEW_RENDER_WIDTH`` for the evidence panel's ``<img>``.
 Every pdfium call — the PIL encode included, since the bitmap buffer
-belongs to pdfium — runs under :data:`varagity.preview.locate.PDFIUM_LOCK`.
+belongs to pdfium — runs under ``varagity.preview.locate.PDFIUM_LOCK``.
 """
 
 import io

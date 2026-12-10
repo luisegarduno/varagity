@@ -8,11 +8,11 @@ tested on its own in ``test_eval_phoenix.py``); these tests cover the
 saves a run makes before its flow starts (pointed at a scratch folder,
 never the repo's ``data/eval/results``), and
 the table renderers over faithful result documents — the exact shapes
-:func:`varagity.eval.evaluate.run_matrix`,
-:func:`varagity.eval.cookbook.run_cookbook_eval`,
-:func:`varagity.eval.evaluate.run_chat_eval`,
-:func:`varagity.eval.graph_eval.run_graph_eval`, and
-:func:`varagity.eval.ocr_benchmark.run_ocr_benchmark` return.
+``varagity.eval.evaluate.run_matrix``,
+``varagity.eval.cookbook.run_cookbook_eval``,
+``varagity.eval.evaluate.run_chat_eval``,
+``varagity.eval.graph_eval.run_graph_eval``, and
+``varagity.eval.ocr_benchmark.run_ocr_benchmark`` return.
 
 Documents carry a single k value to keep the tables narrow, and the shared
 console is widened for the module so asserted tokens are never wrapped

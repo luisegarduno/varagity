@@ -4,7 +4,7 @@ The Prefect flow seams (``ingest_flow``, ``query_flow``) are stubbed at the
 CLI module boundary so no Prefect engine (or server) runs here; the flows'
 own composition is covered by ``test_pipeline_flows.py`` under the test
 harness. The ``query_flow`` stub delegates to the *real*
-:func:`~varagity.generation.answer.answer_query`, so the chat tests still
+``varagity.generation.answer.answer_query``, so the chat tests still
 exercise genuine retrieval → grounding → answer wiring.
 """
 

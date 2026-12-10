@@ -6,6 +6,6 @@ holds with a second front door. ``async`` at the edge, sync flows
 underneath: endpoints run the synchronous pipeline in a threadpool while
 the event loop streams SSE frames out.
 
-Import :func:`create_app` lazily from :mod:`varagity.api.main` (uvicorn's
+Import ``create_app`` lazily from ``varagity.api.main`` (uvicorn's
 ``--factory`` target) — importing it pulls FastAPI and the whole pipeline.
 """

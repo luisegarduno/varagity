@@ -1,7 +1,7 @@
 """Integration tests for ContextualVectorDB against a real pgvector Postgres.
 
 Runs the actual ``schema.sql`` in a throwaway ``pgvector/pgvector:pg16``
-container (via the shared :mod:`varagity.eval.containers` helpers), then
+container (via the shared ``varagity.eval.containers`` helpers), then
 exercises upsert, idempotency, the unique ``(doc_id, original_index)``
 identity, cosine search ordering, and what ``analyze`` changes about how a
 freshly written table is searched.

@@ -4,7 +4,7 @@ LightRAG is the document-shaped engine with the cleanest injection points:
 a custom async ``llm_model_func`` and an ``EmbeddingFunc(embedding_dim=1024)``
 are first-class constructor arguments, so this is an engine where the
 ``<think>``-strip template applies **fully** — every extraction, gleaning, and
-answer completion passes through :func:`~varagity.models.llm.clean_response`
+answer completion passes through ``varagity.models.llm.clean_response``
 before LightRAG parses it. A reasoning model's unstripped ``<think>`` block
 breaks its delimiter grammar silently, which is exactly the trap the condense
 and HyDE features already paid for.
@@ -18,7 +18,7 @@ extension, which is a different image than this stack runs.
 private event loop on a daemon thread and submits every engine call with
 ``asyncio.run_coroutine_threadsafe``, so a chat query is answered while a
 multi-day backfill is still extracting — which is how LightRAG's own server
-behaves, and why :class:`~varagity.graph.service.GraphService` keeps exactly
+behaves, and why ``varagity.graph.service.GraphService`` keeps exactly
 one session per process (stage-2 decisions #10/#11). The engine's storages
 are single-writer per workspace by explicit invariant, so nothing outside
 this process may write the workdir; that is the reason there is no CLI graph
@@ -27,11 +27,11 @@ build.
 **Builds are diffing upserts, not appends.** LightRAG's enqueue stage drops
 a re-submitted ``doc_id`` in *any* status, so a re-exported ``chat.db`` whose
 newest thread-day grew would silently keep the stale transcript.
-:mod:`varagity.graph.manifest` records what was indexed; :meth:`_LightRAGSession.build`
+``varagity.graph.manifest`` records what was indexed; ``_LightRAGSession.build``
 deletes the genuinely changed documents before re-enqueueing them and pays
 extraction for nothing else. Enqueue and process are separate engine calls,
 and process re-selects every in-flight/failed document at the top of each
-batch — so a killed build resumes by calling :meth:`_LightRAGSession.resume`.
+batch — so a killed build resumes by calling ``_LightRAGSession.resume``.
 
 Two more things this adapter owns, both recorded rather than hidden (spec §6):
 
@@ -46,21 +46,21 @@ Two more things this adapter owns, both recorded rather than hidden (spec §6):
   unprefixed either way — which is *correct* under e5 discipline — so the
   setting was measurable on the already-built bake-off graph without
   re-embedding anything, and the acceptance gate shipped it **on**.
-  :func:`varagity.models.embeddings.format_query` stays the single owner of
+  ``varagity.models.embeddings.format_query`` stays the single owner of
   the query format.
 * **Concurrency knobs are pinned through ``os.environ``.** They are read at
   import time by LightRAG's own settings, so they must be set *before* the
   lazy import — the one place in this repo where writing environment
   variables is the mechanism rather than a smell (varagity's own config is
-  still read only through :func:`~varagity.config.get_settings`).
+  still read only through ``varagity.config.get_settings``).
 
 Answer composition is **ours, not the engine's** (ADR-017's retrieval-only
-decision). :meth:`_LightRAGSession.retrieve` is that half on its own: one
+decision). ``_LightRAGSession.retrieve`` is that half on its own: one
 ``aquery_data`` call returning structured entities/relations/chunks with no
 LLM answer stage. The app streams its answer over it
-(:func:`varagity.pipeline.graph_flow.graph_query_stream_flow`), and a
+(``varagity.pipeline.graph_flow.graph_query_stream_flow``), and a
 ``<base>+synthesis`` mode composes the same retrieval with
-:mod:`varagity.graph.answer`'s non-streaming writer — which is what the
+``varagity.graph.answer``'s non-streaming writer — which is what the
 ``eval graph`` harness scores, so the harness keeps guarding the shipped
 path. Unsuffixed modes keep the bake-off's engine-composed path verbatim, so
 ADR-017's numbers stay reproducible.
@@ -242,9 +242,9 @@ _ENV_PINS: dict[str, str] = {
 def fit_max_tokens(messages: Sequence[Mapping[str, Any]], cap: int, context_tokens: int) -> int:
     """Clamp a generation cap so prompt + generation fits the context window.
 
-    The same discipline :func:`varagity.models.llm._fit_max_tokens` applies to
+    The same discipline ``varagity.models.llm._fit_max_tokens`` applies to
     the app's own client, re-implemented here because LightRAG is handed a raw
-    async callable rather than an :class:`~varagity.models.llm.LLMClient`:
+    async callable rather than an ``varagity.models.llm.LLMClient``:
     llama.cpp with context shift disabled hard-500s mid-decode at the window
     instead of stopping gracefully, and LightRAG's extraction prompts are
     large.
@@ -258,7 +258,7 @@ def fit_max_tokens(messages: Sequence[Mapping[str, Any]], cap: int, context_toke
 
     Returns:
         The cap, reduced to fit. A prompt that leaves no room at all still
-        gets :data:`_MIN_TOKENS`: that request is already lost, and a floor
+        gets ``_MIN_TOKENS``: that request is already lost, and a floor
         keeps the failure legible in the engine's own error rather than in a
         zero-token request. A caller asking for less than the floor still
         gets what it asked for.
@@ -334,7 +334,7 @@ def make_embedding_func(
 
     Passages are always sent unprefixed, which is what e5 discipline requires
     of documents. Queries are wrapped with
-    :func:`~varagity.models.embeddings.format_query` only when
+    ``varagity.models.embeddings.format_query`` only when
     ``query_prefix`` is on *and* the caller declared the call's side — which
     LightRAG does through the ``context`` keyword its
     ``EmbeddingFunc(supports_asymmetric=True)`` wrapper forwards. Both gates
@@ -416,14 +416,14 @@ def retrieval_from_query_data(
         index: ``doc_key`` → message guids, for provenance recovery.
         names: ``doc_key`` → display name, for labelling chunk-grain hits
             with the same thread name doc-grain hits render (``None``
-            degrades to the header-parse fallback inside :func:`_excerpt`).
+            degrades to the header-parse fallback inside ``_excerpt``).
 
     Returns:
         The evidence (entities/relations; LightRAG has no community layer)
         and the retrieved transcript passages, in the engine's own relevance
         order — one per transcript document: ``mix`` mode reaches the same
         document through more than one arm, and the best-ranked hit wins
-        (:func:`_dedupe_excerpts`).
+        (``_dedupe_excerpts``).
     """
     raw = _as_mapping(payload)
     data = _data_section(raw)
@@ -455,7 +455,7 @@ def export_from_knowledge_graph(graph: Any) -> GraphExport:
     ``properties`` dict and reports no degree at all, so this projects the
     two fields the view actually draws with (type, description), unpacks the
     ``file_path`` provenance the drill-down joins on
-    (:func:`_doc_keys`), and counts each node's edges **within the returned
+    (``_doc_keys``), and counts each node's edges **within the returned
     slice** — an export is capped and degree-ordered, so a slice-local degree
     is the honest number for the picture being drawn.
 
@@ -512,16 +512,16 @@ def export_from_knowledge_graph(graph: Any) -> GraphExport:
 
 @register(ENGINE_NAME)
 class LightRAGEngine:
-    """LightRAG behind the :class:`~varagity.graph.base.GraphEngine` protocol."""
+    """LightRAG behind the ``varagity.graph.base.GraphEngine`` protocol."""
 
     def storage_format(self) -> EngineFormat:
         """Name the file format this engine's workdir is in: the installed ``lightrag-hku``.
 
         Every file in the workdir is LightRAG's own JSON/GraphML (plus the
         repo's two sidecars), so the distribution's version *is* the
-        format's version. Read through :mod:`importlib.metadata` — the
+        format's version. Read through ``importlib.metadata`` — the
         registry must stay free of the engine library, which only
-        :meth:`session` may import (stage-1 decision #8).
+        ``session`` may import (stage-1 decision #8).
 
         Returns:
             ``lightrag`` / ``lightrag-hku`` / the installed version.
@@ -612,7 +612,7 @@ class LightRAGEngine:
 
 
 class _LightRAGSession:
-    """One open LightRAG working session (see :class:`LightRAGEngine`)."""
+    """One open LightRAG working session (see ``LightRAGEngine``)."""
 
     def __init__(
         self,
@@ -628,7 +628,7 @@ class _LightRAGSession:
 
         Args:
             rag: The ``LightRAG`` instance (injected so the session's logic is
-                testable against a double, with only :meth:`LightRAGEngine.session`
+                testable against a double, with only ``LightRAGEngine.session``
                 touching the real library).
             query_param: LightRAG's ``QueryParam`` class, called with
                 ``mode=`` / ``only_need_context=``.
@@ -642,7 +642,7 @@ class _LightRAGSession:
                 on first use, so a session that only ever runs engine-composed
                 modes never opens the connection.
             share_finalizer: LightRAG's ``finalize_share_data`` (injected by
-                :meth:`LightRAGEngine.session`, the only importer of the
+                ``LightRAGEngine.session``, the only importer of the
                 library). The library parks doc statuses, pipeline state, and
                 update flags in **process-global** module dicts that survive
                 ``finalize_storages()`` — without this reset at close, a
@@ -714,12 +714,12 @@ class _LightRAGSession:
           downstream documents when a bounded window grows backward, and a
           removed key whose every recorded message this render re-indexes
           under new keys is a duplicate transcript, not out-of-window
-          content (:meth:`~varagity.graph.manifest.WorkdirManifest.respanned`).
+          content (``varagity.graph.manifest.WorkdirManifest.respanned``).
           The genuinely out-of-window rest is kept.
 
         Enqueue and process are separate engine calls, and process re-selects
         every in-flight or failed document, so **a killed build resumes by
-        calling this again** (or :meth:`resume`, which skips the render).
+        calling this again** (or ``resume``, which skips the render).
 
         Args:
             batches: Parsed source files (guid-merged before rendering).
@@ -871,7 +871,7 @@ class _LightRAGSession:
         One ``aquery_data`` call: LightRAG forces ``only_need_context``
         internally and hands back structured entities, relations, and
         chunks, which is exactly ADR-017's retrieval-only design. Both
-        answer paths are built on this — :meth:`query`'s non-streaming
+        answer paths are built on this — ``query``'s non-streaming
         synthesis and the API's streamed generation — so the ``eval graph``
         harness and a chat turn ground on the same payload.
 
@@ -897,8 +897,8 @@ class _LightRAGSession:
         """Answer one question, with either the engine's pipeline or ours.
 
         A ``<base>+synthesis`` mode runs ADR-017's shipped design:
-        :meth:`retrieve` (structured, no engine answer call) and a grounded
-        answer written by :mod:`varagity.graph.answer` over the entities,
+        ``retrieve`` (structured, no engine answer call) and a grounded
+        answer written by ``varagity.graph.answer`` over the entities,
         relations, **and** transcript excerpts it returned.
 
         An unsuffixed mode keeps the bake-off's engine-composed path
@@ -1104,7 +1104,7 @@ class _LightRAGSession:
         one per re-offered document per resumed build, and every status
         surface reads ``failed > 0`` on a healthy graph. The manifest is
         this adapter's dedup ledger, so the receipts carry nothing: purging
-        keeps :meth:`document_statuses` honest. Real failures keep their
+        keeps ``document_statuses`` honest. Real failures keep their
         rows — only the ``dup-`` prefix is swept, and hygiene never fails a
         build (any error is logged and swallowed).
         """
@@ -1365,12 +1365,12 @@ def _doc_keys(properties: Mapping[str, Any]) -> list[str]:
     """Read the transcript documents one graph node was extracted from.
 
     LightRAG merges an entity's provenance into a single ``file_path``
-    string joined by :data:`_FIELD_SEP`, and writes its own
+    string joined by ``_FIELD_SEP``, and writes its own
     ``"unknown_source"`` placeholder for material that arrived without one.
     Both are normalized away here so the drill-down gets real document keys
     or nothing — a placeholder rendered as a source day would be a fiction.
 
-    Reads the raw field rather than :func:`_text`, deliberately: this is the
+    Reads the raw field rather than ``_text``, deliberately: this is the
     one consumer for which the separator *is* the data, and `_text`
     normalizes it away.
 
@@ -1395,7 +1395,7 @@ def _text(item: Mapping[str, Any], *names: str) -> str | None:
     """Read the first present non-empty string field from a payload item.
 
     The engine merges every re-extraction of an entity/relation into one
-    stored string joined by :data:`_FIELD_SEP` — an internal storage detail
+    stored string joined by ``_FIELD_SEP`` — an internal storage detail
     that must not reach anything a person (or the synthesis prompt) reads,
     so it is normalized to a single space here, at the one seam every
     description passes through.
@@ -1481,7 +1481,7 @@ def _excerpt(
         item: One ``chunks`` record.
         index: ``doc_key`` → message guids.
         names: ``doc_key`` → display name
-            (:meth:`~varagity.graph.manifest.WorkdirManifest.thread_name_index`).
+            (``varagity.graph.manifest.WorkdirManifest.thread_name_index``).
 
     Returns:
         The excerpt, or ``None`` when the chunk carries no text (a passage

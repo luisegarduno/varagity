@@ -5,22 +5,22 @@ ingests (minutes of contextualization on a real corpus), and ``GET
 /api/ingest/status`` must stream per-stage/per-file progress that mirrors
 the CLI's ``rich`` display. This module owns both halves:
 
-* **One run at a time.** :class:`IngestRunner` executes
-  :func:`~varagity.pipeline.ingest_flow.ingest_flow` on a daemon thread —
+* **One run at a time.** ``IngestRunner`` executes
+  ``varagity.pipeline.ingest_flow.ingest_flow`` on a daemon thread —
   the same tracked Prefect flow the CLI runs (and, since it runs in the API
   process, the ingest Prometheus counters finally reach the scrape).
   A second start while one is running raises
-  :class:`IngestAlreadyRunning` (the route's structured ``409``).
+  ``IngestAlreadyRunning`` (the route's structured ``409``).
 * **One writer per corpus.** A run also claims the RAG corpus's
-  :class:`~varagity.api.corpus_gate.CorpusGate` for its whole life (ADR-019),
+  ``varagity.api.corpus_gate.CorpusGate`` for its whole life (ADR-019),
   so an ingest and a backup export or restore never overlap in this process:
   a start while a backup holds the corpus raises
-  :class:`~varagity.api.corpus_gate.CorpusBusy` (``409 corpus_busy``). The
+  ``varagity.api.corpus_gate.CorpusBusy`` (``409 corpus_busy``). The
   run turns terminal and frees the corpus in one critical section, *before*
   the terminal frame: a start that sees the run finished — by its frame or
   by the single-flight check — always finds the corpus free.
 * **Progress without pipeline edits.** The runner wraps the flow's
-  ``@task``-wrapped stages (:data:`~varagity.pipeline.ingest_flow.TASK_STAGES`)
+  ``@task``-wrapped stages (``varagity.pipeline.ingest_flow.TASK_STAGES``)
   with event emitters — tracking and streaming compose — and passes the
   loader's ``on_file`` observer for exact per-file outcomes. The
   contextualize stage's per-chunk ticks ride a proxy around the ``rich``
@@ -78,7 +78,7 @@ Feed = tuple[str, BaseModel]
 
 
 class IngestAlreadyRunning(RuntimeError):
-    """Raised by :meth:`IngestRunner.start` while a run is in flight."""
+    """Raised by ``IngestRunner.start`` while a run is in flight."""
 
 
 @dataclasses.dataclass
@@ -113,7 +113,7 @@ class _RunState:
         """Render the wire form of this run.
 
         Returns:
-            The :class:`~varagity.api.schemas.IngestRunOut` snapshot.
+            The ``varagity.api.schemas.IngestRunOut`` snapshot.
         """
         return IngestRunOut(
             run_id=self.run_id,
@@ -472,7 +472,7 @@ class IngestRunner:
 
         Args:
             run: The completed run (its ``finished_at``/``summary`` are set
-                by :meth:`_execute` before this is called).
+                by ``_execute`` before this is called).
         """
         assert run.finished_at is not None and run.summary is not None  # completed run
         metrics.set_last_ingest_run(

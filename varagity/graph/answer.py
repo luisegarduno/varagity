@@ -7,9 +7,9 @@ engine adapter rather than reimplemented per engine — it started as the
 Graphiti adapter's private synthesis (the fact-shaped candidate had no answer
 pipeline of its own) and was generalized when it became the shipped design.
 
-Two renderers, one diet: :func:`synthesis_context` grounds the harness's
-non-streaming :func:`synthesize` (and the adapter's ``+synthesis`` modes),
-while :func:`graph_answer_context` renders the *same* facts and passages in
+Two renderers, one diet: ``synthesis_context`` grounds the harness's
+non-streaming ``synthesize`` (and the adapter's ``+synthesis`` modes),
+while ``graph_answer_context`` renders the *same* facts and passages in
 the chunk-RAG ``[SOURCE]`` block shape the streamed API path answers from.
 Keeping the two payloads identical is what lets ``eval graph`` keep guarding
 the shipped query path.
@@ -22,15 +22,15 @@ Two rules run through it:
   retrieves both and is scored on facts alone under-measures itself.
 * **Nothing here raises.** A failed synthesis returns ``""`` — a scored miss
   in the harness and a degrade-to-honest turn in the app, never a dead run.
-  An empty context short-circuits to :data:`NO_EVIDENCE_ANSWER` without
+  An empty context short-circuits to ``NO_EVIDENCE_ANSWER`` without
   spending an LLM call at all.
 
 Sizing follows the same clamp discipline as
-:func:`varagity.graph.engines.lightrag.fit_max_tokens`: llama.cpp with
+``varagity.graph.engines.lightrag.fit_max_tokens``: llama.cpp with
 context shift disabled hard-500s at the window instead of stopping
 gracefully, and a retrieval payload is bounded by the *engine's* token budget
 (LightRAG's ``max_total_tokens`` defaults far above a 16k window), so the
-cap has to be applied here — see :func:`synthesis_max_chars`.
+cap has to be applied here — see ``synthesis_max_chars``.
 """
 
 import logging
@@ -106,7 +106,7 @@ def answer_context_max_chars(context_tokens: int, generation_tokens: int) -> int
         generation_tokens: The generation cap the answer call will request.
 
     Returns:
-        The character budget, never below :data:`_MIN_CONTEXT_CHARS`.
+        The character budget, never below ``_MIN_CONTEXT_CHARS``.
     """
     budget = context_tokens - generation_tokens - _PROMPT_HEADROOM_TOKENS
     return max(_MIN_CONTEXT_CHARS, budget * _CHARS_PER_TOKEN)
@@ -120,8 +120,8 @@ def synthesis_max_chars(context_tokens: int) -> int:
             (``LLM_CONTEXT_TOKENS``).
 
     Returns:
-        The character budget for :func:`synthesis_context`, never below
-        :data:`_MIN_CONTEXT_CHARS`.
+        The character budget for ``synthesis_context``, never below
+        ``_MIN_CONTEXT_CHARS``.
     """
     return answer_context_max_chars(context_tokens, SYNTHESIS_MAX_TOKENS)
 
@@ -175,7 +175,7 @@ def excerpts_block(excerpts: Sequence[TranscriptExcerpt], *, max_chars: int) -> 
     excerpt larger than the whole budget is truncated rather than dropped
     (one oversized passage must not cost the answer its only grounding). The
     label is ``[{thread_name} ({span})]`` — the same
-    :func:`transcript_label` the shipped query path cites with, so the model
+    ``transcript_label`` the shipped query path cites with, so the model
     learns one source format.
 
     Args:
@@ -196,9 +196,9 @@ def excerpts_block(excerpts: Sequence[TranscriptExcerpt], *, max_chars: int) -> 
 def transcript_blocks(excerpts: Sequence[TranscriptExcerpt], *, max_chars: int) -> str:
     """Render retrieved transcript passages as ``[SOURCE]`` provenance blocks.
 
-    :func:`excerpts_block`'s twin for the *streamed* answer path, which is
-    read under :data:`varagity.generation.answer.ANSWER_PROMPT` rather than
-    :data:`SYNTHESIS_PROMPT`: same packing, same labels, but the chunk-RAG
+    ``excerpts_block``'s twin for the *streamed* answer path, which is
+    read under ``varagity.generation.answer.ANSWER_PROMPT`` rather than
+    ``SYNTHESIS_PROMPT``: same packing, same labels, but the chunk-RAG
     block shape, so a graph turn's citations, chips, and evidence-card
     matching all work through the machinery chunk turns already use.
 
@@ -264,14 +264,14 @@ def synthesis_context(
     Facts come first (they are small and they name the people), then as many
     transcript excerpts as the remaining budget holds. Empty sections are
     omitted entirely, so a retrieval that surfaced nothing renders to ``""``
-    and :func:`synthesize` can skip the model call.
+    and ``synthesize`` can skip the model call.
 
     Args:
         evidence: Entities, relations, and communities the engine retrieved.
         excerpts: Transcript passages the engine retrieved (empty for
             fact-shaped engines, which have no document plane).
         max_chars: Character budget for the whole context — size it with
-            :func:`synthesis_max_chars`.
+            ``synthesis_max_chars``.
 
     Returns:
         The context, never longer than ``max_chars``.
@@ -299,22 +299,22 @@ def synthesis_context(
 def graph_answer_context(retrieval: GraphRetrieval, *, max_chars: int) -> str:
     """Render one graph retrieval into the chunk-RAG grounding context.
 
-    :func:`synthesis_context`'s twin for the shipped streaming path
+    ``synthesis_context``'s twin for the shipped streaming path
     (stage-2 decision #5): the same diet — relation facts first, then as
     many transcript passages as the budget holds — rendered in the shape
-    :data:`varagity.generation.answer.ANSWER_PROMPT` expects, so a graph
+    ``varagity.generation.answer.ANSWER_PROMPT`` expects, so a graph
     turn inherits the repo's grounding prompt, ``<think>`` splitting,
     citation contract, abort handling, and token accounting whole.
 
     The diets are deliberately identical: the ``eval graph`` harness scores
-    :func:`synthesis_context`, and it can only keep guarding this path while
+    ``synthesis_context``, and it can only keep guarding this path while
     both ground on the same evidence.
 
     Args:
         retrieval: What the engine found (entities and relations plus the
             transcript passages).
         max_chars: Character budget for the whole context — size it with
-            :func:`answer_context_max_chars`.
+            ``answer_context_max_chars``.
 
     Returns:
         The context block, never longer than ``max_chars``, and ``""`` when
@@ -340,17 +340,17 @@ def synthesize(llm: LLMClient, question: str, context: str) -> str:
     """Write a grounded answer over one retrieval's context.
 
     Args:
-        llm: The chat client (:class:`~varagity.models.llm.LLMClient`, reused
+        llm: The chat client (``varagity.models.llm.LLMClient``, reused
             rather than a bespoke HTTP call, so the app's retry, clamp, and
             context-window discipline all apply).
         question: The question, verbatim — never the condensed or otherwise
             rewritten form (the repo-wide rule: the original words drive the
             answer prompt).
         context: The rendered grounding context, from
-            :func:`synthesis_context`.
+            ``synthesis_context``.
 
     Returns:
-        The ``<think>``-stripped answer; :data:`NO_EVIDENCE_ANSWER` when the
+        The ``<think>``-stripped answer; ``NO_EVIDENCE_ANSWER`` when the
         context is empty (no model call), or ``""`` when the call failed —
         a scored miss, never a raise.
     """
