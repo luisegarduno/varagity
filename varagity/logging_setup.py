@@ -3,7 +3,7 @@
 Installs a ``rich.logging.RichHandler`` on the root logger, once, at
 application startup. Modules obtain their own logger with
 ``logging.getLogger(__name__)`` and never configure handlers themselves —
-this module is the only place logging is configured (spec §14, channel 2).
+this module is the only place logging is configured.
 """
 
 import logging
@@ -23,8 +23,7 @@ def setup_logging(level: str = "INFO") -> None:
     handlers.
 
     Args:
-        level: Root log level name, e.g. ``"DEBUG"`` or ``"INFO"``
-            (case-insensitive).
+        level: A log level name, case-insensitive.
 
     Raises:
         ValueError: If ``level`` is not a recognized logging level name.

@@ -145,7 +145,7 @@ describe("willFlagStale", () => {
 });
 
 describe("groupFields", () => {
-  it("yields the spec §4.7 drawer order with only populated groups", () => {
+  it("yields the drawer order with only populated groups", () => {
     const groups = groupFields(initForm(catalog()));
     expect(groups.map(([name]) => name)).toEqual(["retrieval", "generation", "ingestion"]);
     expect(groups[0][1].map((f) => f.name)).toContain("RETRIEVAL_METHOD");

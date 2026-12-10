@@ -1,22 +1,16 @@
 """Rich-rendered console helpers backing the ``verbose=`` parameter convention.
 
-Varagity separates three output channels (spec §14); this module implements
-the first — *human-facing console output* — with three levels:
+Console output is the first of Varagity's three output channels; stdlib
+``logging`` (configured only in ``varagity.logging_setup``) and Prefect run
+logs are the other two. It has three levels:
 
 * ``0`` — off: render nothing.
 * ``1`` — low: names and counts.
 * ``2`` — high: full metadata, rich panels.
 
-Conventions:
-
-* Every public function in the codebase accepts
-  ``verbose: int = settings.DEFAULT_VERBOSE`` and raises ``ValueError``
-  on invalid levels (enforced via ``check_verbose``).
-* All rendering lives here as ``v_<function_name>(...)`` helpers (e.g.
-  ``v_discover``, ``v_chunk``, ``v_retrieve``), keeping presentation out of
-  business logic. Helpers render nothing at level ``0``.
-
-Concrete ``v_<name>`` helpers land alongside the features they render.
+All rendering lives here as ``v_<name>`` helpers (e.g. ``v_discover``,
+``v_chunk``, ``v_retrieve``), keeping presentation out of business logic;
+each renders nothing at level ``0``.
 """
 
 from typing import TYPE_CHECKING
@@ -39,16 +33,11 @@ console = Console()
 
 
 def check_verbose(verbose: int) -> int:
-    """Validate a ``verbose`` level.
+    """Validate a ``verbose`` level: 0 (off), 1 (low) or 2 (high).
 
-    Called at the top of every function that accepts a ``verbose`` parameter,
-    so an invalid level fails fast instead of silently rendering nothing.
-
-    Args:
-        verbose: Requested verbosity; must be 0 (off), 1 (low), or 2 (high).
-
-    Returns:
-        The validated level, unchanged.
+    Called where a ``verbose`` level enters, so an invalid level fails fast
+    instead of silently rendering nothing. A ``verbose`` of ``None``, where a
+    function allows one, means ``settings.DEFAULT_VERBOSE``.
 
     Raises:
         ValueError: If ``verbose`` is not one of ``VERBOSE_LEVELS``.
@@ -61,15 +50,7 @@ def check_verbose(verbose: int) -> int:
 
 
 def v_discover(buckets: "Buckets", verbose: int) -> None:
-    """Render discovery results (for ``varagity.ingest.discovery.discover_documents``).
-
-    Args:
-        buckets: The discovered corpus buckets.
-        verbose: 0 = nothing; 1 = counts per bucket; 2 = also the file list.
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
-    """
+    """Render discovery results (for ``varagity.ingest.discovery.discover_documents``)."""
     check_verbose(verbose)
     if verbose == 0:
         return
@@ -84,18 +65,12 @@ def v_discover(buckets: "Buckets", verbose: int) -> None:
 
 
 def trace_badges(trace: "RetrievalTrace") -> str:
-    """Format a retrieval trace as one-line rank badges (spec_v2 §4.6).
+    """Format a retrieval trace as one-line rank badges.
 
     The terminal counterpart of the provenance panel's ``RankBadges``:
     ``sem #1 · bm25 #3 · fused 0.94 · rerank +2``. An arm that never
     surfaced the chunk shows ``—``; the rerank badge appears only when the
     rerank stage ran.
-
-    Args:
-        trace: The chunk's rank provenance.
-
-    Returns:
-        The badge string.
     """
     semantic = f"sem #{trace.semantic_rank}" if trace.semantic_rank is not None else "sem —"
     bm25 = f"bm25 #{trace.bm25_rank}" if trace.bm25_rank is not None else "bm25 —"
@@ -106,22 +81,7 @@ def trace_badges(trace: "RetrievalTrace") -> str:
 
 
 def v_retrieve(chunks: "Sequence[RetrievedChunk]", verbose: int) -> None:
-    """Render retrieval results (for a retriever's ``retrieve``).
-
-    Mirrors the reference's ``v_retrieve_docs``: at level 2 each retrieved
-    chunk becomes a panel with its score, source, content, (when the chunk
-    was ingested with ``CONTEXTUALIZE`` on) its situating context, and
-    (when the retriever attached one) its ``trace_badges`` rank
-    provenance.
-
-    Args:
-        chunks: The retrieved chunks, best first.
-        verbose: 0 = nothing; 1 = retrieved count; 2 = a panel per chunk
-            (score/source/content/context/trace).
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
-    """
+    """Render retrieval results (for a retriever's ``retrieve``)."""
     check_verbose(verbose)
     if verbose == 0:
         return
@@ -150,18 +110,9 @@ def v_retrieve(chunks: "Sequence[RetrievedChunk]", verbose: int) -> None:
 def v_condensed(original: str, condensed: str, verbose: int) -> None:
     """Render the condensed search query (for ``CondenseContextEngine.prepare``).
 
-    The terminal counterpart of the evidence panel's "Searched for: …" line
-    (spec_v3 §4.7): whenever retrieval ran on something other than the
-    user's words, the rewrite is shown rather than silently applied.
-
-    Args:
-        original: The user's question, verbatim (shown at level 2).
-        condensed: The standalone search query the condenser produced.
-        verbose: 0 = nothing; 1 = the condensed query; 2 = a panel pairing
-            it with the original wording it replaced.
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
+    The terminal counterpart of the evidence panel's "Searched for: …" line:
+    whenever retrieval ran on something other than the user's words, the
+    rewrite is shown rather than silently applied.
     """
     check_verbose(verbose)
     if verbose == 0:
@@ -186,16 +137,6 @@ def v_hyde(query: str, passage: str, verbose: int) -> None:
     The ``v_condensed`` counterpart for the HyDE stage: whenever the
     dense arm is about to search with generated text rather than the
     user's words, the substitution is shown rather than silently applied.
-
-    Args:
-        query: The search query the passage was generated for (shown at
-            level 2).
-        passage: The hypothetical answer passage steering the dense arm.
-        verbose: 0 = nothing; 1 = a one-line notice with the passage's
-            head; 2 = a panel pairing the full passage with the query.
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
     """
     check_verbose(verbose)
     if verbose == 0:
@@ -222,14 +163,6 @@ def v_situate_context(chunk_text: str, context: str, verbose: int) -> None:
     Level 1 stays quiet — the loader's contextualization sub-progress bar is
     the per-chunk signal there; level 2 shows each blurb next to a snippet of
     the chunk it situates.
-
-    Args:
-        chunk_text: The chunk being situated (snippet shown as the subtitle).
-        context: The LLM-generated situating blurb.
-        verbose: 0/1 = nothing; 2 = a panel per blurb.
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
     """
     check_verbose(verbose)
     if verbose < 2:
@@ -249,17 +182,7 @@ def v_situate_context(chunk_text: str, context: str, verbose: int) -> None:
 
 
 def v_chunk(chunks: "Sequence[Document]", verbose: int) -> None:
-    """Render chunking results (for a chunking strategy's ``split``).
-
-    Args:
-        chunks: The chunks produced for one document (langchain
-            ``Document`` objects with seeded metadata).
-        verbose: 0 = nothing; 1 = file → chunk count; 2 = a panel per chunk
-            with its full metadata.
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
-    """
+    """Render chunking results (for a chunking strategy's ``split``)."""
     check_verbose(verbose)
     if verbose == 0 or not chunks:
         return

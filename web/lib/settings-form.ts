@@ -1,5 +1,5 @@
 /**
- * Pure state for the settings drawer (spec_v2 §4.7).
+ * Pure state for the settings drawer.
  *
  * The drawer stages edits locally and applies them in one PATCH so linked
  * constraints (the fusion weight pair) validate as a whole; these helpers
@@ -94,7 +94,7 @@ export function willFlagStale(state: SettingsFormState): boolean {
   return dirtyFields(state).some((field) => field.reingestAffecting);
 }
 
-/** Group fields for rendering, in the spec §4.7 drawer order. */
+/** Group fields for rendering, in the drawer's order. */
 export function groupFields(state: SettingsFormState): [string, FormField[]][] {
   const order = ["retrieval", "generation", "ingestion"];
   return order

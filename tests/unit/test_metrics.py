@@ -185,7 +185,7 @@ async def get(app: FastAPI, path: str) -> httpx.Response:
 
 class TestMetricsEndpoint:
     async def test_exposes_the_catalog_in_prometheus_text_format(self) -> None:
-        """Every spec_v2 §6.2 family is present on a fresh scrape.
+        """Every catalogued family is present on a fresh scrape.
 
         ``prometheus_client`` canonically strips the ``_total`` suffix from
         counter *family* names (their samples keep it), so the counters are

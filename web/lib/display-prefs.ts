@@ -1,7 +1,7 @@
 /**
- * Client-side display preferences (spec_v2 §4.7's Display group). These
- * never reach the pipeline, so they live in localStorage instead of the
- * server-side override layer; theme itself is owned by next-themes.
+ * Client-side display preferences (the settings drawer's Display group).
+ * These never reach the pipeline, so they live in localStorage instead of
+ * the server-side override layer; theme itself is owned by next-themes.
  *
  * Shaped as an external store (snapshot + subscribe) so components read
  * it with `useSyncExternalStore` — SSR-safe (the server snapshot is the
@@ -15,12 +15,12 @@ const EVIDENCE_RAIL_OPEN_KEY = "varagity:evidence-rail-open";
 const DEVELOPER_MODE_KEY = "varagity:developer-mode";
 const CHANGE_EVENT = "varagity:display-prefs-changed";
 
-/** The curated accent hues (spec_v2 §4.7 Display "accent"); CSS owns the colors. */
+/** The curated accent hues; CSS owns the colors. */
 export const ACCENTS = ["indigo", "teal", "violet", "ember"] as const;
 export type Accent = (typeof ACCENTS)[number];
 export const DEFAULT_ACCENT: Accent = "indigo";
 
-/** Layout densities (spec_v2 §4.7 Display "density"). */
+/** Layout densities. */
 export const DENSITIES = ["comfortable", "compact"] as const;
 export type Density = (typeof DENSITIES)[number];
 export const DEFAULT_DENSITY: Density = "comfortable";
@@ -162,11 +162,11 @@ export function setEvidenceRailOpen(open: boolean): void {
 }
 
 /**
- * Whether developer mode is on (default on). A *cosmetic* gate (ADR-015 /
- * D7): it only shows or hides the sidebar Map button and the ⌘K "Codebase
- * Map" command — `/map` stays reachable by URL even when it is off. That is
- * fine for a single-user local app; there is no route guard and no server
- * pref behind it.
+ * Whether developer mode is on (default on). A *cosmetic* gate: it only
+ * shows or hides the developer pages' sidebar buttons and ⌘K commands (Map,
+ * Evals) — `/map` and `/evals` stay reachable by URL even when it is off.
+ * That is fine for a single-user local app; there is no route guard and no
+ * server pref behind it.
  */
 export function developerMode(): boolean {
   return developer.get();

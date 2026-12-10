@@ -220,7 +220,7 @@ class TestVRetrieve:
 
 
 class TestVCondensed:
-    """The condensed-search-query line (spec_v3 §4.7, the v_<name> convention)."""
+    """The condensed-search-query line."""
 
     def test_level_0_renders_nothing(self) -> None:
         with console.capture() as capture:

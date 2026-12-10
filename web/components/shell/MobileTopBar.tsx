@@ -21,9 +21,10 @@ import { notifyConversationsChanged } from "@/lib/conversations-bus";
  * The drawer hosts the same `SidebarContent` as the desktop rail and
  * closes itself before any navigation via `onNavigate`.
  *
- * `contentClassName="p-0"` zeroes `DrawerContent`'s default padding so the
- * sidebar's own paddings land flush against the panel edges, while keeping
- * `Drawer.Content` in the tree (text selection without swipe interference).
+ * The `p-0` in `contentClassName` zeroes `DrawerContent`'s default padding
+ * so the sidebar's own paddings land flush against the panel edges, while
+ * keeping `Drawer.Content` in the tree (text selection without swipe
+ * interference).
  */
 export function MobileTopBar() {
   const router = useRouter();
