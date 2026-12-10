@@ -92,13 +92,8 @@ class BlurbCache:
     file again from disk; the other methods read it once and then answer
     from memory, which ``append`` keeps in step with the file. An
     append that fails forgets that memory, so the next use reads the file
-    again.
-
-    Attributes:
-        path: The cache file (which may not exist yet).
-        llm: The name of the LLM whose blurbs these are.
-        header: What the file's first line records: the LLM, the prompt's
-            sha256, the dataset commit, and the generation settings.
+    again. Whichever method reads the file raises ``ValueError`` when its
+    first line is not this run's header (see ``load``).
     """
 
     path: Path
@@ -117,17 +112,8 @@ class BlurbCache:
         """Name the cache file; nothing is read or written yet.
 
         Args:
-            directory: The folder that holds the cache files (created on
-                the first append).
-            llm: The name of the LLM that writes the blurbs
-                (``BASE_MODEL``). It leads the file name, with any path
-                separator replaced, and is recorded in the header.
-            prompt: The situating prompt template. Its sha256 goes in the
-                header, and the first 8 hex digits in the file name.
-            dataset_commit: The commit of the dataset the chunks come from.
-            settings: The settings the blurbs are generated under. The
-                header records ``LLM_TEMPERATURE``, ``LLM_CONTEXT_TOKENS``
-                and ``CONTEXTUALIZE_MAX_TOKENS``.
+            directory: Created on the first append.
+            llm: ``BASE_MODEL``.
         """
         prompt_sha256 = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         self.llm = llm
@@ -157,11 +143,8 @@ class BlurbCache:
         file. A whole last line that lost its newline is kept, and the next
         ``append`` ends it. A line that is not a blurb line is skipped,
         with a warning. Where a chunk has several lines, the last one
-        counts.
-
-        Returns:
-            Each cached blurb by ``(document uuid, chunk index)``, whatever
-            chunk text it was written for (``lookup`` checks that).
+        counts. Each blurb is returned whatever chunk text it was written
+        for; ``lookup`` checks that.
 
         Raises:
             ValueError: If the file's first line is not this run's header.
@@ -174,18 +157,9 @@ class BlurbCache:
     def lookup(self, doc_uuid: str, index: int, chunk_sha256: str) -> str | None:
         """Look up the blurb cached for one chunk's current text.
 
-        Args:
-            doc_uuid: The chunk's document uuid.
-            index: The chunk's index in that document.
-            chunk_sha256: The sha256 of the chunk's text as it is now.
-
         Returns:
             The blurb (``""`` for a cached empty one), or ``None`` when the
             chunk has none or its blurb was written for other text.
-
-        Raises:
-            ValueError: If the file's first line is not this run's header
-                (on first use; see ``load``).
         """
         cached = self._loaded().get((doc_uuid, index))
         if cached is None or cached.chunk_sha256 != chunk_sha256:
@@ -204,13 +178,6 @@ class BlurbCache:
         so its next use reads the file again, and that read drops a torn
         line the cut could not remove. A retry then writes a line of its
         own, never one that runs on from the failed write's bytes.
-
-        Args:
-            doc_uuid: The chunk's document uuid.
-            index: The chunk's index in that document.
-            chunk_sha256: The sha256 of the chunk text the blurb was
-                written for.
-            blurb: The blurb; ``""`` when the LLM returned nothing usable.
 
         Raises:
             ValueError: If the file's first line is not this run's header
@@ -246,26 +213,11 @@ class BlurbCache:
         cached[(doc_uuid, index)] = _CachedBlurb(chunk_sha256=chunk_sha256, blurb=blurb)
 
     def blurbs(self) -> dict[tuple[str, int], str]:
-        """Return every cached blurb, in the shape an ingest takes.
-
-        Returns:
-            Each blurb by ``(document uuid, chunk index)``, as a new dict.
-
-        Raises:
-            ValueError: If the file's first line is not this run's header
-                (on first use; see ``load``).
-        """
+        """Return every cached blurb, in the shape an ingest takes, as a new dict."""
         return {key: cached.blurb for key, cached in self._loaded().items()}
 
     def _loaded(self) -> dict[tuple[str, int], _CachedBlurb]:
-        """Return the in-memory cache, reading the file on first use.
-
-        Returns:
-            The cached blurbs by ``(document uuid, chunk index)``.
-
-        Raises:
-            ValueError: If the file's first line is not this run's header.
-        """
+        """Return the in-memory cache, reading the file on first use."""
         if self._cached is None:
             self._cached = self._read()
         return self._cached
@@ -276,14 +228,6 @@ class BlurbCache:
         Nothing is changed in a file whose header is refused. Otherwise a
         torn last line is cut off the file, and a whole last line that lost
         its newline is kept, for ``append`` to end.
-
-        Returns:
-            The file's blurbs by ``(document uuid, chunk index)``; empty
-            for a missing or empty file, and for one that holds nothing but
-            a torn first write.
-
-        Raises:
-            ValueError: If the file's first line is not this run's header.
         """
         self._has_header = False
         self._unterminated = False
@@ -349,8 +293,7 @@ class BlurbCache:
         line the cut left.
 
         Args:
-            size: The file's size before the append; ``None`` when the
-                append failed before the file was open.
+            size: ``None`` when the append failed before the file was open.
         """
         self._cached = None
         if size is None:
@@ -367,15 +310,7 @@ class BlurbCache:
             )
 
     def _check_header(self, line: bytes) -> None:
-        """Refuse a file whose first line is not this run's header.
-
-        Args:
-            line: The file's first line.
-
-        Raises:
-            ValueError: If the line is not a header, or its header differs
-                from ``header`` in any field.
-        """
+        """Refuse a file whose first line is not a header, or not this run's in every field."""
         try:
             first = json.loads(line)
         except ValueError:
@@ -402,30 +337,16 @@ class BlurbCache:
 
 
 def _encode(row: dict[str, Any]) -> bytes:
-    r"""Spell one line of the file.
+    r"""Spell one line of the file: ASCII JSON and its newline.
 
-    Args:
-        row: The line's JSON object.
-
-    Returns:
-        The object as one line of ASCII JSON, with its newline. Non-ASCII
-        text is ``\u``-escaped, so the line holds no byte that could end it
-        early and never fails to encode.
+    Non-ASCII text is ``\u``-escaped, so the line holds no byte that could
+    end it early and never fails to encode.
     """
     return json.dumps(row).encode("ascii") + b"\n"
 
 
 def _parses(line: bytes) -> bool:
-    """Tell whether a line of the file is JSON, whatever its shape.
-
-    Args:
-        line: The line, without a newline.
-
-    Returns:
-        Whether the line parses as JSON. A line ``_encode`` wrote never
-        does once it is cut short of its closing brace: no strict prefix of
-        a JSON object parses.
-    """
+    """Tell whether a line of the file (without its newline) is JSON, whatever its shape."""
     try:
         json.loads(line)
     except ValueError:

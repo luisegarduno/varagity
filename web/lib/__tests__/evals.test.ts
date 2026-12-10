@@ -385,8 +385,6 @@ describe("runOptionLabel", () => {
   });
 });
 
-// ── A run's file, as its tables ───────────────────────────────────────────
-
 /** A score block as the files key it: by k, as a string. */
 function at(at5: number, at10: number, at20: number) {
   return { "5": at5, "10": at10, "20": at20 };
@@ -516,7 +514,7 @@ function terminal(table: RunTable | null | undefined): string[][] {
   );
 }
 
-// ── Each kind's file, as tests/unit/test_cli_eval.py builds it ────────────
+// Each kind's file, as tests/unit/test_cli_eval.py builds it.
 
 /** A score block at one k, as that module's `_scores` writes it: pass is recall + 0.005. */
 function scores(k: number, recall: number) {
@@ -2072,8 +2070,6 @@ describe("docBadges", () => {
   });
 });
 
-// ── The failed-retrievals chart ───────────────────────────────────────────
-
 /** Each facet's bars as the chart prints them: label, value, and the best marked. */
 function printed(model: ChartModel): string[][] {
   return model.facets.map((facet) =>
@@ -2536,8 +2532,6 @@ describe("chartNotice", () => {
     }
   });
 });
-
-// ── Two runs, compared ────────────────────────────────────────────────────
 
 // The other charted runs, as the API lists them: two more cookbook runs (the
 // first measured only the non-contextual index) and the labelled matrix run.

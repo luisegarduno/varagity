@@ -1,4 +1,4 @@
-"""Unit tests for the strategy table and the loop that runs it (spec §16).
+"""Unit tests for the strategy table and the loop that runs it.
 
 The table is pinned the way ``test_config.py`` pins the registry
 vocabularies: its keys, the six, the views derived from it, and what each of
@@ -58,8 +58,6 @@ from varagity.models.rerank import RerankResult
 from varagity.retrieval.base import Retriever
 from varagity.stores.bm25_store import BM25Hit
 from varagity.stores.records import RetrievedChunk, content_hash, derive_doc_id
-
-# ── the table ────────────────────────────────────────────────────────────
 
 # The matrix's config keys from before the strategy table. Result files and
 # their readers know these names, so the table must keep yielding them.
@@ -137,8 +135,6 @@ class TestStrategyTable:
             "hybrid_rerank_content_only",
         )
 
-
-# ── what each row builds ─────────────────────────────────────────────────
 
 DOC_ID = "doc0000000000aaa"
 QUERY = "what powers Aurora?"
@@ -345,8 +341,6 @@ class TestBuilders:
         assert len(services.llm.calls) == expected.llm_calls
         assert strategy.llm_per_query is bool(expected.llm_calls)
 
-
-# ── measure_strategies ───────────────────────────────────────────────────
 
 ENTRIES = [
     _entry("q1", ["doc-a::0"]),
@@ -618,9 +612,6 @@ class TestMeasureStrategies:
         assert harness.timeline == []
 
 
-# ── the rerank cap a run records ─────────────────────────────────────────
-
-
 def _evaluate_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [record for record in caplog.records if record.name == evaluate.logger.name]
 
@@ -711,8 +702,6 @@ class TestRerankCapWatch:
         }
         assert _evaluate_logs(caplog) == []
 
-
-# ── run_matrix, over fakes ───────────────────────────────────────────────
 
 # (file, its text, the golden fact in it, the question the fact answers)
 CORPUS = (

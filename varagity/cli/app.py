@@ -2,27 +2,27 @@
 
 Subcommands: ``ingest``, ``chat`` (the default when no subcommand is
 given), and ``eval`` / ``eval cookbook`` / ``eval ocr`` / ``eval chat`` /
-``eval graph`` / ``eval phoenix``.
-``chat`` follows the spec §13
-startup sequence: ingest the
-corpus first, then loop — prompt → retrieve → show matches → grounded
-answer — until ``:quit`` (or end-of-input, e.g. in a non-interactive
-container).
+``eval graph`` / ``eval phoenix``. ``chat`` ingests the corpus first, then
+loops — prompt → retrieve → show matches → grounded answer — until
+``:quit`` (or end-of-input, e.g. in a non-interactive container).
 
 Every subcommand but ``eval phoenix`` runs through the Prefect flows
 (``varagity.pipeline``), invoked directly in-process — no worker or
-deployment (spec §21 #8) — so every ingest stage and every question is a
-tracked run at the Prefect UI (``:4200``). ``eval phoenix`` measures
-nothing: it uploads a saved run to the optional Phoenix viewer
-(``varagity.eval.phoenix``), so it is no flow.
+deployment — so every ingest stage and every question is a tracked run at
+the Prefect UI (``:4200``). ``eval phoenix`` measures nothing: it uploads a
+saved run to the optional Phoenix viewer (``varagity.eval.phoenix``), so it
+is no flow.
 
-An ingest refused by the corpus lock — a backup restore holds the corpus
-(ADR-019) — is not a crash: ``ingest`` and ``chat`` say so in one line and
-exit 1. They ask the lock *before* the tracked flow starts, so no failed
-flow run's traceback lands above that line. Every ``eval`` target that
-saves a run (all but ``eval phoenix``) does the same with its results
-folder: it proves the folder can be written before its flow starts, since
-the run is saved only once everything has been measured.
+An ingest refused by the corpus lock — a backup restore holds the corpus —
+is not a crash: ``ingest`` and ``chat`` say so in one line and exit 1. They
+ask the lock *before* the tracked flow starts, so no failed flow run's
+traceback lands above that line. Every ``eval`` target that saves a run (all
+but ``eval phoenix``) does the same with its results folder: it proves the
+folder can be written before its flow starts, since the run is saved only
+once everything has been measured.
+
+The ``_show_*`` renderers have a browser twin in ``web/lib/evals.ts``, which
+prints the same tables on ``/evals``: change them together.
 """
 
 import argparse
@@ -60,7 +60,7 @@ from varagity.stores.vector_store import ContextualVectorDB, CorpusLocked
 
 logger = logging.getLogger(__name__)
 
-# Typing this at the chat prompt exits the loop (spec §13).
+# Typing this at the chat prompt exits the loop.
 QUIT_COMMAND = ":quit"
 
 # Matches-table snippets are truncated to this many characters.
@@ -71,7 +71,6 @@ def _add_verbose_option(parser: argparse.ArgumentParser, default: object) -> Non
     """Attach the shared ``--verbose/-v`` option to a parser.
 
     Args:
-        parser: The parser (top-level or subcommand) to extend.
         default: ``None`` on the top-level parser; ``argparse.SUPPRESS`` on
             subparsers so ``varagity -v 2 ingest`` isn't overwritten by the
             subparser's default when the flag follows the subcommand instead.
@@ -89,10 +88,8 @@ def _add_verbose_option(parser: argparse.ArgumentParser, default: object) -> Non
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level argument parser.
 
-    Returns:
-        A parser accepting ``--verbose/-v`` (before or after the subcommand)
-        and the registered subcommands; with no subcommand the app runs
-        ``chat``.
+    ``--verbose/-v`` is accepted before or after the subcommand; with no
+    subcommand the app runs ``chat``.
     """
     parser = argparse.ArgumentParser(
         prog="varagity",
@@ -125,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate = subparsers.add_parser(
         "eval",
         help="measure retrieval quality (recall@k/pass@k, retrieval matrix) on ephemeral stores",
-        description="Run the spec §16 evaluation harness against ephemeral testcontainers "
+        description="Run the evaluation harness against ephemeral testcontainers "
         "stores (Docker required) and the live GPU services. Without a target, runs the "
         "retrieval matrix and the chunker sweep; `eval cookbook` measures retrieval on "
         "Anthropic's Contextual Retrieval cookbook dataset; `eval ocr` benchmarks the OCR "
@@ -161,17 +158,16 @@ def build_parser() -> argparse.ArgumentParser:
         "chat",
         help="compare the chat engines on multi-turn conversations (per-turn retrieval)",
         description="Play every conversation fixture under each registered chat engine and "
-        "score per-turn retrieval against fact-anchored golden refs — the harness that "
-        "decides the shipped CHAT_ENGINE default (spec_v3 §4.9).",
+        "score per-turn retrieval against fact-anchored golden refs — the harness behind "
+        "the shipped CHAT_ENGINE default.",
     )
     _add_verbose_option(eval_chat, default=argparse.SUPPRESS)
     eval_graph = eval_targets.add_parser(
         "graph",
         help="score the GraphRAG engine over the synthetic message corpus (ADR-017)",
         description="Build the synthetic iMessage fixture corpus, index it with every "
-        "registered graph engine, and score their answers by fact and provenance recall "
-        "(spec_graphrag §12). Needs the live GPU services — but no Docker stores: graph "
-        "engines self-store.",
+        "registered graph engine, and score their answers by fact and provenance recall. "
+        "Needs the live GPU services — but no Docker stores: graph engines self-store.",
     )
     _add_verbose_option(eval_graph, default=argparse.SUPPRESS)
     eval_graph.add_argument(
@@ -241,14 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run(argv: list[str] | None = None) -> int:
-    """Run the varagity command-line interface.
-
-    Args:
-        argv: Argument vector; defaults to ``sys.argv[1:]``.
-
-    Returns:
-        The process exit code (``ingest`` returns 1 if any file failed).
-    """
+    """Run the varagity command-line interface and return its exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -277,22 +266,12 @@ def run(argv: list[str] | None = None) -> int:
         if getattr(args, "eval_command", None) == "phoenix":
             return _run_eval_phoenix(args.run, url=args.url, replace=args.replace)
         return _run_eval(verbose)
-    # chat is the default subcommand (spec §13).
+    # chat is the default subcommand.
     return _run_chat(verbose)
 
 
 def _run_ingest(verbose: int, *, reingest: bool = False) -> int:
-    """Execute the ``ingest`` subcommand.
-
-    Args:
-        verbose: Effective console verbosity.
-        reingest: Delete and re-process every discovered document (the
-            ``--reingest`` flag).
-
-    Returns:
-        ``0`` on success, ``1`` if any file failed to ingest — or if a
-        backup restore holds the corpus, so nothing was ingested.
-    """
+    """Execute ``ingest``: exit ``1`` if any file failed, or a restore holds the corpus."""
     refusal = _restore_refusal()
     if refusal is not None:
         _show_corpus_locked(refusal)
@@ -313,12 +292,9 @@ def _restore_refusal() -> CorpusLocked | None:
     but inside a tracked run, so Prefect would log a failed flow run, with
     its traceback, above the one-line answer. Asking first (shared, given
     straight back) keeps a refused ingest to that one line; a restore that
-    starts in the moment between is still refused by the flow.
-
-    Returns:
-        The refusal when a restore holds the corpus; ``None`` when it is
-        free — or when Postgres can't be reached, which the flow then
-        reports as it always has.
+    starts in the moment between is still refused by the flow. ``None``
+    when the corpus is free — or when Postgres can't be reached, which the
+    flow then reports as it always has.
     """
     try:
         with ContextualVectorDB() as store, store.corpus_lock(exclusive=False):
@@ -330,12 +306,7 @@ def _restore_refusal() -> CorpusLocked | None:
 
 
 def _show_corpus_locked(error: CorpusLocked) -> None:
-    """Say, in one line, that the corpus lock refused the ingest.
-
-    Args:
-        error: The refusal (its message names the restore holding the
-            corpus).
-    """
+    """Say, in one line, that the corpus lock refused the ingest."""
     # soft_wrap: one logical line, never hard-wrapped by rich at the
     # console width (the terminal wraps it, if it must).
     console.print(f"[bold red]Not ingesting:[/] {error}", highlight=False, soft_wrap=True)
@@ -348,16 +319,10 @@ def _run_chat(verbose: int) -> int:
     block the loop — questions run against whatever the stores hold.
 
     Turns accumulate into an in-memory history the chat engine reads when
-    preparing each search query (spec_v3 §4.8) — session-scoped by design:
-    it lives in this function, dies with ``:quit``, and is never persisted
-    (conversation persistence stays an API concern).
-
-    Args:
-        verbose: Effective console verbosity.
-
-    Returns:
-        ``0`` on clean exit (``:quit`` or end-of-input); ``1`` when a backup
-        restore holds the corpus, so the startup ingest was refused.
+    preparing each search query — session-scoped by design: it lives in this
+    function, dies with ``:quit``, and is never persisted (conversation
+    persistence stays an API concern). Exits ``1`` only when a backup
+    restore refused the startup ingest.
     """
     settings = get_settings()
 
@@ -417,11 +382,10 @@ def _results_writable() -> bool:
     The run is saved only once everything has been measured, so a results
     folder that can't take it would lose the whole measurement. Asked before
     the tracked flow starts, like the corpus lock, so a refusal is one line
-    rather than a failed flow run's traceback.
-
-    Returns:
-        ``True`` when the run can be saved; ``False`` once the reason (the
-        folder, the error, and the likely fix) has been said in one line.
+    rather than a failed flow run's traceback. ``False`` once the reason
+    (the folder, the error, and the likely fix) has been said in one line;
+    every saving ``eval`` target then exits ``1`` having measured nothing,
+    and otherwise ``0`` (a failed run raises).
     """
     try:
         ensure_results_writable(RESULTS_DIR)
@@ -436,15 +400,7 @@ def _results_writable() -> bool:
 
 
 def _run_eval(verbose: int) -> int:
-    """Execute the ``eval`` subcommand: the retrieval matrix and chunker sweep.
-
-    Args:
-        verbose: Effective console verbosity.
-
-    Returns:
-        ``0`` on success (a failed run raises); ``1`` when the results
-        folder can't be written, so nothing was measured.
-    """
+    """Execute the ``eval`` subcommand: the retrieval matrix and chunker sweep."""
     if not _results_writable():
         return 1
     results = eval_flow(verbose=verbose)
@@ -453,15 +409,7 @@ def _run_eval(verbose: int) -> int:
 
 
 def _run_eval_cookbook(verbose: int) -> int:
-    """Execute the ``eval cookbook`` subcommand: the cookbook retrieval eval.
-
-    Args:
-        verbose: Effective console verbosity.
-
-    Returns:
-        ``0`` on success (a failed run raises); ``1`` when the results
-        folder can't be written, so nothing was measured.
-    """
+    """Execute the ``eval cookbook`` subcommand: the cookbook retrieval eval."""
     if not _results_writable():
         return 1
     results = cookbook_eval_flow(verbose=verbose)
@@ -470,15 +418,7 @@ def _run_eval_cookbook(verbose: int) -> int:
 
 
 def _run_eval_ocr(verbose: int) -> int:
-    """Execute the ``eval ocr`` subcommand: the OCR engine benchmark.
-
-    Args:
-        verbose: Effective console verbosity.
-
-    Returns:
-        ``0`` on success (a failed run raises); ``1`` when the results
-        folder can't be written, so nothing was measured.
-    """
+    """Execute the ``eval ocr`` subcommand: the OCR engine benchmark."""
     if not _results_writable():
         return 1
     results = ocr_benchmark_flow(verbose=verbose)
@@ -487,15 +427,7 @@ def _run_eval_ocr(verbose: int) -> int:
 
 
 def _run_eval_chat(verbose: int) -> int:
-    """Execute the ``eval chat`` subcommand: the chat-engine comparison.
-
-    Args:
-        verbose: Effective console verbosity.
-
-    Returns:
-        ``0`` on success (a failed run raises); ``1`` when the results
-        folder can't be written, so nothing was measured.
-    """
+    """Execute the ``eval chat`` subcommand: the chat-engine comparison."""
     if not _results_writable():
         return 1
     results = chat_eval_flow(verbose=verbose)
@@ -512,24 +444,7 @@ def _run_eval_graph(
     skip_build: bool,
     message_target: int | None,
 ) -> int:
-    """Execute the ``eval graph`` subcommand: the GraphRAG bake-off.
-
-    Args:
-        verbose: Effective console verbosity.
-        profile: Fixture corpus profile (``smoke`` or ``full``).
-        engines: Engine names from repeated ``--engine`` flags (``None``
-            runs every registered engine).
-        mode: Engine query mode override, or ``None`` for each adapter's
-            primary mode.
-        skip_build: Reuse the corpus and working directories instead of
-            re-indexing.
-        message_target: ``--message-target`` corpus cap, or ``None`` for the
-            profile's own size.
-
-    Returns:
-        ``0`` on success (a failed run raises); ``1`` when the results
-        folder can't be written, so nothing was measured.
-    """
+    """Execute the ``eval graph`` subcommand: the GraphRAG bake-off."""
     if not _results_writable():
         return 1
     results = graph_eval_flow(
@@ -549,15 +464,11 @@ def _run_eval_phoenix(run: str | None, *, url: str, replace: bool) -> int:
 
     The one ``eval`` target that is no Prefect flow: it measures nothing,
     only reads a run file and uploads it (``varagity.eval.phoenix.import_run``).
+    Exits ``1`` when the import was refused or stopped partway, which is
+    said in one line.
 
     Args:
-        run: The run's name, or ``None`` for the newest run ``/evals`` charts.
-        url: Phoenix's address (``--url``).
-        replace: Import a run Phoenix already has (``--replace``).
-
-    Returns:
-        ``0`` once the run is in Phoenix; ``1`` when the import was refused
-        or stopped partway, which is said in one line.
+        run: ``None`` for the newest run ``/evals`` charts.
     """
     try:
         imported = import_run(run, base_url=url, replace=replace)
@@ -595,11 +506,6 @@ def _show_configs(results: dict[str, Any], title: str) -> None:
     Files from before the strategy table still render: a config without a
     ``label`` prints its raw key, one without ``seconds`` shows a dash, and
     configs that name no listed index follow the groups, unindented.
-
-    Args:
-        results: A results document with ``k_values``, ``n_queries`` and
-            ``configs`` (and ``indexes``, since the strategy table).
-        title: The table's title.
     """
     k_values: list[int] = results["k_values"]
     configs: dict[str, dict[str, Any]] = results["configs"]
@@ -640,9 +546,6 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
 
     A run whose rerank cap did not count tokens throughout says so in one
     line under the tables (``_show_rerank_cap_note``).
-
-    Args:
-        results: The ``varagity.eval.evaluate.run_matrix`` document.
     """
     _show_configs(
         results,
@@ -657,14 +560,9 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
 def _rerank_cap(results: dict[str, Any]) -> str:
     """Name the rerank document cap a run measured under, in the unit it counted.
 
-    Args:
-        results: A results document with ``rerank_max_doc_tokens`` and
-            ``rerank_cap_counted_in``.
-
-    Returns:
-        ``"768-token cap"``; ``"768-character cap"`` when the reranker's
-        tokenizer could not be loaded; or ``"768-character, then 768-token,
-        cap"`` when it loaded partway through the run (``"mixed"``).
+    ``"768-token cap"``; ``"768-character cap"`` when the reranker's
+    tokenizer could not be loaded; or ``"768-character, then 768-token,
+    cap"`` when it loaded partway through the run (``"mixed"``).
     """
     cap = results["rerank_max_doc_tokens"]
     counted_in = results["rerank_cap_counted_in"]
@@ -682,10 +580,6 @@ def _show_rerank_cap_note(results: dict[str, Any]) -> None:
     run, or for part of it, so their scores don't compare with a
     token-capped run's. A token-capped run prints nothing, and so does a
     file from before the cap was recorded.
-
-    Args:
-        results: The ``varagity.eval.evaluate.run_matrix`` or
-            ``varagity.eval.evaluate.run_chat_eval`` document.
     """
     counted_in = results.get("rerank_cap_counted_in")
     if counted_in is None or counted_in == "tokens":
@@ -713,10 +607,6 @@ def _show_cookbook_results(results: dict[str, Any]) -> None:
     Every number is the document's own. A note whose fields the document
     lacks is left out, so a file from before the contextual index renders
     as its table alone. The results path comes last.
-
-    Args:
-        results: The ``varagity.eval.cookbook.run_cookbook_eval``
-            document.
     """
     _show_configs(
         results,
@@ -753,12 +643,10 @@ def _show_cookbook_results(results: dict[str, Any]) -> None:
 
 
 def _show_chunker_sweep(results: dict[str, Any]) -> None:
-    """Render the chunker sweep as a strategy × method table (spec_v2 §7.4).
+    """Render the chunker sweep as a strategy × method table.
 
-    Args:
-        results: The ``varagity.eval.evaluate.run_matrix`` document
-            (older result files without a sweep render nothing, and a
-            sweep entry without a ``label`` prints its raw key).
+    Older result files without a sweep render nothing, and a sweep entry
+    without a ``label`` prints its raw key.
     """
     sweep: dict[str, Any] = results.get("chunker_sweep") or {}
     if not sweep:
@@ -797,9 +685,6 @@ def _show_chat_results(results: dict[str, Any]) -> None:
 
     A run whose rerank cap did not count tokens throughout says so in one
     line above the results path (``_show_rerank_cap_note``).
-
-    Args:
-        results: The ``varagity.eval.evaluate.run_chat_eval`` document.
     """
     k_values: list[int] = results["k_values"]
     engines: dict[str, Any] = results["engines"]
@@ -912,24 +797,15 @@ def _show_chat_results(results: dict[str, Any]) -> None:
 def _fixed(value: float | None, digits: int = 3) -> str:
     """Format an optional score for a table cell.
 
-    Args:
-        value: The score, or ``None`` where the measurement doesn't exist
-            (an engine that surfaces no provenance, a skipped build).
-        digits: Decimal places.
-
-    Returns:
-        The formatted number, or an em dash for ``None`` — which reads as
-        "not reported", never as zero (criterion §8.2#4).
+    ``None`` is a measurement that doesn't exist (an engine that surfaces no
+    provenance, a skipped build), so it prints an em dash, which reads as
+    "not reported", never as zero.
     """
     return "—" if value is None else f"{value:.{digits}f}"
 
 
 def _show_graph_results(results: dict[str, Any]) -> None:
-    """Render the graph bake-off: per-engine headline numbers and kind slices.
-
-    Args:
-        results: The ``varagity.eval.graph_eval.run_graph_eval`` document.
-    """
+    """Render the graph bake-off: per-engine headline numbers and kind slices."""
     engines: dict[str, Any] = results["engines"]
     corpus = results["corpus"]
     headline = Table(
@@ -1015,12 +891,7 @@ def _show_graph_results(results: dict[str, Any]) -> None:
 
 
 def _show_ocr_results(results: dict[str, Any]) -> None:
-    """Render the OCR benchmark: intrinsic quality and retrieval impact.
-
-    Args:
-        results: The ``varagity.eval.ocr_benchmark.run_ocr_benchmark``
-            document.
-    """
+    """Render the OCR benchmark: intrinsic quality and retrieval impact."""
     k_values: list[int] = results["k_values"]
     intrinsic = Table(
         title=f"OCR intrinsic quality — {len(results['fixtures'])} fixture PDFs "
@@ -1066,13 +937,7 @@ def _show_ocr_results(results: dict[str, Any]) -> None:
 
 
 def _show_matches(chunks: list[RetrievedChunk]) -> None:
-    """Render the retrieved matches as a table (spec §10.1 step 4).
-
-    Args:
-        chunks: The retrieved chunks, best first (the ``Trace`` column shows
-            each chunk's compact rank provenance when the retriever attached
-            one — spec_v2 §9.2).
-    """
+    """Render the retrieved matches, best first, as a table."""
     table = Table(title=f"Top {len(chunks)} matches")
     table.add_column("#", justify="right", style="dim")
     table.add_column("Score", justify="right")
@@ -1090,25 +955,13 @@ def _show_matches(chunks: list[RetrievedChunk]) -> None:
 
 
 def _snippet(text: str, limit: int = _SNIPPET_CHARS) -> str:
-    """Collapse whitespace and truncate text for one table cell.
-
-    Args:
-        text: The chunk content.
-        limit: Maximum characters to keep.
-
-    Returns:
-        A single-line snippet, ellipsized when truncated.
-    """
+    """Collapse whitespace and truncate text, ellipsized, for one table cell."""
     collapsed = " ".join(text.split())
     return collapsed if len(collapsed) <= limit else collapsed[: limit - 1] + "…"
 
 
 def _show_ingest_summary(summary: IngestSummary) -> None:
-    """Render the ingest run's counters as a table.
-
-    Args:
-        summary: The finished run's counters.
-    """
+    """Render the ingest run's counters as a table."""
     table = Table(title="Ingest summary")
     table.add_column("Metric", style="bold")
     table.add_column("Count", justify="right")

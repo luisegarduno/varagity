@@ -1,4 +1,4 @@
-"""Unit tests for the eval metrics and measurement aggregation (spec §16)."""
+"""Unit tests for the eval metrics and measurement aggregation."""
 
 import pytest
 

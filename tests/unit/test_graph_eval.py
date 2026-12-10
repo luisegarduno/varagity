@@ -1,4 +1,4 @@
-"""Unit tests for the `eval graph` bake-off harness (spec_graphrag §12).
+"""Unit tests for the `eval graph` bake-off harness.
 
 No engine library, no GPU service, no store: a throwaway ``_probe`` engine is
 registered for the duration of a test (the ``test_chat_engines.py`` precedent)
@@ -216,7 +216,7 @@ class TestProvenanceRecall:
         assert provenance_recall(["a", "z"], ["a", "b"]) == 0.5
 
     def test_no_surfaced_guids_is_none_not_zero(self) -> None:
-        """★ Criterion §8.2#4: "cannot cite" is reported, never scored as 0."""
+        """An engine that cannot cite is reported as such, never scored as 0."""
         assert provenance_recall([], ["a"]) is None
 
     def test_surfaced_but_wrong_guids_score_zero(self) -> None:
@@ -269,7 +269,7 @@ class TestMeasureGraphEngine:
     def test_the_question_is_put_verbatim_and_the_kind_is_never_shown(
         self, probe: ProbeEngine
     ) -> None:
-        """Plan decision #10: ``kind`` is golden metadata, not a hint."""
+        """``kind`` is golden metadata, not a hint."""
         measure_graph_engine(self._session(probe), golden_entries())
         assert [asked for asked, _ in probe.asked] == [entry["query"] for entry in GOLDEN_LINES]
 
@@ -279,7 +279,7 @@ class TestMeasureGraphEngine:
         assert {record["mode"] for record in results["queries"]} == {"global"}
 
     def test_a_failing_query_is_recorded_not_raised(self, probe: ProbeEngine) -> None:
-        """Engine failures are §8.2#2 data — losing an engine's run is not."""
+        """A failed query is a result to record; losing the engine's run to it is not."""
         probe.raises = {GOLDEN_LINES[0]["query"]: "the graph exploded"}
         results = measure_graph_engine(self._session(probe), golden_entries())
         failed = results["queries"][0]
@@ -349,7 +349,7 @@ class TestManifestPins:
             assert f"{handle}={name}" in pins["GRAPH_HANDLE_NAMES"]
 
     def test_pinning_is_what_makes_the_parse_name_people(self, tmp_path: Path) -> None:
-        """★ The Phase-2 as-built note: without the pins, every golden fails."""
+        """Without the pins, every golden that names a participant fails."""
         db_path = tmp_path / "fixture.db"
         manifest = build_fixture_chat_db(
             db_path,
@@ -421,7 +421,7 @@ class TestCorpusStem:
         assert corpus_stem("smoke", None) == "smoke"
 
     def test_a_capped_run_gets_its_own_name(self) -> None:
-        """★ A capped run must never write over the uncapped corpus."""
+        """A capped run must never write over the uncapped corpus."""
         assert corpus_stem("full", 1000) == "full-mt1000"
         assert corpus_stem("smoke", 50) == "smoke-mt50"
 
@@ -556,7 +556,7 @@ class TestRunGraphEval:
     def test_the_incremental_check_rebuilds_an_overlapping_batch(
         self, tmp_path: Path, at_repo_root: None, probe: ProbeEngine
     ) -> None:
-        """★ Criterion §8.2#3: the marginal cost of a re-export."""
+        """The incremental check measures the marginal cost of a re-export."""
         results = self._run(tmp_path)
         corpus_messages = results["corpus"]["messages"]
         incremental = results["engines"]["_probe"]["incremental"]
@@ -596,7 +596,7 @@ class TestRunGraphEval:
     def test_a_capped_run_gets_its_own_corpus_and_working_directory(
         self, tmp_path: Path, at_repo_root: None, probe: ProbeEngine
     ) -> None:
-        """★ The Phase-5 cap: an engine too slow for 10,001 messages.
+        """The cap for an engine too slow for 10,001 messages.
 
         Everything the capped run touches is named for the cap, so it cannot
         disturb an uncapped run indexing the same profile beside it.
@@ -627,7 +627,7 @@ class TestRunGraphEval:
     def test_a_capped_run_leaves_an_uncapped_corpus_alone(
         self, tmp_path: Path, at_repo_root: None, probe: ProbeEngine
     ) -> None:
-        """★ The live constraint: a full-profile run is mid-flight beside this."""
+        """A full-profile run may be mid-flight beside a capped one."""
         corpus_dir = tmp_path / "graph" / "corpus"
         uncapped_path, uncapped = prepare_corpus(corpus_dir, profile="full")
         assert uncapped.message_count > 10_000

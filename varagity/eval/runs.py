@@ -100,8 +100,6 @@ class RunSummary:
             conversation fixtures folder, else a graph run's corpus stem.
         n_queries: How many questions it asked: ``n_queries``, else a chat
             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
-        chartable: Whether the page can chart it (``is_chartable``).
-        size_bytes: The file's size.
     """
 
     name: str
@@ -128,15 +126,8 @@ def list_runs(results_dir: Path) -> list[RunSummary]:
     once. A file that can't be read at all (it vanished mid-listing, or its
     permissions deny this process) is skipped with a warning; one that reads
     but is not a JSON object the API can send — a run ``load_run``
-    refuses — lists as ``UNREADABLE_KIND``.
-
-    Args:
-        results_dir: The folder ``write_results`` saves into.
-
-    Returns:
-        One summary per run file, newest first (by the UTC stamp in the
-        name — the moment the file was written); empty when the folder is
-        missing.
+    refuses — lists as ``UNREADABLE_KIND``. Newest first means by the UTC
+    stamp in the name, the moment the file was written.
     """
     if not results_dir.is_dir():
         return []
@@ -168,13 +159,6 @@ def newest_chartable(results_dir: Path) -> RunSummary | None:
 
     An unreadable run is never chartable, so it is passed over: the run
     found opens (``load_run``), unless its file changes in between.
-
-    Args:
-        results_dir: The folder ``write_results`` saves into.
-
-    Returns:
-        The newest chartable run's summary (``is_chartable``), or
-        ``None`` when the folder holds none (or is missing).
     """
     return next((summary for summary in list_runs(results_dir) if summary.chartable), None)
 
@@ -187,14 +171,6 @@ def run_path(results_dir: Path, name: str) -> Path | None:
     date), and ``{name}.json`` must be a file inside the folder, symlinks
     followed. So a path, a hidden name, a file name with its ``.json``, or a
     symlink leading out of the folder is simply not a run here.
-
-    Args:
-        results_dir: The folder ``write_results`` saves into.
-        name: The requested run name (``20261203T224004Z-cookbook``).
-
-    Returns:
-        The run file's resolved path, or ``None`` when no run by that name
-        is saved there (the folder missing included).
     """
     if _name_stamp(name) is None or not results_dir.is_dir():
         return None
@@ -205,13 +181,7 @@ def run_path(results_dir: Path, name: str) -> Path | None:
 
 
 def load_run(path: Path) -> dict[str, Any]:
-    """Read one run file whole, as written.
-
-    Args:
-        path: The run's file (``run_path``).
-
-    Returns:
-        The run's document — one the API's response can carry whole.
+    """Read one run file whole, as written: a document the API's response can carry whole.
 
     Raises:
         RunUnreadableError: If the file is not a JSON object the API can
@@ -235,14 +205,9 @@ def summarize_run(name: str, document: Mapping[str, Any] | None, *, size_bytes: 
     error.
 
     Args:
-        name: The run's name (the file's stem).
-        document: The run's document as ``load_run`` reads it — one the
-            API can send, so the row is too — or ``None`` when the run is
-            unreadable (``RunUnreadableError``).
-        size_bytes: The file's size.
-
-    Returns:
-        The run's summary.
+        document: As ``load_run`` reads it — one the API can send, so the
+            row is too — or ``None`` when the run is unreadable
+            (``RunUnreadableError``).
 
     Raises:
         ValueError: If ``name`` is not a run name (``RUN_NAME`` with a
@@ -283,12 +248,6 @@ def is_chartable(document: Mapping[str, Any]) -> bool:
     (``chart_k_values``). Runs saved before the strategy table carry no
     labels or index groups; the matrix and cookbook evals always save their
     k values, so only a file edited by hand lacks those.
-
-    Args:
-        document: The parsed run file.
-
-    Returns:
-        ``True`` when the run can be charted.
     """
     # Through _text first: a list or object kind can't be hashed to look it up.
     if _text(document.get("kind")) not in CHART_KINDS:
@@ -328,28 +287,13 @@ def chart_k_values(document: Mapping[str, Any]) -> list[int | float]:
     which ``JSON.parse`` reads as ``Infinity``. A matrix or cookbook run
     reads as ``[5, 10, 20]``, which those evals always save, unless its
     file was edited by hand.
-
-    Args:
-        document: The parsed run file.
-
-    Returns:
-        The k values the page reads, in file order: none when ``k_values``
-        is missing, is not a list, or holds no finite number.
     """
     values = document.get("k_values")
     return [value for value in values if _finite(value)] if isinstance(values, list) else []
 
 
 def _name_stamp(name: str) -> datetime | None:
-    """The UTC moment a run name records, or ``None`` when it is not a run name.
-
-    Args:
-        name: A file stem.
-
-    Returns:
-        The stamp at the head of the name, when the name matches
-        ``RUN_NAME`` and the stamp is a real date and time.
-    """
+    """The UTC moment a run name records, or ``None`` when it is not a run name."""
     if RUN_NAME.fullmatch(name) is None:
         return None
     try:
@@ -374,13 +318,6 @@ def _parse(raw: bytes, file_name: str) -> dict[str, Any]:
     check of its own: its text is the document's, bar the name
     ``RUN_NAME`` admits, and the rest are dates, counts and flags.
 
-    Args:
-        raw: The file's bytes.
-        file_name: The file's name, for the error.
-
-    Returns:
-        The document.
-
     Raises:
         RunUnreadableError: If the bytes are not valid JSON (a truncated
             write) or not an object, or hold a lone surrogate or nesting
@@ -403,27 +340,12 @@ def _parse(raw: bytes, file_name: str) -> dict[str, Any]:
 
 
 def _text(value: Any) -> str | None:
-    """A non-empty string field's value, or ``None`` for anything else.
-
-    Args:
-        value: A field read from a run document.
-
-    Returns:
-        ``value`` when it is a non-empty string.
-    """
+    """A non-empty string field's value, or ``None`` for anything else."""
     return value if isinstance(value, str) and value else None
 
 
 def _finite(value: Any) -> bool:
-    """Whether the page reads a field's value as a finite number (its ``finite()``).
-
-    Args:
-        value: A field read from a run document.
-
-    Returns:
-        ``True`` for an ``int`` (not a ``bool``) or a ``float`` that is
-        finite as a double.
-    """
+    """Whether the page reads a field's value as a finite number (its ``finite()``)."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
     try:
@@ -433,27 +355,12 @@ def _finite(value: Any) -> bool:
 
 
 def _count(value: Any) -> int | None:
-    """An integer field's value, or ``None`` for anything else (booleans included).
-
-    Args:
-        value: A field read from a run document.
-
-    Returns:
-        ``value`` when it is an integer and not a boolean.
-    """
+    """An integer field's value, or ``None`` for anything else (booleans included)."""
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _first_count(document: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
-    """The first of ``keys`` the document holds as an integer.
-
-    Args:
-        document: The parsed run file.
-        keys: The candidate fields, in order of preference.
-
-    Returns:
-        The first integer value found, or ``None``.
-    """
+    """The first of ``keys`` the document holds as an integer."""
     for key in keys:
         value = _count(document.get(key))
         if value is not None:
@@ -464,14 +371,9 @@ def _first_count(document: Mapping[str, Any], keys: tuple[str, ...]) -> int | No
 def _document_stamp(document: Mapping[str, Any]) -> datetime | None:
     """The document's own ``timestamp``, in UTC, when it has a readable one.
 
-    Args:
-        document: The parsed run file.
-
-    Returns:
-        The parsed timestamp (a naive one is read as UTC, the only zone the
-        evals write), or ``None`` when it is absent, unparsable, or outside
-        the years a datetime holds once read in UTC
-        (``0001-01-01T00:00:00+01:00`` falls in year 0).
+    A naive one is read as UTC, the only zone the evals write. One outside
+    the years a datetime holds once read in UTC is unreadable:
+    ``0001-01-01T00:00:00+01:00`` falls in year 0.
     """
     value = _text(document.get("timestamp"))
     if value is None:
@@ -491,12 +393,6 @@ def _corpus(document: Mapping[str, Any]) -> str | None:
     runs record their corpus path; a graph run keeps a dict of corpus
     statistics under ``corpus``, so it falls through to its ``corpus_stem``
     (absent from the oldest graph runs, which then name no corpus).
-
-    Args:
-        document: The parsed run file.
-
-    Returns:
-        The corpus description, or ``None`` when the file names none.
     """
     dataset = document.get("dataset")
     if isinstance(dataset, Mapping):

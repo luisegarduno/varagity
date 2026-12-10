@@ -116,8 +116,6 @@ def _table_configs(
     return configs
 
 
-# ── retrieval matrix ─────────────────────────────────────────────────────
-
 _N_QUERIES = 11
 
 
@@ -301,7 +299,7 @@ class TestEvalDispatch:
         assert "GraphRAG bake-off" in capture.get()
 
     def test_eval_graph_passes_every_flag_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """``--engine`` is repeatable; the rest are the Phase-5 scheduling knobs."""
+        """``--engine`` is repeatable; the rest are the scheduling knobs."""
         seen: list[dict[str, Any]] = []
         monkeypatch.setattr(
             cli_app, "graph_eval_flow", lambda **kwargs: seen.append(kwargs) or graph_doc()
@@ -644,8 +642,6 @@ class TestShowMatrixResults:
         assert "Chunker sweep" not in out
 
 
-# ── cookbook retrieval eval ──────────────────────────────────────────────
-
 _COOKBOOK_QUERIES = 248
 _CHAT_MODEL = "Qwythos-9B-Claude-Mythos-5-1M-Q8_0.gguf"
 _COOKBOOK_PATH = "/data/eval/results/20261202-cookbook.json"
@@ -829,8 +825,6 @@ class TestShowCookbookResults:
         assert _after_the_table(out) == [f"Results written to {_COOKBOOK_PATH}"]
 
 
-# ── chat-engine eval ─────────────────────────────────────────────────────
-
 _CHAT_METHODS = ("hybrid", "reranked")
 
 
@@ -986,8 +980,6 @@ class TestShowChatResults:
         assert "20260721-chat.json" in out
 
 
-# ── the rerank cap note (matrix and chat) ───────────────────────────────
-
 # Each summary, by the document it renders.
 _CAP_NOTED_RUNS = {
     "matrix": (matrix_doc, cli_app._show_matrix_results),
@@ -1041,9 +1033,6 @@ class TestRerankCapNote:
             " Rerank rows measured under the 768-character, then 768-token, cap: "
             "the reranker's tokenizer loaded partway through"
         )
-
-
-# ── graph bake-off ───────────────────────────────────────────────────────
 
 
 def _graph_engine(
@@ -1209,9 +1198,6 @@ class TestShowGraphResults:
         assert "reused each engine's existing graph" in out
         assert "310.1" not in out
         assert "0.667" in out  # scores still render
-
-
-# ── OCR benchmark ────────────────────────────────────────────────────────
 
 
 def ocr_doc() -> dict[str, Any]:

@@ -1,11 +1,11 @@
-"""Offline evaluation harness (spec §16).
+"""Offline evaluation harness.
 
 Measures retrieval quality — recall@k / pass@k over a hand-authored golden
 set — across the strategy table (``varagity.eval.strategies``: each
 retrieval strategy on the non-contextual and the contextual index it
 lists), benchmarks the pluggable OCR engines, and compares the registered
-chat engines over multi-turn conversation fixtures (spec_v3 §4.9). Runs
-against ephemeral testcontainers stores (plan decision #4) with the live
+chat engines over multi-turn conversation fixtures. Runs against ephemeral
+testcontainers stores, so the live corpus is never touched, with the live
 GPU services for embeddings/LLM.
 
 The cookbook eval (``eval cookbook``, ``varagity.eval.cookbook``) runs
@@ -13,12 +13,11 @@ the same strategy table over a second, larger corpus: the vendored dataset
 of Anthropic's Contextual Retrieval cookbook, whose documents arrive
 already chunked and whose answer key resolves from the dataset alone.
 
-The graph half (``eval graph``, spec_graphrag §12) is self-contained by
-comparison: the fixture builder writes a synthetic iMessage ``chat.db``
-and the graph golden set scores engine *answers* by fact and provenance,
-so it needs no stores at all — graph engines self-store in their own
-working directories, and the only live services are llama.cpp and
-infinity.
+The graph half (``eval graph``) is self-contained by comparison: the
+fixture builder writes a synthetic iMessage ``chat.db`` and the graph
+golden set scores engine *answers* by fact and provenance, so it needs no
+stores at all — graph engines self-store in their own working
+directories, and the only live services are llama.cpp and infinity.
 
 Every target saves its run as one JSON document in ``data/eval/results/``
 (``varagity.eval.evaluate.write_results``). ``varagity.eval.runs``

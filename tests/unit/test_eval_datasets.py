@@ -144,7 +144,7 @@ class TestShippedGoldenDataset:
 
     def test_loads_and_resolves_against_the_fixtures_corpus(self) -> None:
         entries = load_golden(GOLDEN_PATH)
-        assert len(entries) >= 15  # the plan's ~15–20 hand-authored entries
+        assert len(entries) >= 15  # ~15–20 hand-authored entries
         resolved = resolve_golden(entries, EVAL_CORPUS)  # every rel_source exists
         assert len(resolved) == len(entries)
 

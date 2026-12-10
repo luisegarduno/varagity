@@ -79,12 +79,9 @@ class PhoenixImport:
     """What one import created in Phoenix.
 
     Attributes:
-        run: The run's name, which is also the dataset's
-            (``20261203T224004Z-cookbook``).
-        examples: How many examples the dataset holds: one per question.
+        run: The run's name, which is also the dataset's.
         experiments: The config keys, one experiment each, in the order they
             were created (``import_order``).
-        url: The dataset's experiments page in Phoenix.
     """
 
     run: str
@@ -103,15 +100,7 @@ class PhoenixImportError(RuntimeError):
 
 @dataclass(frozen=True)
 class _Experiment:
-    """One config, as its experiment is created.
-
-    Attributes:
-        key: The config key — the experiment's name.
-        description: ``"{label} on the {index label}"``.
-        metadata: ``{run, label, index, six}``.
-        ranks: Each question's saved ranks under this config, in
-            ``per_query`` order.
-    """
+    """One config, as its experiment is created: the config key is the experiment's name."""
 
     key: str
     description: str
@@ -124,15 +113,10 @@ class _Upload:
     """A run checked and laid out for Phoenix, before anything is sent.
 
     Attributes:
-        name: The run's name, and the dataset's.
-        description: The dataset's description.
-        inputs: Each example's input: ``{query}``.
-        outputs: Each example's reference output: ``{golden}``.
-        metadata: Each example's metadata: ``{i}`` (its position in
-            ``per_query``, which the tasks look ranks up by), plus a
-            cookbook run's ``golden_labels``.
+        metadata: Each example's ``i`` (its position in ``per_query``, which
+            the tasks look ranks up by), plus a cookbook run's
+            ``golden_labels``.
         k_values: The run's own k values, scored at by every experiment.
-        experiments: The configs, in the order they are created.
     """
 
     name: str
@@ -151,14 +135,6 @@ def import_order(document: Mapping[str, Any]) -> list[str]:
     cookbook run has eight configs and a matrix run ten, so in file order
     that chart would drop Anthropic's first bar — or the whole non-contextual
     group of a matrix run. Created after the rest, the six always make it.
-
-    Args:
-        document: A charted run (``varagity.eval.runs.is_chartable``).
-
-    Returns:
-        The config keys outside Anthropic's six (``six`` is not ``True``),
-        then those in it, each in file order; empty when the document has
-        no configs.
     """
     configs = document.get("configs")
     if not isinstance(configs, Mapping):
@@ -176,11 +152,6 @@ def question_scores(ranks: Ranks, k_values: Sequence[int]) -> dict[str, float]:
     its rank is at most k, and a ``None`` rank was never retrieved. Exact
     for every k up to the depth the run retrieved at (20), which is why a
     config's mean over the questions is its score in the file.
-
-    Args:
-        ranks: One question's saved ranks under one config: each golden
-            chunk id → its 1-based rank, or ``None``.
-        k_values: The depths to score at.
 
     Returns:
         ``recall@k`` for each k — the share of golden chunks in the top k —
@@ -222,19 +193,13 @@ def import_run(
     then read back to check that Phoenix stored every run and score.
 
     Args:
-        name: The run to import (``20261203T224004Z-cookbook``); ``None``
-            imports the newest run ``/evals`` charts.
-        base_url: Phoenix's address: ``http://`` or ``https://``, with a
-            host.
+        name: ``None`` imports the newest run ``/evals`` charts.
+        base_url: ``http://`` or ``https://``, with a host.
         replace: Import a run whose dataset Phoenix already has, deleting
             that dataset's experiments first.
-        results_dir: The folder the evals save their runs in.
-        client: A Phoenix client to use instead of connecting to
-            ``base_url`` — the test seam: anything with the client's
-            ``datasets`` and ``experiments`` resources.
-
-    Returns:
-        What the import created.
+        client: Used instead of connecting to ``base_url`` — the test seam:
+            anything with the client's ``datasets`` and ``experiments``
+            resources.
 
     Raises:
         PhoenixImportError: If no such run is saved, or it can't be read, or
@@ -327,19 +292,7 @@ def import_run(
 
 
 def _pick(name: str | None, results_dir: Path) -> tuple[str, dict[str, Any], int]:
-    """Find and read the run to import.
-
-    Args:
-        name: The requested run, or ``None`` for the newest charted one.
-        results_dir: The folder the evals save their runs in.
-
-    Returns:
-        The run's name, its document, and its file's size.
-
-    Raises:
-        PhoenixImportError: If no such run is saved (no charted run at all,
-            for ``None``), or its file can't be read as a JSON object.
-    """
+    """Find and read the run to import (``None``: the newest charted one)."""
     if name is None:
         newest = newest_chartable(results_dir)
         if newest is None:
@@ -358,24 +311,7 @@ def _pick(name: str | None, results_dir: Path) -> tuple[str, dict[str, Any], int
 
 
 def _prepare(name: str, document: Mapping[str, Any], size_bytes: int) -> _Upload:
-    """Check a run whole and lay it out as a dataset and its experiments.
-
-    Args:
-        name: The run's name.
-        document: The run's document.
-        size_bytes: The run file's size (for its summary).
-
-    Returns:
-        Everything the import sends.
-
-    Raises:
-        PhoenixImportError: If the run is not a charted matrix or cookbook
-            run (the reason names its kind, its k values holding no k to
-            chart at, or its configs lacking labels and index groups), if a
-            k is not a positive integer, or if any question lacks its query,
-            its golden chunks, or the ranks of exactly those chunks under
-            every config.
-    """
+    """Check a run whole and lay it out as a dataset and its experiments."""
 
     def refuse(reason: str) -> PhoenixImportError:
         return PhoenixImportError(f"{name} can't be imported: {reason}")
@@ -443,17 +379,7 @@ def _prepare(name: str, document: Mapping[str, Any], size_bytes: int) -> _Upload
 
 
 def _question_problem(entry: Any, configs: Mapping[str, Any]) -> str | None:
-    """Say what keeps one ``per_query`` entry from importing, if anything.
-
-    Args:
-        entry: One entry of the run's ``per_query``.
-        configs: The run's configs.
-
-    Returns:
-        The problem, worded to follow ``"question {i} "``; ``None`` when the
-        entry has a query, distinct golden chunk ids, and under every config
-        a rank (or ``None``) for exactly those chunks.
-    """
+    """Say what keeps one ``per_query`` entry from importing, to follow ``"question {i} "``."""
     if not isinstance(entry, Mapping):
         return "is not an object"
     if not isinstance(entry.get("query"), str):
@@ -481,16 +407,7 @@ def _question_problem(entry: Any, configs: Mapping[str, Any]) -> str | None:
 
 
 def _example_metadata(position: int, entry: Mapping[str, Any]) -> dict[str, Any]:
-    """One example's metadata: where its question sits, and a cookbook's labels.
-
-    Args:
-        position: The question's position in ``per_query``.
-        entry: The question's ``per_query`` entry.
-
-    Returns:
-        ``{"i": position}``, plus ``golden_labels`` (the dataset's own names
-        for the golden chunks) when the run saved them.
-    """
+    """One example's metadata: where its question sits, and a cookbook's labels."""
     metadata: dict[str, Any] = {"i": position}
     labels = entry.get("golden_labels")
     if isinstance(labels, list):
@@ -506,15 +423,8 @@ def _address_problem(base_url: str) -> str | None:
     httpx builds a client for any other, but one with another scheme or
     none (``localhost:6006`` reads as the scheme ``localhost``), or with no
     host, then fails its first request as a transport error, which would
-    read as a Phoenix that is down.
-
-    Args:
-        base_url: The address to check.
-
-    Returns:
-        The problem, worded to sit in parentheses after the address: httpx's
-        own reason for one it can't parse, else what the address lacks.
-        ``None`` for an ``http://`` or ``https://`` address with a host.
+    read as a Phoenix that is down. The problem is worded to sit in
+    parentheses after the address.
     """
     try:
         url = httpx.URL(base_url)
@@ -534,19 +444,8 @@ def _existing_datasets(client: Any, name: str, base_url: str) -> list[str]:
     Phoenix, one that wants a login (a 401 or a 403), or an address that is
     not its API is told apart from a later failure. Such an address answers
     the listing with a 404 or a redirect (which the client doesn't follow),
-    or, at one of Phoenix's pages, with its app's HTML.
-
-    Args:
-        client: The Phoenix client.
-        name: The run's name.
-        base_url: Phoenix's address, for the messages.
-
-    Returns:
-        The matching datasets' ids (Phoenix keeps names unique: at most one).
-
-    Raises:
-        PhoenixImportError: If Phoenix can't be reached, or refuses or fails
-            the request, or ``base_url`` doesn't answer as its API.
+    or, at one of Phoenix's pages, with its app's HTML. Phoenix keeps names
+    unique, so at most one id comes back.
     """
     try:
         datasets = client.datasets.list()
@@ -583,12 +482,7 @@ def _existing_datasets(client: Any, name: str, base_url: str) -> list[str]:
 
 
 def _delete_experiments(client: Any, dataset_id: str) -> None:
-    """Delete a dataset's experiments, each with the project holding its traces.
-
-    Args:
-        client: The Phoenix client.
-        dataset_id: The dataset's id.
-    """
+    """Delete a dataset's experiments, each with the project holding its traces."""
     experiments = client.experiments.list(dataset_id=dataset_id)
     for experiment in experiments:
         client.experiments.delete(experiment_id=experiment["id"], delete_project=True)
@@ -606,17 +500,8 @@ def _shortfall(client: Any, experiment_id: str, examples: int, scores: int) -> s
     stored), because what ``run_experiment`` returns can't show every lost
     score: one Phoenix refused (an HTTP error on its
     ``POST v1/experiment_evaluations``) is logged and returned like a
-    stored one, with no error and a placeholder ``DRY_RUN_…`` id.
-
-    Args:
-        client: The Phoenix client.
-        experiment_id: The experiment's id, as ``run_experiment`` returned it.
-        examples: How many examples the dataset holds.
-        scores: How many evaluators scored each run.
-
-    Returns:
-        What is missing, worded to follow the config key; ``None`` when
-        Phoenix holds every question's run and every score.
+    stored one, with no error and a placeholder ``DRY_RUN_…`` id. What is
+    missing is worded to follow the config key.
     """
     stored = client.experiments.get_experiment(experiment_id=experiment_id)
     runs = sum(1 for run in stored["task_runs"] if not run.get("error"))
@@ -631,13 +516,8 @@ def _shortfall(client: Any, experiment_id: str, examples: int, scores: int) -> s
 def _lookup(ranks: Sequence[Ranks]) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
     """Build an experiment's task: a lookup into one config's saved ranks.
 
-    Args:
-        ranks: Each question's saved ranks under the config, in ``per_query``
-            order.
-
-    Returns:
-        The task. Phoenix binds its ``metadata`` parameter to the example's
-        metadata, whose ``i`` names the question.
+    Phoenix binds the task's ``metadata`` parameter to the example's
+    metadata, whose ``i`` names the question.
     """
 
     def lookup_ranks(metadata: Mapping[str, Any]) -> dict[str, Any]:
@@ -648,29 +528,15 @@ def _lookup(ranks: Sequence[Ranks]) -> Callable[[Mapping[str, Any]], dict[str, A
 
 
 def _evaluators(k_values: Sequence[int]) -> dict[str, Callable[[Mapping[str, Any]], float]]:
-    """Build an experiment's evaluators: recall@k, then pass@k, at each k.
-
-    Args:
-        k_values: The run's own k values.
-
-    Returns:
-        One evaluator per score, keyed by the name Phoenix shows it under
-        (``recall@20``).
-    """
+    """Build an experiment's evaluators: recall@k, then pass@k, at each k, keyed ``recall@20``."""
     names = [f"{metric}@{k}" for metric in ("recall", "pass") for k in k_values]
     return {name: _evaluator(name, k_values) for name in names}
 
 
 def _evaluator(name: str, k_values: Sequence[int]) -> Callable[[Mapping[str, Any]], float]:
-    """Build the evaluator for one score.
+    """Build the evaluator for one ``question_scores`` key.
 
-    Args:
-        name: The score (``recall@20``), a key of ``question_scores``.
-        k_values: The run's own k values.
-
-    Returns:
-        The evaluator. Phoenix binds its ``output`` parameter to the task's
-        output.
+    Phoenix binds the evaluator's ``output`` parameter to the task's output.
     """
 
     def evaluate(output: Mapping[str, Any]) -> float:
@@ -681,24 +547,10 @@ def _evaluator(name: str, k_values: Sequence[int]) -> Callable[[Mapping[str, Any
 
 
 def _in_the_six(config: Any) -> bool:
-    """Whether a config is one of Anthropic's six Contextual Retrieval strategies.
-
-    Args:
-        config: One of a run's configs.
-
-    Returns:
-        ``True`` when its ``six`` flag is ``True``.
-    """
+    """Whether a config is one of Anthropic's six Contextual Retrieval strategies."""
     return isinstance(config, Mapping) and config.get("six") is True
 
 
 def _is_rank(value: Any) -> bool:
-    """Whether a value is a positive integer (a rank, or a k), booleans excluded.
-
-    Args:
-        value: A field read from a run document.
-
-    Returns:
-        ``True`` for a positive ``int`` that is not a ``bool``.
-    """
+    """Whether a value is a positive integer (a rank, or a k), booleans excluded."""
     return isinstance(value, int) and not isinstance(value, bool) and value > 0

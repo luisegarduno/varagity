@@ -1,18 +1,17 @@
-"""Synthetic iMessage fixture corpus for the graph eval (spec_graphrag §12).
+"""Synthetic iMessage fixture corpus for the graph eval.
 
 Writes a **real** ``chat.db`` — the schema subset
 ``varagity.graph.sources.imessage`` reads — so the bake-off and the
 permanent regression harness parse the fixture through the product code path
 (``find_message_source`` → ``batch_for_path``), never a test shortcut.
 
-Two profiles (plan decision #11):
+Two profiles:
 
 - ``smoke`` — the hand-scripted conversations only (~226 messages, 10 threads,
   5 named participants + the owner). Adapter development, harness unit tests,
   the incremental-reindex check.
 - ``full`` — the same scripted messages **verbatim**, plus deterministic
-  filler up to > 10,000 messages spanning a decade (the §12 Q2 bake-off
-  corpus).
+  filler up to > 10,000 messages spanning a decade (the bake-off corpus).
 
 Golden QA (``data/eval/graph_golden_qa.jsonl``) is authored strictly against
 scripted messages, which are byte-identical in both profiles, so a golden
@@ -22,9 +21,9 @@ asserted at generation time) — that is what keeps the corpus discriminative
 at 10⁴ scale rather than merely large.
 
 The scripted content is synthetic: invented people, invented events, no real
-data (spec_graphrag §6). The one exception is the ``attributedBody`` blob
-reused from the Phase-1 decode fixture (innocuous, owner-reviewed), so that
-the NULL-``text`` decode path runs inside the eval too.
+data. The one exception is the ``attributedBody`` blob reused from the
+iMessage parser's decode fixture (innocuous, owner-reviewed), so that the
+NULL-``text`` decode path runs inside the eval too.
 """
 
 import json
@@ -46,7 +45,7 @@ SCRIPT_PATH = Path("tests/fixtures/graph/scripted_messages.json")
 ATTRIBUTED_BODY_PATH = Path("tests/fixtures/graph/attributed_body_sample.bin")
 GRAPH_GOLDEN_PATH = Path("data/eval/graph_golden_qa.jsonl")
 
-# What ATTRIBUTED_BODY_PATH decodes to (pinned by the Phase-1 decode tests).
+# What ATTRIBUTED_BODY_PATH decodes to (pinned by test_graph_sources.py).
 # A scripted message flagged ``attributed`` is written with a NULL ``text``
 # column, so its scripted text must be exactly what the blob carries.
 ATTRIBUTED_BODY_TEXT = "You gonna be home tonight"
@@ -69,7 +68,7 @@ _TAPBACK_ADD_BASE = 2000
 # Apple's reference date and the era boundary: ``message.date`` is in seconds
 # before macOS 10.13/iOS 11 and nanoseconds after, and the fixture writes
 # each row in its era's units so the parser's per-row magnitude detection is
-# exercised by real mixed data (spec_graphrag §10.1).
+# exercised by real mixed data.
 _APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=UTC)
 _ERA_BOUNDARY = datetime(2017, 1, 1, tzinfo=UTC)
 _NANOS_PER_SECOND = 1_000_000_000
@@ -94,8 +93,8 @@ CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
 """
 
 # Minimum **parsed** message count per profile (tapback rows are reactions,
-# not messages, so they don't count). ``full`` clears the spec's 10⁴ bar;
-# ``smoke`` adds no filler at all.
+# not messages, so they don't count). ``full`` clears 10⁴, the scale the
+# bake-off was judged at; ``smoke`` adds no filler at all.
 PROFILE_TARGETS: dict[str, int] = {"smoke": 0, "full": 10_001}
 
 # Every golden entity/fact term. Filler may not contain any of them (as a
@@ -116,7 +115,7 @@ FILLER_BLOCKLIST: tuple[str, ...] = (
     "mendez",
     "ruiz",
     "vasquez",
-    # Q1/Q2 hardware opinions
+    # hardware opinions
     "keyboard",
     "trackpad",
     "mouse",
@@ -324,8 +323,8 @@ _FILLER_SLOTS: dict[str, tuple[str, ...]] = {
     "relative": ("your mother", "the kids", "your sister", "the neighbors"),
 }
 
-# Filler shape: ~40 threads of day-bursts (the day boundaries Phase 3's
-# transcript renderer splits on), 3–12 messages per burst.
+# Filler shape: ~40 threads of day-bursts (the day boundaries the transcript
+# renderer splits on), 3–12 messages per burst.
 _FILLER_THREAD_COUNT = 40
 _FILLER_PARTICIPANTS_PER_THREAD = (2, 5)
 _FILLER_BURST_SIZE = (3, 12)
@@ -342,22 +341,14 @@ class FixtureManifest(BaseModel):
     ``handle_names`` and ``owner_label`` before parsing.
 
     Attributes:
-        profile: The profile built (``smoke`` | ``full``).
         seed: The filler RNG seed (irrelevant for ``smoke``, recorded anyway).
         message_count: Parsed messages written (scripted + filler); tapback
             rows are reactions, not messages, and are excluded.
-        scripted_count: Messages from the hand-authored script.
-        filler_count: Generated filler messages (0 for ``smoke``).
         tapback_count: Reaction rows written (they fold onto their targets).
-        thread_counts: Message count per thread guid.
         guids: Every message guid written, in write order — the set the
             golden QA's ``required_guids`` is validated against.
-        first_timestamp: Earliest message time (aware UTC).
-        last_timestamp: Latest message time (aware UTC).
         owner_label: Display name the script was authored with for
             ``is_from_me`` messages.
-        handle_names: ``handle`` → display name for every participant
-            (scripted and filler).
     """
 
     profile: str
@@ -375,20 +366,12 @@ class FixtureManifest(BaseModel):
 
 
 class _Row(BaseModel):
-    """One ``message`` row queued for the writer (internal bookkeeping).
+    """One ``message`` row queued for the writer.
 
     Attributes:
-        guid: The message guid (``fx-…`` scripted, ``fill-…`` filler, and
-            ``…-tb<n>`` for reaction rows).
-        chat_rowid: ROWID of the chat this row is joined to.
-        text: The ``text`` column (``None`` for attributedBody-only and
-            reaction rows).
-        blob: The ``attributedBody`` column, when the row carries one.
-        when: Send time (aware UTC) — converted to the era's units on write.
-        is_from_me: Whether the owner sent it.
-        handle_rowid: ROWID in ``handle`` for a non-owner sender.
-        assoc_type: ``associated_message_type`` (0 for a normal message).
-        assoc_guid: ``associated_message_guid`` (reaction rows only).
+        guid: ``fx-…`` scripted, ``fill-…`` filler, and ``…-tb<n>`` for
+            reaction rows.
+        when: Send time (aware UTC), converted to the era's units on write.
     """
 
     guid: str
@@ -409,12 +392,6 @@ def apple_date(when: datetime) -> int:
     10.13/iOS 11 format) and later rows in nanoseconds, so a single fixture
     database contains both eras exactly as a decade-spanning real export
     does.
-
-    Args:
-        when: The send time (aware UTC).
-
-    Returns:
-        The raw ``message.date`` integer.
     """
     seconds = int((when - _APPLE_EPOCH).total_seconds())
     return seconds if when < _ERA_BOUNDARY else seconds * _NANOS_PER_SECOND
@@ -429,8 +406,7 @@ def assert_filler_clean(text: str, *, context: str) -> None:
     case-insensitive — "warm" is not "arm".
 
     Args:
-        text: The generated filler string (message, name, or thread label).
-        context: Where it came from, for the error message.
+        context: Where ``text`` came from, for the error message.
 
     Raises:
         ValueError: If ``text`` contains a ``FILLER_BLOCKLIST`` term.
@@ -445,12 +421,6 @@ def assert_filler_clean(text: str, *, context: str) -> None:
 
 def _load_script(path: Path) -> dict[str, Any]:
     """Read and sanity-check the hand-authored conversation script.
-
-    Args:
-        path: The ``scripted_messages.json`` file.
-
-    Returns:
-        The parsed script (participants, threads, messages).
 
     Raises:
         FileNotFoundError: If ``path`` does not exist.
@@ -496,17 +466,10 @@ def _scripted_rows(
     chat_rowids: dict[str, int],
     blob: bytes,
 ) -> tuple[list[_Row], list[_Row]]:
-    """Turn the script's messages into message rows and reaction rows.
+    """Turn the script's messages into ``(messages, reactions)`` rows, in script order.
 
-    Args:
-        script: The loaded script.
-        handle_rowids: Participant key → ``handle`` ROWID.
-        chat_rowids: Thread key → ``chat`` ROWID.
-        blob: The captured ``attributedBody`` bytes, for ``attributed``
-            messages (written with a NULL ``text``, as newer OSes do).
-
-    Returns:
-        The ``(messages, reactions)`` row pair, in script order.
+    An ``attributed`` message gets ``blob`` and a NULL ``text``, as newer OSes
+    write it.
     """
     messages: list[_Row] = []
     reactions: list[_Row] = []
@@ -551,13 +514,7 @@ def _scripted_rows(
 def _filler_people(rng: random.Random) -> list[tuple[str, str]]:
     """Invent the filler cast as ``(handle, display name)`` pairs.
 
-    Args:
-        rng: The seeded RNG (consumed in a fixed order, so the cast is
-            reproducible).
-
-    Returns:
-        One pair per filler participant; handles never collide with the
-        scripted cast's (different area code).
+    Handles never collide with the scripted cast's (different area code).
 
     Raises:
         ValueError: If a generated name hits ``FILLER_BLOCKLIST``.
@@ -574,12 +531,6 @@ def _filler_people(rng: random.Random) -> list[tuple[str, str]]:
 
 def _filler_line(rng: random.Random) -> str:
     """Compose one banal filler message from the template vocabulary.
-
-    Args:
-        rng: The seeded RNG.
-
-    Returns:
-        The rendered line.
 
     Raises:
         ValueError: If the rendered line hits ``FILLER_BLOCKLIST``.
@@ -602,17 +553,8 @@ def _filler_rows(
 
     Each pass picks a random day per thread and lays a short burst of
     messages minutes apart on it — conversation-shaped noise, so the
-    transcript renderer's day splitting has real boundaries to find.
-
-    Args:
-        count: How many filler messages to generate.
-        rng: The seeded RNG.
-        handle_rowids: Participant handle → ``handle`` ROWID.
-        filler_chats: One ``(chat ROWID, participant handles)`` per filler
-            thread.
-
-    Returns:
-        The generated rows (unsorted; the parser orders by timestamp).
+    transcript renderer's day splitting has real boundaries to find. The
+    rows come back unsorted; the parser orders by timestamp.
     """
     start, end = _FILLER_WINDOW
     span_days = (end - start).days
@@ -651,15 +593,9 @@ def _write_db(
     chat_handles: list[tuple[int, int]],
     rows: list[_Row],
 ) -> None:
-    """Write the fixture database (overwriting any previous build).
+    """Write the fixture database, overwriting any previous build.
 
-    Args:
-        dest: Destination ``.db`` path (parents are created).
-        handles: ``(ROWID, handle)`` pairs.
-        chats: ``(ROWID, guid, display_name)`` triples.
-        chat_handles: ``(chat ROWID, handle ROWID)`` membership pairs.
-        rows: Every message row (messages and reactions), in write order —
-            the list index becomes the ``message`` ROWID.
+    Each row's position in ``rows`` becomes its ``message`` ROWID.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.unlink(missing_ok=True)
@@ -716,18 +652,9 @@ def build_fixture_chat_db(
     bytes — SQLite's page layout is not the contract.
 
     Args:
-        dest: Destination ``.db`` path; any previous build is replaced.
-        profile: ``smoke`` (scripted only) or ``full`` (scripted + filler to
-            > 10,000 messages).
         seed: RNG seed for the filler (same seed ⇒ same parsed content).
         message_target: Overrides the profile's minimum parsed-message count
             — the knob unit tests use to exercise ``full`` cheaply.
-        script_path: The hand-authored conversation script.
-        blob_path: The captured ``attributedBody`` blob for NULL-``text``
-            rows.
-
-    Returns:
-        The ``FixtureManifest`` describing the build.
 
     Raises:
         FileNotFoundError: If the script or blob fixture is missing.

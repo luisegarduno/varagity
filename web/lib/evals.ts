@@ -176,8 +176,6 @@ export function runOptionLabel(run: EvalRun): string {
   return parts.join(" · ");
 }
 
-// ── A run's file, read the way the CLI reads it ───────────────────────────
-
 /**
  * A saved run's document: its file as written (`EvalRunResponse.document`).
  *
@@ -263,10 +261,7 @@ export interface RunTable {
   rows: RunRow[];
   /** The lines printed under the table, in order. */
   notes: string[];
-  /**
-   * Drawn closed under its title, to open on demand: the chunker sweep, as
-   * in the mockup's state 5.
-   */
+  /** Drawn closed under its title, to open on demand: the chunker sweep. */
   collapsed?: boolean;
 }
 
@@ -612,8 +607,6 @@ function fieldsTable(doc: RunDocument): RunTable {
   };
 }
 
-// ── What the CLI prints after a configs table ─────────────────────────────
-
 /**
  * The rerank document cap a run measured under, named in the unit it
  * counted (the CLI's `_rerank_cap`): `768-token cap`; `768-character cap`
@@ -783,8 +776,6 @@ function scoredTables(doc: RunDocument): RunTable[] | null {
     ...after.tables,
   ];
 }
-
-// ── Chat, OCR and graph runs ──────────────────────────────────────────────
 
 /** A chat run's first two slices of turns, by their summary keys, as the CLI labels them. */
 const CHAT_SLICES = [
@@ -1200,8 +1191,6 @@ function graphNotes(doc: RunDocument, engines: Block[]): string[] {
   return notes;
 }
 
-// ── Which tables a run opens as ───────────────────────────────────────────
-
 /**
  * The kinds scored per config, which open as the configs table: matrix and
  * cookbook runs, the kinds the page charts (the API's `CHART_KINDS`).
@@ -1268,8 +1257,6 @@ export function tableSections(rows: RunRow[]): RunRow[][] {
   return sections;
 }
 
-// ── What only a run's file knows about it ─────────────────────────────────
-
 /** A model's name without its owner: `BAAI/bge-reranker-v2-m3` → `bge-reranker-v2-m3`. */
 function modelName(model: string): string {
   const name = model.slice(model.lastIndexOf("/") + 1);
@@ -1291,8 +1278,6 @@ export function docBadges(doc: RunDocument): string[] {
   }
   return badges;
 }
-
-// ── The failed-retrievals chart ───────────────────────────────────────────
 
 /** An aside the page shows in place of something: a bold lead, then the rest. */
 export interface Notice {
@@ -1849,8 +1834,6 @@ function shownTables(doc: RunDocument): string {
     ? "Showing this run's top-level fields."
     : "Showing the tables the CLI prints for this kind.";
 }
-
-// ── Two runs, compared ────────────────────────────────────────────────────
 
 /**
  * The runs `run` can be compared with: the other charted runs of its kind

@@ -1,4 +1,4 @@
-"""OCR engine benchmark: EasyOCR vs Tesseract (plan decision #10, spec §16).
+"""OCR engine benchmark: EasyOCR vs Tesseract.
 
 EasyOCR shipped as a *provisional* fallback engine behind the
 pluggable ``OCR_ENGINE`` factory; this benchmark supplies the data that
@@ -21,9 +21,9 @@ engine:
   queries. The non-scanned corpus documents ride along as distractors —
   without them every query would trivially retrieve the whole index.
   OCR noise hits BM25 keyword matching hardest, so all three retrieval
-  methods are reported. Directional on a tiny corpus, per the plan; a
-  golden ref an engine's chunk boundaries can't resolve is counted as a
-  guaranteed miss and reported.
+  methods are reported. Directional on a tiny corpus; a golden ref an
+  engine's chunk boundaries can't resolve is counted as a guaranteed miss
+  and reported.
 
 ``jiwer`` lives in the ``eval`` dependency group; its import is deferred
 to call time like the group's other members.
@@ -84,26 +84,13 @@ def normalize_ocr_text(text: str) -> str:
     markup — ``#`` headings, table pipes — so the comparison measures
     recovered *text*, not export formatting), and collapses whitespace.
     Applied identically to ground truth and hypothesis.
-
-    Args:
-        text: Raw ground-truth or extracted text.
-
-    Returns:
-        The normalized text.
     """
     cleaned = text.lower().translate(str.maketrans("", "", string.punctuation))
     return " ".join(cleaned.split())
 
 
 def character_error_rate(truth: str, hypothesis: str) -> float:
-    """CER between normalized ground truth and OCR output.
-
-    Args:
-        truth: Ground-truth text (non-empty after normalization).
-        hypothesis: The engine's extracted text.
-
-    Returns:
-        The character error rate (0.0 = perfect; can exceed 1.0).
+    """CER between normalized ground truth and OCR output: 0.0 is perfect, and it can exceed 1.0.
 
     Raises:
         ValueError: If the normalized ground truth is empty.
@@ -117,14 +104,7 @@ def character_error_rate(truth: str, hypothesis: str) -> float:
 
 
 def word_error_rate(truth: str, hypothesis: str) -> float:
-    """WER between normalized ground truth and OCR output.
-
-    Args:
-        truth: Ground-truth text (non-empty after normalization).
-        hypothesis: The engine's extracted text.
-
-    Returns:
-        The word error rate (0.0 = perfect; can exceed 1.0).
+    """WER between normalized ground truth and OCR output: 0.0 is perfect, and it can exceed 1.0.
 
     Raises:
         ValueError: If the normalized ground truth is empty.
@@ -138,14 +118,7 @@ def word_error_rate(truth: str, hypothesis: str) -> float:
 
 
 def _scanned_entries(entries: Sequence[ResolvedGoldenEntry]) -> list[ResolvedGoldenEntry]:
-    """Filter the golden entries whose relevant chunks are all OCR-fixture ones.
-
-    Args:
-        entries: The full resolved golden set.
-
-    Returns:
-        The scanned-document queries (the retrieval-impact denominator).
-    """
+    """Keep the scanned-document queries, the retrieval-impact denominator."""
     return [
         entry
         for entry in entries
@@ -159,14 +132,6 @@ def _measure_intrinsic(engine: str, corpus_root: Path, verbose: int) -> dict[str
     One untimed warm-up conversion loads the engine's models (and Docling's
     layout models) so the timed passes measure conversion, not first-run
     downloads/initialization.
-
-    Args:
-        engine: The ``OCR_ENGINE`` registry name.
-        corpus_root: Directory holding the OCR fixtures.
-        verbose: Validated console verbosity.
-
-    Returns:
-        Per-fixture and overall CER/WER plus pages/sec.
     """
     parser = get_parser("pdf")
     fixtures = sorted(OCR_FIXTURE_PAGES)
@@ -228,25 +193,10 @@ def run_ocr_benchmark(
     ingest: IngestCallable = ingest_corpus,
     verbose: int | None = None,
 ) -> dict[str, Any]:
-    """Benchmark the OCR engines and persist the results (spec §16).
-
-    Args:
-        corpus_root: The eval corpus holding the OCR fixtures.
-        golden_path: The golden dataset file (its scanned-document queries
-            drive the retrieval-impact measurement).
-        results_dir: Directory for the timestamped results JSON.
-        ingest: Ingest callable (``ingest_corpus``, or the Prefect
-            ``ingest_flow`` when invoked through the eval flow).
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The results document (also written to ``results_dir``), with a
-        ``"results_path"`` key naming the file.
+    """Benchmark the OCR engines and persist the results.
 
     Raises:
-        ValueError: If ``verbose`` is invalid or no scanned-document golden
-            queries exist.
+        ValueError: If no scanned-document golden queries exist.
         FileNotFoundError: If a fixture, ground-truth file, or the golden
             set is missing.
         RuntimeError: If an engine's ingest reports failed files (a partial

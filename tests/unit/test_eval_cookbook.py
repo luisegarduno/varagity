@@ -63,8 +63,6 @@ from varagity.models.rerank import RerankResult
 from varagity.stores.bm25_store import BM25Hit
 from varagity.stores.records import ChunkRecord, RetrievedChunk, content_hash, derive_doc_id
 
-# ── a small dataset in the cookbook's shape ──────────────────────────────
-
 UUID_A, UUID_B, UUID_C = "a" * 64, "b" * 64, "c" * 64
 
 HEADER = "// Licensed under the Apache License, Version 2.0.\n"
@@ -131,9 +129,6 @@ def write_golden(directory: Path, *rows: dict[str, Any] | str) -> Path:
 @pytest.fixture
 def corpus(tmp_path: Path) -> CookbookCorpus:
     return load_cookbook_corpus(write_corpus(tmp_path, three_documents()))
-
-
-# ── the corpus loader ────────────────────────────────────────────────────
 
 
 def _first_document(change: Callable[[dict[str, Any]], Any]) -> list[Any]:
@@ -247,8 +242,6 @@ class TestLoadCookbookCorpus:
         with pytest.raises(FileNotFoundError):
             load_cookbook_corpus(tmp_path / CORPUS_FILE)
 
-
-# ── the answer key ───────────────────────────────────────────────────────
 
 OUT_OF_SHAPE_ROWS: dict[str, dict[str, Any]] = {
     "no query": {"golden_chunk_uuids": [[UUID_A, 0]]},
@@ -423,8 +416,6 @@ class TestAmbiguousGolden:
         assert ambiguous_golden(load_cookbook_golden(path, corpus), corpus) == []
 
 
-# ── the vendored dataset ─────────────────────────────────────────────────
-
 # sha256 of the two files at anthropics/claude-cookbooks@ed9b068 (the folder's
 # README lists them beside the git blob ids).
 CORPUS_SHA256 = "70dbed1cb8a90a107b23742b1537051346860f841ec8b03734c1298fa4a34d46"
@@ -527,9 +518,6 @@ class TestShippedDataset:
             assert [chunk["chunk_id"] for chunk in raw_doc["chunks"]] == [
                 f"{document.label}_chunk_{chunk.index}" for chunk in document.chunks
             ], document.label
-
-
-# ── the pre-chunked ingest ───────────────────────────────────────────────
 
 
 def _retrieved(record: ChunkRecord, score: float) -> RetrievedChunk:
@@ -891,8 +879,6 @@ class TestIngestPrechunked:
             fakes.ingest(corpus)
         assert fakes.store.documents == {}
 
-
-# ── the blurb fill ───────────────────────────────────────────────────────
 
 BASE_MODEL = "test-llm.gguf"
 
@@ -1519,9 +1505,6 @@ class TestCheckServedModel:
             check_served(["/models/any.gguf"], "")
 
 
-# ── the rerank reports ───────────────────────────────────────────────────
-
-
 @pytest.mark.usefixtures("word_tokenizer")
 class TestCountRerankDocsOverCap:
     """Counted in words: one token each under ``word_tokenizer``.
@@ -1645,8 +1628,6 @@ class TestCompareRerankInputs:
             assert row in NO_LLM_PER_QUERY
             assert contextual.key in row.indexes
 
-
-# ── run_cookbook_eval, over fakes ────────────────────────────────────────
 
 # (the question, its golden pairs)
 QUESTIONS: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (

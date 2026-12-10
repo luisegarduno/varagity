@@ -1,4 +1,4 @@
-"""Terminal application (spec §13).
+"""Terminal application.
 
 ``main.py`` at the repo root delegates to ``varagity.cli.app.run``.
 """

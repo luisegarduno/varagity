@@ -1,4 +1,4 @@
-"""Unit tests for the multi-turn chat-engine eval (spec_v3 §4.9)."""
+"""Unit tests for the multi-turn chat-engine eval."""
 
 import json
 from collections.abc import Callable, Iterator, Sequence
@@ -454,8 +454,6 @@ class TestChatEvalConfig:
         """recall@20 over a ~16-chunk store is 1.0 and discriminates nothing."""
         assert max(CHAT_K_VALUES) <= 5
 
-
-# ── run_chat_eval, over fakes ────────────────────────────────────────────
 
 # The one file VALID_FIXTURE cites, as two chunks: the first turn's fact in
 # the first, the follow-up's in the second.

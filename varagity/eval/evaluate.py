@@ -1,4 +1,4 @@
-"""Retrieval evaluation: recall@k / pass@k over the strategy table (spec §16).
+"""Retrieval evaluation: recall@k / pass@k over the strategy table.
 
 Quantifies the retrieval-quality ladder on the golden set over
 ``tests/fixtures/corpus``. What is measured is declared once, in
@@ -6,11 +6,11 @@ Quantifies the retrieval-quality ladder on the golden set over
 index it lists — the non-contextual one (chunks as they are) and the
 contextual one (each chunk with its LLM blurb) — as the config
 ``{strategy}_{index}``. The ladder climbs from ``semantic_noncontextual``,
-the vanilla-RAG v1 baseline, through contextual embeddings
+the vanilla-RAG baseline, through contextual embeddings
 (``semantic_contextual``, ≈35% tier) and rank fusion
 (``hybrid_contextual``, ≈49% tier, the default) to cross-encoder
-re-ranking (``hybrid_rerank_contextual``, ≈67% tier, spec_v2 §5.5); the
-table's other rows are measured beside it.
+re-ranking (``hybrid_rerank_contextual``, ≈67% tier); the table's other
+rows are measured beside it.
 
 ``measure_strategies`` is the loop that runs the table: for each index
 in turn it ingests, then measures every row that lists that index. Every
@@ -22,31 +22,30 @@ time of the one ``measure_retriever`` call that covers all of a
 config's questions: a rerank row's time includes its base retrieval, and a
 HyDE row's includes its passage generations.
 
-The **chunker sweep** (spec_v2 §7.4) follows the matrix: every
-registered chunking strategy gets its own contextual ingest over the same
-ephemeral stores and is measured across ``SWEEP_RETRIEVAL_CONFIGS`` —
-the table's contextual rows that call no LLM per question.
-Because the golden set's ``chunk_index`` refs are authored against the
-pinned default boundaries, the sweep re-resolves each ref **by content**:
-a ref's ``fact`` snippet is located in the strategy-true chunks
-(``resolve_golden_by_fact``), and a ref counts as retrieved when *any*
-chunk containing its fact is in the top-k — index-anchored scoring under
-foreign boundaries would measure nothing but the boundary mismatch.
+The **chunker sweep** follows the matrix: every registered chunking
+strategy gets its own contextual ingest over the same ephemeral stores and
+is measured across ``SWEEP_RETRIEVAL_CONFIGS`` — the table's contextual
+rows that call no LLM per question. Because the golden set's
+``chunk_index`` refs are authored against the pinned default boundaries,
+the sweep re-resolves each ref **by content**: a ref's ``fact`` snippet is
+located in the strategy-true chunks (``resolve_golden_by_fact``), and a
+ref counts as retrieved when *any* chunk containing its fact is in the
+top-k — index-anchored scoring under foreign boundaries would measure
+nothing but the boundary mismatch.
 
-Measurement runs against **ephemeral testcontainers stores** (plan decision
-#4) so the live corpus is never touched, while embeddings, the
-contextualizing LLM, and the reranker are the real GPU services from the
-running compose stack (they are stateless). One pair of stores holds one
-index at a time, so the two indexes are two ingests: the non-contextual
-one (``CONTEXTUALIZE=false``) first, then the contextual one
-(``CONTEXTUALIZE=true``, a ``reingest`` over the same stores), which
-doubles as the sweep's ``recursive_character`` row. Each remaining
-chunking strategy adds one reingest. After every ingest, the chat eval's
-included, the Postgres tables are analyzed before anything reads them, so
-vector search is exact (see ``measure_strategies``). The HyDE rows
-additionally pay one live-LLM passage generation per query each
-(independent generations — sampling noise between ``hyde`` and
-``hyde_rerank`` is part of what the pairing comparison measures).
+Measurement runs against **ephemeral testcontainers stores** so the live
+corpus is never touched, while embeddings, the contextualizing LLM, and the
+reranker are the real GPU services from the running compose stack (they are
+stateless). One pair of stores holds one index at a time, so the two indexes
+are two ingests: the non-contextual one (``CONTEXTUALIZE=false``) first,
+then the contextual one (``CONTEXTUALIZE=true``, a ``reingest`` over the
+same stores), which doubles as the sweep's ``recursive_character`` row. Each
+remaining chunking strategy adds one reingest. After every ingest, the chat
+eval's included, the Postgres tables are analyzed before anything reads
+them, so vector search is exact (see ``measure_strategies``). The HyDE rows
+additionally pay one live-LLM passage generation per query each (independent
+generations — sampling noise between ``hyde`` and ``hyde_rerank`` is part of
+what the pairing comparison measures).
 
 Metric semantics: ``recall_at_k`` is the Anthropic cookbook's
 evaluation number (there called *Pass@n*) — the per-query fraction of
@@ -69,18 +68,17 @@ the question) are among the pins, and what they count in can still change
 partway through a run (the reranker's tokenizer may load late), so every
 run over the rerank rows records how its caps ran (``RerankCapWatch``).
 
-The **chat-engine eval** (spec_v3 §4.9) is the multi-turn
-counterpart: every registered chat engine runs the hand-authored
-conversation fixtures (``tests/fixtures/conversations/``), and each turn's
-retrieval is scored fact-anchored exactly like the sweep — the engine's
-``search_query`` (the condensed rewrite, under ``condense_context``)
-drives retrieval, and a turn's ref is satisfied when any fact-carrying
-chunk lands in the top-k. Assistant replies are scripted in the fixtures,
-so both engines see byte-identical history: the comparison isolates the
-engine, never its answers. Depths are ``CHAT_K_VALUES``, shallower
-than the matrix's: the eval corpus ingests ~16 chunks, so recall@20 is
-1.0 by definition and k=5 is the production context cut
-(``RERANK_TOP_N``).
+The **chat-engine eval** is the multi-turn counterpart: every registered
+chat engine runs the hand-authored conversation fixtures
+(``tests/fixtures/conversations/``), and each turn's retrieval is scored
+fact-anchored exactly like the sweep — the engine's ``search_query`` (the
+condensed rewrite, under ``condense_context``) drives retrieval, and a
+turn's ref is satisfied when any fact-carrying chunk lands in the top-k.
+Assistant replies are scripted in the fixtures, so both engines see
+byte-identical history: the comparison isolates the engine, never its
+answers. Depths are ``CHAT_K_VALUES``, shallower than the matrix's: the eval
+corpus ingests ~16 chunks, so recall@20 is 1.0 by definition and k=5 is the
+production context cut (``RERANK_TOP_N``).
 """
 
 import json
@@ -134,13 +132,12 @@ from varagity.stores.vector_store import ContextualVectorDB
 
 logger = logging.getLogger(__name__)
 
-# Retrieval depths reported by every evaluation (spec §16).
 K_VALUES: tuple[int, ...] = (5, 10, 20)
 
-# Chat-eval retrieval depths (spec_v3 §4.9). Deliberately shallower than
-# K_VALUES: the pinned eval-corpus ingest yields ~16 chunks, so recall@20
-# retrieves the whole store and discriminates nothing, while k=5 is the
-# production context cut (RERANK_TOP_N=5 — what the answer actually sees).
+# Deliberately shallower than K_VALUES: the pinned eval-corpus ingest
+# yields ~16 chunks, so recall@20 retrieves the whole store and
+# discriminates nothing, while k=5 is the production context cut
+# (RERANK_TOP_N=5 — what the answer actually sees).
 CHAT_K_VALUES: tuple[int, ...] = (1, 3, 5)
 
 # Defaults for the repo-root-relative eval inputs/outputs (run from the
@@ -151,20 +148,19 @@ CONVERSATIONS_DIR = Path("tests/fixtures/conversations")
 RESULTS_DIR = Path("data/eval/results")
 
 # The pipeline settings every eval run pins (see the module docstring).
-# CONTEXTUALIZE is deliberately absent — it is the variable under test —
-# as are the model endpoints, which name the live GPU services. The rerank
-# pins (spec_v2 §5.5) hold RERANK_TOP_N at max(K_VALUES) so the rerank
-# rows fill the deepest reported cut, and TOP_K alongside it so the
-# combination stays valid whatever RETRIEVAL_METHOD the host env selects.
-# RERANK_MAX_DOC_TOKENS and RERANK_MAX_QUERY_TOKENS hold the rerank length
-# caps at their shipped defaults: the runbook's advice after a reranker OOM
-# is to lower them, and a host env lowered that way would otherwise silently
-# change what the reranker judges (chunks cut short, blurbs dropped,
-# questions cut) with nothing in the results to show it. The results record
-# both caps, and what they counted in (RerankCapWatch). The HyDE pins are
-# the PINNED_CHAT_SETTINGS lesson over again: a host env with
-# HYDE_ENABLED=false would silently measure the HyDE rows as plain
-# hybrid(+rerank).
+# CONTEXTUALIZE is deliberately absent — it is the variable under test — as
+# are the model endpoints, which name the live GPU services. The rerank pins
+# hold RERANK_TOP_N at max(K_VALUES) so the rerank rows fill the deepest
+# reported cut, and TOP_K alongside it so the combination stays valid
+# whatever RETRIEVAL_METHOD the host env selects. RERANK_MAX_DOC_TOKENS and
+# RERANK_MAX_QUERY_TOKENS hold the rerank length caps at their shipped
+# defaults: the runbook's advice after a reranker OOM is to lower them, and
+# a host env lowered that way would otherwise silently change what the
+# reranker judges (chunks cut short, blurbs dropped, questions cut) with
+# nothing in the results to show it. The results record both caps, and what
+# they counted in (RerankCapWatch). The HyDE pins are the
+# PINNED_CHAT_SETTINGS lesson over again: a host env with HYDE_ENABLED=false
+# would silently measure the HyDE rows as plain hybrid(+rerank).
 PINNED_EVAL_SETTINGS: dict[str, str] = {
     "ALLOWED_EXTENSIONS": ".pdf,.txt,.md",
     "CHUNKING_STRATEGY": "recursive_character",
@@ -190,8 +186,8 @@ PINNED_EVAL_SETTINGS: dict[str, str] = {
     "HYDE_MAX_CHARS": "2000",
 }
 
-# An ingest-compatible callable: `ingest_corpus` or the Prefect-tracked
-# `ingest_flow` (same keyword surface), injected by the pipeline layer.
+# `ingest_corpus`, or the Prefect `ingest_flow` (same keyword surface) when
+# an eval flow runs the eval, so every eval ingest is a tracked subflow.
 IngestCallable = Callable[..., IngestSummary]
 
 # The strategies each swept chunker is measured across, by key: a view of
@@ -233,12 +229,7 @@ class FactRef(BaseModel):
 
 
 class FactResolvedEntry(BaseModel):
-    """A golden entry re-resolved by content for one chunking strategy.
-
-    Attributes:
-        query: The evaluation question.
-        refs: One ``FactRef`` per golden ref, in ref order.
-    """
+    """A golden entry re-resolved by content for one chunking strategy: one ``FactRef`` per ref."""
 
     query: str
     refs: list[FactRef]
@@ -249,14 +240,6 @@ def recall_at_k(golden: Collection[str], retrieved: Sequence[str], k: int) -> fl
 
     The Anthropic cookbook's evaluation metric (there reported as
     *Pass@n*): one query's score; callers average over queries.
-
-    Args:
-        golden: The query's golden chunk ids (non-empty).
-        retrieved: Retrieved chunk ids, best first.
-        k: Retrieval depth to evaluate at.
-
-    Returns:
-        ``|golden ∩ retrieved[:k]| / |golden|``.
 
     Raises:
         ValueError: If ``golden`` is empty or ``k`` is not positive.
@@ -276,14 +259,6 @@ def pass_at_k(golden: Collection[str], retrieved: Sequence[str], k: int) -> floa
     nothing a perfect retriever would return is missing. Callers average
     over queries into a pass rate.
 
-    Args:
-        golden: The query's golden chunk ids (non-empty).
-        retrieved: Retrieved chunk ids, best first.
-        k: Retrieval depth to evaluate at.
-
-    Returns:
-        ``1.0`` if every golden id is in ``retrieved[:k]``, else ``0.0``.
-
     Raises:
         ValueError: If ``golden`` is empty or ``k`` is not positive.
     """
@@ -299,14 +274,6 @@ def recall_at_k_any(
     satisfied by whichever strategy-true chunk carries its fact. An empty
     acceptable set (the fact matched no chunk) can never be satisfied.
 
-    Args:
-        acceptable: Per golden ref, the chunk ids that satisfy it.
-        retrieved: Retrieved chunk ids, best first.
-        k: Retrieval depth to evaluate at.
-
-    Returns:
-        ``|satisfied refs| / |refs|``.
-
     Raises:
         ValueError: If ``acceptable`` is empty or ``k`` is not positive.
     """
@@ -320,15 +287,6 @@ def recall_at_k_any(
 
 def pass_at_k_any(acceptable: Sequence[Collection[str]], retrieved: Sequence[str], k: int) -> float:
     """Whether **every** golden ref is satisfied in the top-k (0.0 or 1.0).
-
-    Args:
-        acceptable: Per golden ref, the chunk ids that satisfy it.
-        retrieved: Retrieved chunk ids, best first.
-        k: Retrieval depth to evaluate at.
-
-    Returns:
-        ``1.0`` if every ref has an acceptable id in ``retrieved[:k]``,
-        else ``0.0``.
 
     Raises:
         ValueError: If ``acceptable`` is empty or ``k`` is not positive.
@@ -349,14 +307,6 @@ def resolve_golden_by_fact(
     relies on this). A fact that matches no chunk is logged and left with
     an empty acceptable set: a guaranteed miss, mirroring the OCR
     benchmark's drift posture rather than silently inflating scores.
-
-    Args:
-        entries: The index-resolved golden entries (their ``relevant`` refs
-            carry the facts; their ``chunk_ids`` carry the doc ids).
-        store: The vector store holding the current strategy's ingest.
-
-    Returns:
-        One fact-resolved entry per input entry, in order.
     """
     chunks_by_doc: dict[str, list[RetrievedChunk]] = {}
     resolved: list[FactResolvedEntry] = []
@@ -395,17 +345,8 @@ def measure_retriever_facts(
     """Score one retriever over fact-resolved entries at every depth.
 
     The sweep counterpart of ``measure_retriever`` — identical shape,
-    with each ref satisfied by *any* of its acceptable chunk ids.
-
-    Args:
-        retriever: The retrieval method under measurement.
-        entries: Fact-resolved golden entries.
-        k_values: Depths to report.
-
-    Returns:
-        A ``(summary, golden_ranks)`` pair; ``golden_ranks`` holds, per
-        entry in order, each ref label's best 1-based rank among its
-        acceptable ids (``None`` if none was retrieved).
+    with each ref satisfied by *any* of its acceptable chunk ids, so its
+    golden rank is the best of theirs, keyed by the ref's label.
 
     Raises:
         ValueError: If ``entries`` or ``k_values`` is empty.
@@ -445,16 +386,7 @@ def measure_retriever_facts(
 def _mean_turn_scores(
     records: Sequence[dict[str, Any]], method: str, k_values: Sequence[int]
 ) -> dict[str, Any]:
-    """Average per-turn recall/pass scores over a slice of turn records.
-
-    Args:
-        records: The turn records to average (non-empty).
-        method: The retrieval config whose scores to read.
-        k_values: Depths to report.
-
-    Returns:
-        ``{"n_turns": …, "recall": {"5": …}, "pass": {"5": …}}`` averages.
-    """
+    """Average per-turn recall/pass scores over a slice of turn records."""
     return {
         "n_turns": len(records),
         "recall": {
@@ -491,14 +423,10 @@ def measure_chat_engine(
     console output across engines × turns would swamp it.
 
     Args:
-        engine: The chat engine under measurement.
-        conversations: The fixtures, in report order.
         fact_entries: One fact-resolved entry per turn, flattened in
             conversation order (the fixtures' turns, depth-first).
-        retrievers: Retrieval configs to score under, keyed by name.
-        llm: Chat client for engines that condense (the live service);
-            ``None`` lets them resolve one via the model registry.
-        k_values: Depths to report.
+        llm: For engines that condense (the live service); ``None`` lets
+            them resolve one via the model registry.
 
     Returns:
         The engine's results: ``"summary"`` (per retrieval config: the
@@ -609,9 +537,6 @@ def pinned_eval_settings(**overrides: str) -> Iterator[None]:
         **overrides: Additional setting pins for this block (e.g.
             ``CONTEXTUALIZE="true"``, ``OCR_ENGINE="tesseract"``); they
             take precedence over the standing pins.
-
-    Yields:
-        Nothing; the pinned settings are active inside the block.
     """
     pins = {**PINNED_EVAL_SETTINGS, **overrides}
     saved = {name: os.environ.get(name) for name in pins}
@@ -661,7 +586,6 @@ class RerankCapWatch:
             whatever the host env sets.
         max_query_tokens: The question cap, read the same way:
             ``RERANK_MAX_QUERY_TOKENS`` under ``pinned_eval_settings``.
-        counted_in_at_start: What the caps counted in when measuring started.
     """
 
     max_doc_tokens: int
@@ -677,9 +601,6 @@ class RerankCapWatch:
         loads the reranker's tokenizer when nothing has loaded it and no
         failed load is cooling down. A start on characters logs a warning,
         since the rerank rows are then measured with character caps.
-
-        Returns:
-            The caps, and the unit they count in now.
         """
         with pinned_eval_settings():
             settings = get_settings()
@@ -736,11 +657,6 @@ def measure_retriever(
     prefix cuts of that single ranked list (retrieval order is
     deterministic given the stores' contents).
 
-    Args:
-        retriever: The retrieval method under measurement.
-        entries: Resolved golden entries.
-        k_values: Depths to report.
-
     Returns:
         A ``(summary, golden_ranks)`` pair. ``summary`` holds the
         ``{"recall": {"5": …}, "pass": {"5": …}}`` averages over queries;
@@ -788,8 +704,6 @@ def validate_golden_against_store(
     — a score computed against it would silently under-report.
 
     Args:
-        entries: Resolved golden entries.
-        stores: The ingested ephemeral stores.
         strict: Raise on unresolvable refs (the retrieval matrix) instead
             of warning and returning them (the OCR benchmark, where
             per-engine boundary drift is a known, reported caveat).
@@ -830,12 +744,7 @@ class StrategyRun:
             ``label``, ``index``, ``six`` flag and ``seconds`` beside its
             ``recall`` and ``pass`` scores — a results document's
             ``configs`` section as is.
-        ranks: Per config key, each entry's golden ranks (the second half
-            of ``measure_retriever``'s return).
-        ingest_seconds: Wall-clock seconds of each index's ingest, by index
-            key.
         chunks: Chunks written by the last index's ingest.
-        indexes: The indexes that ran, in order.
         retrievers: Each strategy's retriever, by strategy key. They stay
             bound to the stores, which still hold the last index, so a
             caller can go on measuring (the chunker sweep does).
@@ -852,22 +761,7 @@ class StrategyRun:
 def _result_config(
     strategy: Strategy, index: EvalIndex, seconds: float, scores: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Build one self-describing result config.
-
-    The one shape a strategy's measurement takes in a results document —
-    the matrix's configs and the sweep's entries alike.
-
-    Args:
-        strategy: The table row that was measured.
-        index: The index it was measured on.
-        seconds: Wall-clock seconds the measurement took, over all of its
-            questions.
-        scores: The ``recall`` / ``pass`` summary.
-
-    Returns:
-        The row's label, index key and ``six`` flag and the rounded
-        ``seconds``, then the scores.
-    """
+    """Build one self-describing result config, for the matrix and the sweep alike."""
     return {
         "label": strategy.label,
         "index": index.key,
@@ -918,23 +812,14 @@ def measure_strategies(
     base retrieval, and a HyDE row's its passage generations.
 
     Args:
-        entries: Resolved golden entries (the answer key).
-        deps: The run's stores and model clients, which every strategy
-            builds its retriever from.
         ingest_index: Ingests one index into ``deps.stores`` and returns
             the chunks written. Called as ``ingest_index(index, reingest)``
             inside that index's pinned block; it must raise if anything
             failed (a partial index would silently under-report every
             score). It need not analyze the tables: the loop does that once
             it returns.
-        strategies: The table rows to measure. A row is skipped on an
-            index it doesn't list.
-        indexes: The indexes to build, in order.
-        clock: Monotonic clock in seconds (the test seam).
-
-    Returns:
-        The run: every config with its scores and timing, the per-entry
-        golden ranks, and the retrievers, still bound to the last index.
+        strategies: A row is skipped on an index it doesn't list.
+        clock: The test seam.
 
     Raises:
         ValueError: If ``entries``, ``strategies`` or ``indexes`` is empty,
@@ -993,9 +878,6 @@ def ensure_results_writable(results_dir: Path = RESULTS_DIR) -> None:
     is created in it and removed: the write is tried, not predicted with
     ``os.access``, which can say yes to a write that then fails.
 
-    Args:
-        results_dir: The folder the run will be saved in.
-
     Raises:
         ResultsUnwritable: The folder can't be created or written. For a
             permission error the message names the likely cause, Docker
@@ -1019,7 +901,7 @@ def ensure_results_writable(results_dir: Path = RESULTS_DIR) -> None:
 
 
 def write_results(kind: str, payload: dict[str, Any], *, results_dir: Path = RESULTS_DIR) -> Path:
-    """Persist one evaluation run's results as timestamped JSON (spec §16).
+    """Persist one evaluation run's results as timestamped JSON, and return the path.
 
     The CLI checks the folder with ``ensure_results_writable`` before
     the eval starts, since this runs only at its end.
@@ -1027,11 +909,6 @@ def write_results(kind: str, payload: dict[str, Any], *, results_dir: Path = RES
     Args:
         kind: Short result-file tag, one per eval target (``"matrix"``,
             ``"cookbook"``, ``"ocr"``, ``"chat"`` or ``"graph"``).
-        payload: The full results document.
-        results_dir: Directory for result files (created if missing).
-
-    Returns:
-        The path written.
     """
     results_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -1065,30 +942,9 @@ def run_matrix(
     chunking strategy additionally embeds at ingest time through the same
     service).
 
-    Args:
-        corpus_root: The eval corpus (defaults to the fixtures corpus the
-            golden set is authored over).
-        golden_path: The golden dataset file.
-        results_dir: Directory for the timestamped results JSON.
-        ingest: Ingest callable (``ingest_corpus``, or the Prefect
-            ``ingest_flow`` when invoked through the eval flow so every
-            eval ingest is a tracked subflow).
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The results document (also written to ``results_dir``), with a
-        ``"results_path"`` key naming the file. Its
-        ``rerank_max_doc_tokens`` and ``rerank_max_query_tokens`` are the
-        document and question caps every rerank row (the sweep's included)
-        ran under, and ``rerank_cap_counted_in`` what the caps counted in
-        for the whole run: ``"tokens"``, ``"chars"`` when the reranker's
-        tokenizer could not be loaded, or ``"mixed"`` when it loaded
-        partway through (``RerankCapWatch``).
-
     Raises:
-        ValueError: If ``verbose`` is invalid, or the golden set doesn't
-            match the ingested chunk boundaries.
+        ValueError: If the golden set doesn't match the ingested chunk
+            boundaries.
         FileNotFoundError: If the golden set or a referenced corpus file
             is missing.
         RuntimeError: If an eval ingest reports failed files (a partial
@@ -1109,18 +965,7 @@ def run_matrix(
     with ephemeral_stores() as stores:
 
         def ingest_fixtures(index: EvalIndex, reingest: bool) -> int:
-            """Ingest the fixtures corpus as one index of the ephemeral stores.
-
-            Args:
-                index: The index to build (its blurbs need the LLM).
-                reingest: Replace what the stores already hold.
-
-            Returns:
-                The chunks written.
-
-            Raises:
-                RuntimeError: If any file failed to ingest.
-            """
+            """Ingest the fixtures corpus as one index of the ephemeral stores."""
             summary = ingest(
                 str(corpus_root),
                 store=stores.store,
@@ -1144,11 +989,9 @@ def run_matrix(
             ingest_index=ingest_fixtures,
         )
 
-        # ── Chunker sweep (spec_v2 §7.4): one contextual ingest per
-        # chunking strategy, measured across the table's sweep rows with
-        # fact-anchored golden resolution. recursive_character goes first,
-        # reusing the contextual index the matrix left loaded before any
-        # reingest replaces it.
+        # The chunker sweep. recursive_character goes first, reusing the
+        # contextual index the matrix left loaded before any reingest
+        # replaces it.
         sweep: dict[str, dict[str, Any]] = {}
         chunkers = ["recursive_character"] + sorted(
             name for name in CHUNKER_REGISTRY if name != "recursive_character"
@@ -1227,7 +1070,7 @@ def run_chat_eval(
     ingest: IngestCallable = ingest_corpus,
     verbose: int | None = None,
 ) -> dict[str, Any]:
-    """Run the multi-turn chat-engine eval; persist results (spec_v3 §4.9).
+    """Run the multi-turn chat-engine eval; persist results.
 
     One contextual ingest into ephemeral stores backs the whole run, its
     tables analyzed before anything is retrieved, as the matrix's are; every
@@ -1239,27 +1082,8 @@ def run_chat_eval(
     ``simple``. This harness decides the shipped ``CHAT_ENGINE`` default —
     and "the default stays ``simple``" is a valid result, not a failure.
 
-    Args:
-        corpus_root: The eval corpus (defaults to the fixtures corpus the
-            conversation refs are authored over).
-        conversations_dir: The conversation fixtures directory.
-        results_dir: Directory for the timestamped results JSON.
-        ingest: Ingest callable (``ingest_corpus``, or the Prefect
-            ``ingest_flow`` when invoked through the eval flow).
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The results document (also written to ``results_dir``), with a
-        ``"results_path"`` key naming the file. Its
-        ``rerank_max_doc_tokens``, ``rerank_max_query_tokens`` and
-        ``rerank_cap_counted_in`` record the length caps the ``reranked``
-        scores ran under, as ``run_matrix``'s do
-        (``RerankCapWatch``).
-
     Raises:
-        ValueError: If ``verbose`` is invalid or a fixture fails
-            validation.
+        ValueError: If a fixture fails validation.
         FileNotFoundError: If the fixtures directory or a referenced
             corpus file is missing.
         RuntimeError: If the eval ingest reports failed files (a partial
