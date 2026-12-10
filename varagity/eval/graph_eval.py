@@ -1,11 +1,11 @@
-"""The graph harness — ``eval graph`` (spec_graphrag §12, §8.2).
+"""The graph harness, ``eval graph``.
 
-The fourth eval subcommand, and the one that decided ADR-017: build the
-synthetic message corpus, run every selected registered graph engine over it
-sequentially, and score each engine's *answers* — because a graph engine
-returns prose, not chunk ids. With the ADR accepted it stays on as the graph
-regression guard: a retrieval-side change (query mode, the e5 prefix, a
-rerank hook) is one ``--skip-build`` re-score away from a number.
+The eval that decided ADR-017: build the synthetic message corpus, run every
+selected registered graph engine over it sequentially, and score each
+engine's *answers* — because a graph engine returns prose, not chunk ids.
+With the ADR accepted it stays on as the graph regression guard: a
+retrieval-side change (query mode, the e5 prefix, a rerank hook) is one
+``--skip-build`` re-score away from a number.
 
 Structurally this is ``varagity.eval.evaluate.run_chat_eval`` again
 (registry-enumerated engine loop, pinned settings, fact-anchored scoring,
@@ -14,15 +14,15 @@ shell in ``varagity.pipeline.eval_flow``) with three differences that come
 from the subject matter:
 
 * **No stores, no testcontainers.** Graph engines self-store in their own
-  working directories under ``data/eval/graph/`` (plan decision #9), so the
-  only external needs are the live llama.cpp and infinity services.
+  working directories under ``data/eval/graph/``, so the only external
+  needs are the live llama.cpp and infinity services.
 * **Scoring is over answers.** Each golden entry carries ``expected_facts``
   (an AND of OR-groups, matched case-insensitively as substrings of the
   answer — ``varagity.eval.evaluate.resolve_golden_by_fact``'s trick
   applied to prose) and ``required_guids`` (provenance). An engine that
-  surfaces no source ids scores ``None`` provenance rather than 0: that
-  honesty *is* criterion §8.2#4 data. Question ``kind`` slices the report and
-  is never shown to an engine (plan decision #10).
+  surfaces no source ids scores ``None`` provenance rather than 0, since
+  being unable to cite is a result in itself. Question ``kind`` slices the
+  report and is never shown to an engine.
 * **The parser's naming settings are pinned from the fixture manifest.**
   Sender display names come from ``GRAPH_OWNER_ALIASES`` /
   ``GRAPH_HANDLE_NAMES``, so a parse without those pins yields raw phone
@@ -36,27 +36,27 @@ Three cost controls shape the run, because a full-profile index is hours per
 engine on a single-slot llama.cpp: ``--engine`` runs one engine per session,
 ``--skip-build`` reuses the corpus *and* the engines' working directories so
 scoring can be iterated without re-paying an index, and ``--message-target``
-caps the corpus below its profile's size — Graphiti indexes at ~51 s/message,
-which makes an uncapped 10,001-message build about six days, so its
-full-profile seat is a capped slice and the cap is reported with the numbers.
-A capped run is a **different corpus**: ``corpus_stem`` gives it its own
-database, manifest, and per-engine working directories (``full-mt1000``), so a
-capped run can never clobber the uncapped corpus another engine is still
-indexing against. The scripted messages are written in every corpus regardless
-of the cap, so the golden set's provenance anchors always resolve.
+caps the corpus below its profile's size: the bake-off's Graphiti candidate
+indexed at ~51 s/message, which made an uncapped 10,001-message build about
+six days, so its full-profile seat was a capped slice and the cap is
+reported with the numbers. A capped run is a **different corpus**:
+``corpus_stem`` gives it its own database, manifest, and per-engine working
+directories (``full-mt1000``), so a capped run can never clobber the
+uncapped corpus another engine is still indexing against. The scripted
+messages are written in every corpus regardless of the cap, so the golden
+set's provenance anchors always resolve.
 
-The **incremental re-index check** (criterion §8.2#3) runs only on the
-``smoke`` profile and only when building: a second ``build`` over an
-overlapping batch — the same messages plus
-``INCREMENTAL_DELTA_MESSAGES`` new ones — measures what a re-export of a
-grown ``chat.db`` costs. The delta messages are generator filler, which is
-blocklist-guaranteed never to mention a golden term, so the check cannot
-perturb the scores that follow it.
+The **incremental re-index check** runs only on the ``smoke`` profile and
+only when building: a second ``build`` over an overlapping batch — the same
+messages plus ``INCREMENTAL_DELTA_MESSAGES`` new ones — measures what a
+re-export of a grown ``chat.db`` costs. The delta messages are generator
+filler, which is blocklist-guaranteed never to mention a golden term, so the
+check cannot perturb the scores that follow it.
 
-Engine libraries stay call-time imports (stage-1 decision #8) even though the
-shipped engine is a main dependency now: nothing here needs an engine
-installed to *import*, and selecting one whose library is missing raises a
-clear error naming the sync that would fix it.
+Engine libraries stay call-time imports (``varagity.graph.engines`` is
+import-light) even though the shipped engine is a main dependency: nothing
+here needs an engine installed to *import*, and selecting one whose library
+is missing raises a clear error naming the sync that would fix it.
 """
 
 import logging
@@ -93,7 +93,7 @@ logger = logging.getLogger(__name__)
 
 # Everything the harness builds lives here (gitignored): ``corpus/`` holds the
 # generated fixture databases, ``<profile>/<engine>/`` each engine's
-# self-stored working directory (plan decision #9).
+# self-stored working directory.
 GRAPH_EVAL_ROOT = Path("data/eval/graph")
 
 # Written beside every generated corpus so ``--skip-build`` can reuse a corpus
@@ -103,14 +103,14 @@ GRAPH_EVAL_ROOT = Path("data/eval/graph")
 MANIFEST_SUFFIX = ".manifest.json"
 
 # The generator's default filler seed, restated so the results document can
-# record what produced the corpus (plan decision #11: same seed + profile ⇒
-# identical parsed content).
+# record what produced the corpus: the same seed and profile always parse to
+# the same content.
 FIXTURE_SEED = 13
 
 # How many **new** messages the incremental re-index check adds on top of the
 # already-indexed corpus. Small on purpose: the measurement is the *marginal*
-# cost of a re-export (criterion §8.2#3), and at ~36 s/message for the slowest
-# engine a larger delta would dominate the smoke run's wall clock.
+# cost of a re-export, and at ~36 s/message for the slowest engine a larger
+# delta would dominate the smoke run's wall clock.
 INCREMENTAL_DELTA_MESSAGES = 10
 
 # Distribution name behind each registered adapter, for the version stamp in
@@ -128,21 +128,12 @@ ENGINE_DISTRIBUTIONS: dict[str, str] = {
 def pinned_graph_settings(**pins: str) -> Iterator[None]:
     """Apply graph settings pins for a block, restoring them on exit.
 
-    The graph counterpart of
-    ``varagity.eval.evaluate.pinned_eval_settings``, and the same
-    mechanism for the same reason: deep code (here the iMessage parser)
-    resolves ``get_settings()`` internally, and the eval harness is a
-    single-threaded CLI path where an environment override is safe. There is
-    no standing pin set — every pin is derived from the fixture manifest the
-    run just built (``manifest_settings_pins``), because the names the
-    corpus was written with are the only correct ones.
-
-    Args:
-        **pins: Settings to export for this block (e.g.
-            ``GRAPH_OWNER_ALIASES="Sam"``).
-
-    Yields:
-        Nothing; the pinned settings are active inside the block.
+    The graph counterpart of ``varagity.eval.evaluate.pinned_eval_settings``,
+    by the same mechanism and for the reason that module gives; here the
+    deep code is the iMessage parser. There is no standing pin set: every pin
+    is derived from the fixture manifest the run just built
+    (``manifest_settings_pins``), because the names the corpus was written
+    with are the only correct ones.
     """
     saved = {name: os.environ.get(name) for name in pins}
     os.environ.update(pins)
@@ -170,12 +161,9 @@ def manifest_settings_pins(*manifests: FixtureManifest) -> dict[str, str]:
     not exist on this machine would otherwise fail the parse.
 
     Args:
-        *manifests: The manifests of every corpus this run will parse (the
-            base corpus, plus the incremental delta corpus when the check
-            runs). Their handle maps are merged, later manifests winning.
-
-    Returns:
-        The pins, ready for ``pinned_graph_settings``.
+        *manifests: Every corpus this run will parse (the base corpus, plus
+            the incremental delta corpus when the check runs). Their handle
+            maps are merged, later manifests winning.
 
     Raises:
         ValueError: If no manifest is given, or two manifests disagree about
@@ -200,24 +188,15 @@ def manifest_settings_pins(*manifests: FixtureManifest) -> dict[str, str]:
 
 
 def corpus_stem(profile: str, message_target: int | None = None) -> str:
-    """Name the corpus (and the engines' workdir tier) for one run.
+    """Name the corpus, its manifest and the engines' workdir tier for one run.
 
+    ``full`` uncapped, ``full-mt1000`` capped.
     A ``--message-target`` run indexes a *different corpus* from its profile's
     uncapped one, so it may not share either the generated database or the
     engines' working directories: overwriting ``full.db`` while another
     engine's multi-day full-profile build is still running against it would
     corrupt that run's provenance silently, and reusing ``full/<engine>/``
     would score a capped run against an uncapped graph.
-
-    Args:
-        profile: ``smoke`` or ``full``.
-        message_target: The ``--message-target`` override, or ``None`` for the
-            profile's own size.
-
-    Returns:
-        The file stem for the corpus and its manifest, and the directory name
-        holding each engine's workdir: ``full`` uncapped, ``full-mt1000``
-        capped.
     """
     return profile if message_target is None else f"{profile}-mt{message_target}"
 
@@ -234,23 +213,15 @@ def prepare_corpus(
     """Build (or reuse) one fixture corpus and return it with its manifest.
 
     Args:
-        corpus_dir: Directory holding the generated databases (created if
-            absent).
-        profile: ``smoke`` or ``full`` (see
-            ``varagity.eval.graph_fixtures.PROFILE_TARGETS``).
-        seed: Filler RNG seed.
         message_target: Overrides the profile's message count (the
             incremental delta corpus uses it to ask for "the corpus plus a
             few").
         name: File stem for the database and its manifest; defaults to
             ``profile``.
         reuse: Reuse an existing database **and** its manifest instead of
-            regenerating (``--skip-build``). A missing or unreadable manifest
-            falls back to building, since without it the run cannot pin the
-            parser's naming settings.
-
-    Returns:
-        The ``(database path, manifest)`` pair.
+            regenerating (``--skip-build``). A missing manifest falls back to
+            building, since without it the run cannot pin the parser's naming
+            settings.
 
     Raises:
         FileNotFoundError: If the scripted-message or blob fixture is missing.
@@ -289,10 +260,6 @@ def validate_golden_against_manifest(
     Runs before any engine opens a session, so the failure costs seconds
     rather than hours.
 
-    Args:
-        entries: The loaded golden entries.
-        manifest: The built corpus's manifest.
-
     Raises:
         ValueError: If any ``required_guids`` entry is absent from the corpus.
     """
@@ -309,19 +276,12 @@ def validate_golden_against_manifest(
 
 
 def match_fact_groups(answer: str, expected_facts: Sequence[Sequence[str]]) -> list[bool]:
-    """Report which of an entry's OR-groups the answer satisfies.
+    """Report which of an entry's OR-groups the answer satisfies, one bool per group.
 
-    ``expected_facts`` is an AND of OR-groups (spec_graphrag §12): a group is
-    satisfied when any of its variants appears in the answer, matched
-    case-insensitively as a substring — the same rule the chunk-RAG sweep uses
-    against chunk text, applied to prose.
-
-    Args:
-        answer: The engine's answer text.
-        expected_facts: The entry's fact groups.
-
-    Returns:
-        One boolean per group, in group order.
+    ``expected_facts`` is an AND of OR-groups: a group is satisfied when any
+    of its variants appears in the answer, matched case-insensitively as a
+    substring — the same rule the chunk-RAG sweep uses against chunk text,
+    applied to prose.
     """
     haystack = answer.lower()
     return [any(variant.lower() in haystack for variant in group) for group in expected_facts]
@@ -330,14 +290,9 @@ def match_fact_groups(answer: str, expected_facts: Sequence[Sequence[str]]) -> l
 def provenance_recall(surfaced: Sequence[str], required: Sequence[str]) -> float | None:
     """Score how much of an entry's required provenance the engine surfaced.
 
-    Args:
-        surfaced: Message guids the engine's evidence carried.
-        required: The entry's ``required_guids`` (non-empty by schema).
-
-    Returns:
-        ``|surfaced ∩ required| / |required|``, or ``None`` when the engine
-        surfaced no guids at all — reported honestly as "this engine cannot
-        cite messages" rather than as a zero score (criterion §8.2#4).
+    ``|surfaced ∩ required| / |required|``, or ``None`` when the engine
+    surfaced no guids at all: "this engine cannot cite messages" is reported
+    as itself, never as a zero score.
 
     Raises:
         ValueError: If ``required`` is empty (nothing to divide by).
@@ -351,16 +306,7 @@ def provenance_recall(surfaced: Sequence[str], required: Sequence[str]) -> float
 
 
 def _summarize(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Average one slice of query records into the reported numbers.
-
-    Args:
-        records: The slice's per-query records (non-empty).
-
-    Returns:
-        The slice summary: query count, mean fact recall, mean provenance
-        recall over the queries that reported any (``None`` when none did),
-        how many did, mean latency, and the error count.
-    """
+    """Average one non-empty slice of query records into the reported numbers."""
     provenance = [
         record["provenance_recall"] for record in records if record["provenance_recall"] is not None
     ]
@@ -384,27 +330,23 @@ def measure_graph_engine(
 ) -> dict[str, Any]:
     """Ask one open engine session every golden question and score the answers.
 
-    Questions are put verbatim — an entry's ``kind`` is report metadata and is
-    never shown to an engine (plan decision #10). A query that raises is
-    recorded as a failed query (zero fact recall, ``None`` provenance) rather
-    than aborting the engine: at hours per index, losing a whole engine's
-    numbers to one bad question would be the expensive kind of strict, and
-    engine failure counts are themselves criterion §8.2#2 data — the same
-    posture ``varagity.graph.records.BuildReport.failures`` takes for
-    indexing.
+    Questions are put verbatim; an entry's ``kind`` is never shown to an
+    engine. A query that raises is recorded as a failed query (zero fact
+    recall, ``None`` provenance) rather than aborting the engine: at hours
+    per index, losing a whole engine's numbers to one bad question would be
+    the expensive kind of strict, and how often an engine fails is a result
+    too — the posture ``varagity.graph.records.BuildReport.failures`` takes
+    for indexing.
 
     Args:
-        session: The open engine session to interrogate.
-        entries: The golden questions, in report order.
-        mode: Engine query mode override (``None`` uses each adapter's primary
-            mode — the ``--mode`` escape hatch of plan decision #13).
-        verbose: Validated console verbosity (0–2).
+        mode: Engine query mode override; ``None`` uses each adapter's
+            primary mode (``--mode``).
 
     Returns:
         ``{"summary": …, "by_kind": …, "queries": […]}`` — the overall slice,
         one slice per ``varagity.eval.datasets.GRAPH_GOLDEN_KINDS`` that
         has questions, and the full per-query detail (answer text included,
-        for the ADR autopsy).
+        so a miss can be read afterwards).
 
     Raises:
         ValueError: If ``entries`` is empty.
@@ -430,7 +372,7 @@ def measure_graph_engine(
         }
         try:
             answer = session.query(entry.query, mode=mode, verbose=verbose)
-        except Exception as exc:  # broad on purpose: an engine failure is §8.2#2 data
+        except Exception as exc:  # broad on purpose: a failed query is recorded, not raised
             logger.warning("query failed for %r: %s", entry.query, exc)
             record["error"] = f"{type(exc).__name__}: {exc}"
             records.append(record)
@@ -474,19 +416,12 @@ def measure_graph_engine(
 
 
 def select_engines(engines: Sequence[str] | None) -> list[str]:
-    """Resolve the ``--engine`` filter against the registry.
+    """Resolve the ``--engine`` filter against the registry, sorted.
 
-    Args:
-        engines: Requested engine names, or ``None`` for every registered
-            engine. The harness enumerates the registry rather than reading
-            ``GRAPH_ENGINE``: comparing engines is the whole point, and a
-            candidate re-entering the seam must be measurable without an
-            app-wide setting change.
-
-    Returns:
-        The engine names to run, sorted — the harness runs them sequentially
-        (stage-1 decision #15: there is one llama.cpp slot, so parallel
-        engines would only queue behind each other).
+    ``None`` selects every registered engine. The harness enumerates the
+    registry rather than reading ``GRAPH_ENGINE``: comparing engines is the
+    whole point, and a candidate re-entering the seam must be measurable
+    without an app-wide setting change.
 
     Raises:
         ValueError: If a requested name is not registered, or the filter
@@ -509,13 +444,8 @@ def select_engines(engines: Sequence[str] | None) -> list[str]:
 def engine_versions(names: Sequence[str]) -> dict[str, str | None]:
     """Stamp the installed version of each engine's library.
 
-    Args:
-        names: Engine names being run.
-
-    Returns:
-        Engine name → installed distribution version, or ``None`` when the
-        library is not installed (which a run cannot actually reach, but a
-        results file re-read later can).
+    ``None`` when the library is not installed, which a run cannot reach but
+    a results file re-read later can.
     """
     versions: dict[str, str | None] = {}
     for name in names:
@@ -534,18 +464,10 @@ def engine_versions(names: Sequence[str]) -> dict[str, str | None]:
 def open_engine_session(name: str, workdir: Path) -> Iterator[GraphSession]:
     """Open one registered engine's session, translating a missing library.
 
-    Adapters import their engine libraries inside ``session()`` (plan decision
-    #8), so a missing library surfaces here as a bare ``ModuleNotFoundError``
-    from somewhere inside a third-party package. Translating it names the
-    engine and the install command instead.
-
-    Args:
-        name: Registered engine name.
-        workdir: The engine's working directory.
-
-    Yields:
-        The open session (closed on exit — teardown is not optional; Graphiti
-        runs an embedded ``redis-server`` subprocess).
+    Adapters import their engine libraries inside ``session()``, so a missing
+    library surfaces here as a bare ``ModuleNotFoundError`` from somewhere
+    inside a third-party package. Translating it names the engine and the
+    install command instead. The session closes on exit.
 
     Raises:
         RuntimeError: If the engine's library is not installed.
@@ -563,15 +485,7 @@ def open_engine_session(name: str, workdir: Path) -> Iterator[GraphSession]:
 
 
 def _build_block(report: BuildReport, stats: GraphStats) -> dict[str, Any]:
-    """Shape one build's report and the resulting graph size for the results.
-
-    Args:
-        report: The build's ``varagity.graph.records.BuildReport``.
-        stats: The graph's size after the build.
-
-    Returns:
-        The results-document block.
-    """
+    """Shape one build's report and the resulting graph size for the results."""
     return {
         "messages_seen": report.messages_seen,
         "wall_clock_s": round(report.wall_clock_s, 2),
@@ -593,50 +507,40 @@ def run_graph_eval(
     seed: int = FIXTURE_SEED,
     verbose: int | None = None,
 ) -> dict[str, Any]:
-    """Run the graph bake-off over the fixture corpus; persist results (§12).
+    """Run the graph bake-off over the fixture corpus and persist the results.
 
-    The sequence, once per selected engine (sequentially — stage-1 decision
-    #15): wipe its working directory, index the corpus, run the incremental
+    The sequence, once per selected engine and one engine at a time (there is
+    one llama.cpp slot, so parallel engines would only queue behind each
+    other): wipe its working directory, index the corpus, run the incremental
     re-index check, then ask every golden question and score the answers. The
     corpus is generated first and its manifest pins the parser's naming
     settings, so the messages the engines index say "Bob Nakamura" rather than
     a phone number.
 
-    This harness decided ADR-017 and stays on as the graph regression guard,
-    exactly as the chat eval did for ADR-011.
-
     Args:
-        profile: Fixture corpus profile — ``smoke`` (~226 scripted messages,
-            the adapter/iteration corpus) or ``full`` (> 10,000 messages
-            across a decade, the bake-off corpus).
-        engines: Engine names to run; ``None`` runs every registered engine.
-        mode: Engine query mode override for every question (``None`` uses
-            each adapter's primary mode).
+        profile: ``smoke`` (~226 scripted messages, the adapter/iteration
+            corpus) or ``full`` (> 10,000 messages across a decade, the
+            bake-off corpus).
+        engines: ``None`` runs every registered engine.
+        mode: Engine query mode override for every question.
         skip_build: Reuse the existing corpus and each engine's already-built
             working directory, and skip the incremental check — the scoring
             iteration loop, which must not re-pay a multi-hour index.
         message_target: Cap the corpus at this many messages instead of the
-            profile's own size — how an engine too slow for the uncapped
-            corpus (Graphiti, ~51 s/message) still gets a full-profile seat.
-            The scripted messages are always written, so the golden set holds;
-            filler tops the corpus up to the cap. A capped run gets its own
-            corpus and working directories (``corpus_stem``).
-        eval_root: Root for the generated corpus and the engines' working
-            directories; resolved to an absolute path before use.
-        golden_path: The graph golden Q&A file.
-        results_dir: Directory for the timestamped results JSON.
-        seed: Filler RNG seed for the generated corpus.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
+            profile's own size. The scripted messages are always written, so
+            the golden set holds; filler tops the corpus up to the cap. A
+            capped run gets its own corpus and working directories
+            (``corpus_stem``).
+        eval_root: Resolved to an absolute path before use.
 
     Returns:
         The results document (also written to ``results_dir``), with a
         ``"results_path"`` key naming the file.
 
     Raises:
-        ValueError: If ``profile``, ``message_target`` or ``verbose`` is
-            invalid, an engine name is not registered, or a golden provenance
-            anchor is missing from the corpus.
+        ValueError: If ``profile`` or ``message_target`` is invalid, an engine
+            name is not registered, or a golden provenance anchor is missing
+            from the corpus.
         FileNotFoundError: If the golden set or a fixture input is missing.
         RuntimeError: If a selected engine's library is not installed.
     """
@@ -650,9 +554,9 @@ def run_graph_eval(
     selected = select_engines(engines)
 
     # Engines consume their workdir verbatim, from whatever cwd they happen
-    # to run in (a bake-off candidate rejected a relative path outright,
-    # 2026-07-26), so the CLI's repo-relative default must become absolute
-    # before any session opens. `GraphService` resolves for the same reason.
+    # to run in (a bake-off candidate rejected a relative path outright), so
+    # the CLI's repo-relative default must become absolute before any
+    # session opens. `GraphService` resolves for the same reason.
     eval_root = eval_root.resolve()
     corpus_dir = eval_root / "corpus"
     stem = corpus_stem(profile, message_target)
@@ -675,10 +579,9 @@ def run_graph_eval(
             manifest.message_count,
         )
 
-    # The incremental re-index check (criterion §8.2#3) measures the marginal
-    # cost of a re-export: the same messages plus a few new ones. Smoke only —
-    # on the full profile the base index already costs hours — and never under
-    # --skip-build, whose entire purpose is not to index.
+    # The incremental check is smoke only, since on the full profile the base
+    # index already costs hours, and never under --skip-build, whose entire
+    # purpose is not to index.
     delta_manifest: FixtureManifest | None = None
     delta_path: Path | None = None
     if profile == "smoke" and not skip_build:

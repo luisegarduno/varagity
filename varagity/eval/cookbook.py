@@ -184,7 +184,6 @@ class CookbookChunk:
             ``varagity.stores.records.ChunkRecord`` it is the
             ``chunk_index``, since the record's own ``original_index``
             counts across the whole corpus.
-        content: The chunk's text.
     """
 
     index: int
@@ -202,7 +201,6 @@ class CookbookDocument:
             beside our ids.
         content: The whole file. In the vendored dataset a document's
             chunks concatenate back to it.
-        chunks: Its chunks, in order; chunk ``i`` has index ``i``.
         doc_id: Our id for it:
             ``derive_doc_id(uuid, content_hash(content))``.
     """
@@ -219,7 +217,6 @@ class CookbookCorpus:
     """The loaded ``codebase_chunks.json``.
 
     Attributes:
-        documents: Every document, in file order.
         by_uuid: The same documents by their dataset uuid, which is how the
             answer key and the blurbs address them.
     """
@@ -231,28 +228,15 @@ class CookbookCorpus:
 def _text_hash(text: str) -> str:
     """Hash a text the way production hashes a file's bytes.
 
-    Args:
-        text: A document's whole content, or one chunk's.
-
-    Returns:
-        The sha256 hex digest of its UTF-8 bytes. For a document, that is
-        the ``content_hash`` half of its ``doc_id`` and the
-        ``content_hash`` on its records; for a chunk, the ``chunk_sha256``
-        its cached blurb is kept under.
+    For a document, that is the ``content_hash`` half of its ``doc_id`` and
+    the ``content_hash`` on its records; for a chunk, the ``chunk_sha256``
+    its cached blurb is kept under.
     """
     return content_hash(text.encode("utf-8"))
 
 
 def _chunk_label(document_label: str, index: int) -> str:
-    """Name a chunk the way the dataset does.
-
-    Args:
-        document_label: The document's label (``doc_81``).
-        index: The chunk's index in that document.
-
-    Returns:
-        The dataset's ``chunk_id`` for it: ``doc_81_chunk_0``.
-    """
+    """Name a chunk the way the dataset does: ``doc_81_chunk_0``."""
     return f"{document_label}_chunk_{index}"
 
 
@@ -264,13 +248,6 @@ def load_cookbook_corpus(path: Path) -> CookbookCorpus:
     documents, and chunk indexes that don't count from 0 in order would let
     a golden index pass the store's chunk-count check while naming no
     chunk.
-
-    Args:
-        path: The ``codebase_chunks.json`` file.
-
-    Returns:
-        The corpus, each document with the ``doc_id`` an ingest will give
-        it.
 
     Raises:
         FileNotFoundError: If ``path`` does not exist.
@@ -338,15 +315,6 @@ def load_cookbook_golden(path: Path, corpus: CookbookCorpus) -> list[ResolvedGol
     repeat — the vendored key asks two of its questions twice, of different
     documents.
 
-    Args:
-        path: The ``evaluation_set.jsonl`` file.
-        corpus: The loaded documents the pairs refer to.
-
-    Returns:
-        One resolved entry per question, in file order. Each ref's
-        ``rel_source`` is the document's label and its ``chunk_index`` the
-        dataset's chunk index.
-
     Raises:
         FileNotFoundError: If ``path`` does not exist.
         ValueError: If a line is not valid JSON, lacks a question or its
@@ -397,16 +365,8 @@ def ambiguous_golden(entries: Sequence[ResolvedGoldenEntry], corpus: CookbookCor
     another file's word-for-word copy of a golden chunk misses. That is
     deliberate — an answer cites a file, so the right file is what counts —
     but it is where these scores and a text-matching scorer's can part, so
-    the run reports which golden chunks are affected.
-
-    Args:
-        entries: The answer key, resolved against ``corpus``.
-        corpus: The documents the entries were resolved against.
-
-    Returns:
-        The dataset labels (``doc_81_chunk_0``) of every golden chunk whose
-        exact text is also the text of another chunk in the corpus, each
-        once, in answer-key order.
+    the run reports which golden chunks are affected: by dataset label, each
+    once, in answer-key order.
     """
     positions = Counter(chunk.content for document in corpus.documents for chunk in document.chunks)
     by_doc_id = {document.doc_id: document for document in corpus.documents}
@@ -426,13 +386,10 @@ class BlurbFill:
     Attributes:
         reused: Chunks whose blurb the cache already held, written for the
             chunk's text as it is now.
-        generated: Chunks whose blurb this fill generated.
         empty: Chunks whose blurb is empty, reused and generated alike. The
             LLM was asked and returned nothing usable. The cache keeps that
             like any other blurb, so a rerun never asks for it again, and
             the chunk is ingested without a blurb.
-        generate_seconds: Wall-clock seconds the generating took; ``0.0``
-            when nothing was generated.
     """
 
     reused: int
@@ -442,20 +399,7 @@ class BlurbFill:
 
 
 def _missing_chunks(document: CookbookDocument, cache: BlurbCache) -> list[CookbookChunk]:
-    """List a document's chunks that the cache has no usable blurb for.
-
-    Args:
-        document: The document.
-        cache: The blurb cache.
-
-    Returns:
-        The chunks without a cached blurb, or with one written for other
-        chunk text, in order.
-
-    Raises:
-        ValueError: If the cache file was not written under this run's
-            settings (on the cache's first use).
-    """
+    """List a document's chunks without a usable cached blurb: none, or one for other text."""
     return [
         chunk
         for chunk in document.chunks
@@ -480,10 +424,6 @@ def check_served_model(llm: LLMClient, base_model: str) -> None:
     at ``/models`` and no ``--alias`` is set. The check passes when an id's
     file name is ``base_model``. A ``base_model`` inside a subfolder of the
     volume has to match the id's last path components.
-
-    Args:
-        llm: The chat client whose server is asked.
-        base_model: The configured model file (``settings.BASE_MODEL``).
 
     Raises:
         RuntimeError: If no served id names ``base_model``. The message
@@ -530,14 +470,11 @@ def fill_document_blurbs(
     say so. The eval flow's task retries the document, as it does a failed
     generation.
 
-    Between each generation and its append, the server is asked which
-    model it has loaded (``check_served_model``). llama.cpp answers
-    with whatever it has loaded, so a server restarted with another model
-    in the middle of a fill would otherwise go on writing that model's
-    blurbs into the file named for the model the fill started with. A blurb
-    is appended only when the server still serves the cache's model after
-    generating it. That costs one ``GET /v1/models`` per blurb, beside a
-    generation that takes seconds.
+    Between each generation and its append, ``check_served_model`` asks the
+    server which model it has loaded, so a blurb is appended only when the
+    server still serves the cache's model after generating it. That costs
+    one ``GET /v1/models`` per blurb, beside a generation that takes
+    seconds.
 
     What is missing is read from the cache on every call. A call that
     failed halfway has therefore left its blurbs behind, and the next call
@@ -548,21 +485,14 @@ def fill_document_blurbs(
     like any other. ``situate_context`` warns about it without knowing
     which chunk it was, so a second warning here names the chunk.
 
-    Args:
-        document: The document to fill.
-        cache: The blurb cache to read and append to.
-        llm: The chat client that writes the blurbs.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
     Returns:
         The number of blurbs generated; 0 when the document already had
         them all, in which case the LLM is not called and the document is
         not fitted.
 
     Raises:
-        ValueError: If ``verbose`` is invalid, or the cache file was not
-            written under this run's settings.
+        ValueError: If the cache file was not written under this run's
+            settings.
         RuntimeError: If the document needs a served token count and the
             server cannot give one (llama.cpp's ``/tokenize``); nothing is
             generated then. Or if, once a blurb is generated, the server
@@ -610,31 +540,19 @@ def fill_blurb_cache(
     document with such a chunk is then filled, one at a time, through
     ``fill_document``.
 
-    When there is something to generate, the server is first asked which
-    model it has loaded (``check_served_model``), so a server with
-    another model fails the fill before anything is generated.
-    ``fill_document_blurbs`` asks again after each generation, before
-    the blurb is written, so a server restarted with another model mid-fill
-    stops it there. A cache file is thus never written by another model
-    than the one it is named for. When there is nothing to generate, no
-    request goes to the LLM server at all.
+    When there is something to generate, ``check_served_model`` runs
+    first, so a server with another model fails the fill before anything is
+    generated. When there is nothing to generate, no request goes to the LLM
+    server at all.
 
     Args:
-        corpus: The documents whose chunks need blurbs.
-        cache: The blurb cache for this LLM and prompt.
-        llm: The chat client that writes the blurbs.
         fill_document: Fills one document. Called as
             ``fill_document(document, cache, llm, verbose=verbose)``; it
             must leave every chunk of the document with a blurb in
             ``cache``, or raise. ``fill_document_blurbs`` by default;
             the eval flow passes its Prefect task, so each document is a
             tracked task run that a retry resumes.
-        verbose: Console verbosity (0–2), passed to ``fill_document``;
-            defaults to ``settings.DEFAULT_VERBOSE``.
-        clock: Monotonic clock in seconds (the test seam).
-
-    Returns:
-        The fill's counts and the time the generating took.
+        clock: The test seam.
 
     Raises:
         ValueError: If the cache file was not written under this run's
@@ -717,21 +635,7 @@ def fill_blurb_cache(
 def _blurb(
     blurbs: Mapping[tuple[str, int], str] | None, document: CookbookDocument, chunk: CookbookChunk
 ) -> str | None:
-    """Look up one chunk's situating blurb.
-
-    Args:
-        blurbs: Each chunk's blurb by ``(document uuid, chunk index)``, or
-            ``None`` for an index without blurbs.
-        document: The chunk's document.
-        chunk: The chunk.
-
-    Returns:
-        The blurb; ``None`` when the index has none, or when the chunk's
-        is empty (an empty blurb is no blurb).
-
-    Raises:
-        KeyError: If ``blurbs`` is given and lacks the chunk.
-    """
+    """Look up one chunk's blurb; ``None`` for an index without blurbs, or an empty one."""
     if blurbs is None:
         return None
     return blurbs[(document.uuid, chunk.index)] or None
@@ -747,7 +651,7 @@ def ingest_prechunked(
     stages: IngestStages = PLAIN_STAGES,
     verbose: int,
 ) -> int:
-    r"""Ingest the corpus's chunks as they are into both stores.
+    r"""Ingest the corpus's chunks as they are into both stores; return how many were written.
 
     Production ingest (``varagity.ingest.loader.ingest_corpus``) minus
     its discover, parse and chunk stages, which the dataset has already
@@ -771,9 +675,6 @@ def ingest_prechunked(
     reach.
 
     Args:
-        corpus: The documents to ingest.
-        stores: The run's stores.
-        embeddings: Embeddings client for the passages.
         blurbs: Each chunk's situating blurb by ``(document uuid, chunk
             index)``, for a contextual index; ``None`` ingests the chunks
             bare. An empty blurb is stored as no blurb.
@@ -783,10 +684,6 @@ def ingest_prechunked(
             called. The plain stage functions by default
             (``PLAIN_STAGES``); the eval flow passes its Prefect tasks,
             so each call is a tracked task run.
-        verbose: Validated console verbosity.
-
-    Returns:
-        The number of chunks written.
 
     Raises:
         KeyError: If ``blurbs`` is given and lacks a chunk (nothing of that
@@ -855,9 +752,7 @@ def count_rerank_docs_over_cap(
     (``varagity.models.rerank.rerank_cap_unit``).
 
     Args:
-        corpus: The documents whose chunks are counted.
-        blurbs: Each chunk's blurb by ``(document uuid, chunk index)``. An
-            empty one is no blurb, as in the index.
+        blurbs: An empty one is no blurb, as in the index.
         max_tokens: The cap the rerank rows are measured under
             (``RERANK_MAX_DOC_TOKENS`` as the evals pin it:
             ``varagity.eval.evaluate.RerankCapWatch.max_doc_tokens``).
@@ -895,16 +790,7 @@ def count_rerank_docs_over_cap(
 
 
 def _golden_in_top_k(golden_ranks: Mapping[str, int | None], k: int) -> int:
-    """Count one question's golden chunks that a config ranked in its top k.
-
-    Args:
-        golden_ranks: Each golden ``chunk_id``'s 1-based rank, ``None``
-            where the config did not retrieve it.
-        k: The depth.
-
-    Returns:
-        The number of golden chunks ranked ``k`` or better.
-    """
+    """Count one question's golden chunks that a config ranked in its top k."""
     return sum(1 for rank in golden_ranks.values() if rank is not None and rank <= k)
 
 
@@ -927,7 +813,6 @@ def compare_rerank_inputs(
     Args:
         ranks: Each config's golden ranks per question, in answer-key order
             (a ``varagity.eval.evaluate.StrategyRun``'s ``ranks``).
-        k: The depth to compare at.
 
     Returns:
         ``k``, then the number of questions where content + blurb has the
@@ -995,40 +880,28 @@ def run_cookbook_eval(
     an error that names the fix.
 
     Args:
-        cookbook_dir: The folder holding ``codebase_chunks.json`` and
-            ``evaluation_set.jsonl`` (the vendored dataset; the results
-            document's ``dataset`` block names its source commit). The
-            blurb cache is read from, and written to, its ``blurbs/``
-            subfolder.
-        results_dir: Directory for the timestamped results JSON.
+        cookbook_dir: The vendored dataset. The blurb cache is read from,
+            and written to, its ``blurbs/`` subfolder.
         stages: Ingest stage seam for ``ingest_prechunked`` (the plain
             stage functions, or the Prefect tasks when invoked through the
             eval flow).
         fill_document: Per-document seam of the blurb fill
             (``fill_blurb_cache``): ``fill_document_blurbs``, or
             its Prefect task when invoked through the eval flow.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
 
     Returns:
-        The results document (also written to ``results_dir``), with a
-        ``"results_path"`` key naming the file. It uses the matrix
-        document's keys where they apply, and adds ``dataset``,
-        ``ambiguous_golden`` and each question's ``golden_labels``. For the
-        contextual index it also holds ``chat_model`` (the LLM that wrote
-        the blurbs) and ``blurbs`` (the cache file and the fill's counts,
-        a ``BlurbFill``). For the rerank rows it holds
-        ``rerank_max_doc_tokens`` (the document cap they and the over-cap
-        count used), ``rerank_max_query_tokens`` (the question cap they
-        used), ``rerank_cap_counted_in`` (``"tokens"``; ``"chars"`` when the
-        reranker's tokenizer could not be loaded; ``"mixed"`` when it loaded
-        partway through the run — the matrix's three fields, from
-        ``varagity.eval.evaluate.RerankCapWatch``),
-        ``rerank_docs_over_cap`` and ``rerank_input``, the
-        question-by-question comparison.
+        The results document. It uses the matrix document's keys where they
+        apply, and adds ``dataset``, ``ambiguous_golden`` and each
+        question's ``golden_labels``. For the contextual index it also holds
+        ``chat_model`` (the LLM that wrote the blurbs) and ``blurbs`` (the
+        cache file and the fill's counts, a ``BlurbFill``). For the rerank
+        rows it holds the matrix's three cap fields
+        (``varagity.eval.evaluate.RerankCapWatch``), whose document cap the
+        over-cap count used too, ``rerank_docs_over_cap`` and
+        ``rerank_input``, the question-by-question comparison.
 
     Raises:
-        ValueError: If ``verbose`` is invalid, a dataset file is malformed,
+        ValueError: If a dataset file is malformed,
             the blurb cache file was not written under this run's settings,
             the answer key doesn't match the ingested chunks, or the
             reranker rejects the request.
@@ -1078,16 +951,7 @@ def run_cookbook_eval(
     with ephemeral_stores() as stores:
 
         def ingest_dataset(index: EvalIndex, reingest: bool) -> int:
-            """Ingest the dataset's chunks as one index of the ephemeral stores.
-
-            Args:
-                index: The index to build: the chunks bare, or each with
-                    its cached blurb.
-                reingest: Replace what the stores already hold.
-
-            Returns:
-                The chunks written.
-            """
+            """Ingest the dataset's chunks as one index of the ephemeral stores."""
             return ingest_prechunked(
                 corpus,
                 stores=stores,

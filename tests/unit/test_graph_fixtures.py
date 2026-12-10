@@ -1,11 +1,11 @@
-"""Unit tests for the synthetic message corpus and its golden QA (spec_graphrag §12).
+"""Unit tests for the synthetic message corpus and its golden QA.
 
 Every assertion runs through the **product** path — build the database with
-``build_fixture_chat_db``, then read it back with the Phase-1 parser via
+``build_fixture_chat_db``, then read it back with the iMessage parser via
 ``batch_for_path`` — so a generator that writes something the parser can't
 recover fails here rather than in the bake-off. The ``full`` profile is
 exercised at a reduced message target (the ``message_target`` knob); the real
-10⁴ build runs in Phase 5.
+10⁴ build runs in ``test_graph_eval.py``.
 
 The module constants are repo-root-relative (the eval convention: every CLI
 command runs from the root), so the paths are re-anchored on ``__file__``
@@ -148,7 +148,7 @@ class TestScriptedRoundTrip:
         assert parsed["fx-hw-042"].timestamp == datetime(2024, 4, 2, 11, 20, tzinfo=UTC)
         years = {message.timestamp.year for message in batch.messages}
         assert min(years) < 2017 < max(years)
-        assert max(years) - min(years) >= 10  # a decade-spanning corpus (§12 Q2)
+        assert max(years) - min(years) >= 10  # a decade-spanning corpus
 
     def test_attributed_body_rows_decode_inside_the_fixture(
         self, tmp_path: Path, settings_env: Callable[..., None]
@@ -255,7 +255,7 @@ class TestFillerDiscipline:
             tmp_path, settings_env, profile="full", message_target=self._TARGET
         )
         assert manifest.message_count == len(batch.messages) == self._TARGET
-        assert PROFILE_TARGETS["full"] > 10_000  # the shipped profile clears §12 Q2
+        assert PROFILE_TARGETS["full"] > 10_000  # the shipped profile clears 10⁴
         assert PROFILE_TARGETS["smoke"] == 0  # scripted only
 
     def test_filler_is_thread_shaped_and_spans_both_epoch_eras(
@@ -363,7 +363,7 @@ class TestGraphGoldenQA:
         assert set(getattr(annotation, "__args__", ())) == set(GRAPH_GOLDEN_KINDS)
 
     def test_every_required_guid_exists_in_the_smoke_corpus(self, tmp_path: Path) -> None:
-        """Goldens are authored against scripted messages only (plan decision #11)."""
+        """Goldens are authored against scripted messages only."""
         manifest = _build(tmp_path / "smoke.db", profile="smoke")
         available = set(manifest.guids)
         for entry in load_graph_golden(_GOLDEN):

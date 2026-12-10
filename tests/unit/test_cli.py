@@ -169,7 +169,7 @@ class TestIngestCommand:
         assert seen == [2]
 
     def test_verbose_flag_accepted_after_subcommand(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The plan's canonical invocation is `main.py ingest -v 1`."""
+        """`main.py ingest -v 1` works as well as `main.py -v 1 ingest`."""
         seen: list[int] = []
         monkeypatch.setattr(
             cli_app,
@@ -215,7 +215,7 @@ class TestChatCommand:
         assert "<think>" not in out
 
     def test_history_accumulates_across_turns_oldest_first(self, chat_harness: dict) -> None:
-        """spec_v3 §4.8: the loop's in-memory history feeds each next turn."""
+        """The loop's in-memory history feeds each next turn."""
         chat_harness["inputs"] = ["first?", "second?", ":quit"]
         with console.capture():
             assert cli_app.run(["-v", "0"]) == 0
@@ -254,7 +254,7 @@ class TestChatCommand:
 
 
 class TestCorpusLocked:
-    """A restore holding the corpus refuses the CLI's ingest in one line (ADR-019)."""
+    """A restore holding the corpus refuses the CLI's ingest in one line."""
 
     @staticmethod
     def _locked(*args: object, **kwargs: object) -> IngestSummary:
@@ -338,7 +338,7 @@ class _ProbeStore:
 
 
 class TestRestoreProbe:
-    """``_restore_refusal`` asks the corpus lock the way an ingest takes it (ADR-019)."""
+    """``_restore_refusal`` asks the corpus lock the way an ingest takes it."""
 
     def test_a_held_lock_is_the_refusal(self, monkeypatch: pytest.MonkeyPatch) -> None:
         store = _ProbeStore(held=True)
@@ -370,7 +370,7 @@ class TestRestoreProbe:
 
 class TestShowMatches:
     def test_trace_column_renders_badges(self) -> None:
-        """A traced chunk's rank provenance reaches the matches table (spec_v2 §9.2)."""
+        """A traced chunk's rank provenance reaches the matches table."""
         traced = _chunk(0, "Lantern output details.").model_copy(
             update={
                 "trace": RetrievalTrace(

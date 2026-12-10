@@ -1,4 +1,4 @@
-"""Ephemeral backing stores via testcontainers (plan decision #4).
+"""Ephemeral backing stores via testcontainers.
 
 The eval harness measures against throwaway Postgres/Elasticsearch
 containers so the live corpus is never touched; the integration and e2e
@@ -9,7 +9,8 @@ Elasticsearch tuning — shared by both consumers.
 ``testcontainers`` lives in the ``eval`` dependency group (installed with
 the dev group, or via ``uv run --group eval``); its import is deferred to
 call time so importing this module — which the CLI does on every start via
-the eval wiring — never requires it.
+the eval wiring — never requires it, and a call without it raises
+``ModuleNotFoundError``.
 
 Operational notes baked in:
 
@@ -44,15 +45,7 @@ SCHEMA_PATH = Path(__file__).parents[1] / "stores" / "schema.sql"
 
 @contextmanager
 def ephemeral_postgres() -> Iterator[str]:
-    """Run a throwaway pgvector Postgres with ``schema.sql`` applied.
-
-    Yields:
-        A libpq conninfo string for the container.
-
-    Raises:
-        ModuleNotFoundError: If ``testcontainers`` is not installed (the
-            ``eval`` dependency group).
-    """
+    """Run a throwaway pgvector Postgres with ``schema.sql`` applied; yield its conninfo."""
     from testcontainers.postgres import PostgresContainer
 
     with PostgresContainer(POSTGRES_IMAGE) as container:
@@ -71,15 +64,7 @@ def ephemeral_postgres() -> Iterator[str]:
 
 @contextmanager
 def ephemeral_elasticsearch() -> Iterator[str]:
-    """Run a throwaway single-node Elasticsearch (BM25 store backing).
-
-    Yields:
-        The container's base URL.
-
-    Raises:
-        ModuleNotFoundError: If ``testcontainers`` is not installed (the
-            ``eval`` dependency group).
-    """
+    """Run a throwaway single-node Elasticsearch (BM25 store backing); yield its base URL."""
     from testcontainers.elasticsearch import ElasticSearchContainer
 
     container = (
@@ -97,14 +82,11 @@ def ephemeral_elasticsearch() -> Iterator[str]:
 
 @dataclass(frozen=True)
 class EphemeralStores:
-    """Connected store clients over the throwaway containers.
+    """Store clients over the throwaway containers, plus their addresses for raw assertions.
 
     Attributes:
-        store: Vector store on the ephemeral Postgres.
-        bm25: BM25 store on the ephemeral Elasticsearch (index not yet
-            created — the ingest loader creates it idempotently).
-        pg_conninfo: The Postgres conninfo, for raw assertions.
-        es_url: The Elasticsearch base URL, for raw assertions.
+        bm25: Its index is not created yet; the ingest loader creates it
+            idempotently.
     """
 
     store: ContextualVectorDB
@@ -117,16 +99,7 @@ class EphemeralStores:
 def ephemeral_stores(index_name: str = "varagity_eval_bm25") -> Iterator[EphemeralStores]:
     """Run both throwaway containers and yield connected store clients.
 
-    Args:
-        index_name: BM25 index name inside the ephemeral Elasticsearch.
-
-    Yields:
-        The connected stores (closed, with their containers stopped, on
-        exit).
-
-    Raises:
-        ModuleNotFoundError: If ``testcontainers`` is not installed (the
-            ``eval`` dependency group).
+    On exit the clients close and the containers stop.
     """
     with ExitStack() as stack:
         conninfo = stack.enter_context(ephemeral_postgres())

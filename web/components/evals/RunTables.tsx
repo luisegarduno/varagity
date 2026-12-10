@@ -49,13 +49,12 @@ export function RunTables({
 }
 
 /**
- * A table drawn closed, as the mockup's state 5 draws the chunker sweep:
- * its title is the button that opens it, and the table, with the lines
- * under it, sits in the panel. The panel stays in the page while it is
- * closed (`hiddenUntilFound`), so the browser's find in page opens it on a
- * match, as a `<details>` would. Nothing is remembered: its key names the
- * runs it is from (`RunTables`), so another run, or another comparison,
- * opens with it closed again.
+ * A table drawn closed, as the chunker sweep is: its title is the button
+ * that opens it, and the table, with the lines under it, sits in the panel.
+ * The panel stays in the page while it is closed (`hiddenUntilFound`), so
+ * the browser's find in page opens it on a match, as a `<details>` would.
+ * Nothing is remembered: its key names the runs it is from (`RunTables`), so
+ * another run, or another comparison, opens with it closed again.
  */
 function CollapsedTable({ table }: { table: RunTable }) {
   return (

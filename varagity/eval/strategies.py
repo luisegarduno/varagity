@@ -1,4 +1,4 @@
-"""The retrieval strategy table: every strategy and both indexes (spec §16).
+"""The retrieval strategy table: every strategy and both indexes.
 
 The one place the retrieval evals' rows are declared. A **strategy** is one
 way of retrieving chunks for a question (semantic, hybrid, hybrid + rerank,
@@ -48,10 +48,9 @@ class EvalIndex:
     """One ingest of an eval's chunks: the ``{index}`` half of a config key.
 
     Attributes:
-        key: The index's name in config keys and result files.
         label: The heading its configs sit under in a results table.
-        contextualize: Whether the index has blurbs — the ``CONTEXTUALIZE``
-            pin its ingest and its measurements run under.
+        contextualize: The ``CONTEXTUALIZE`` pin its ingest and its
+            measurements run under.
     """
 
     key: str
@@ -82,12 +81,8 @@ class RetrieverDeps:
     clients — so every row's retriever reads the same index.
 
     Attributes:
-        stores: The ephemeral stores the run ingests into.
-        embeddings: Embeddings client (query encoding, HyDE passages).
-        rerank: Cross-encoder client for the rerank rows.
-        llm: Chat client for the rows that call the LLM per question (the
-            HyDE rows); ``None`` leaves them to resolve one via the model
-            registry.
+        llm: For the rows that call the LLM per question (the HyDE rows);
+            ``None`` leaves them to resolve one via the model registry.
     """
 
     stores: EphemeralStores
@@ -101,11 +96,6 @@ class Strategy:
     """One row of the strategy table: the ``{strategy}`` half of a config key.
 
     Attributes:
-        key: The strategy's name in config keys and result files.
-        label: The display label written into each of its result configs.
-        build: Builds the row's retriever over one run's stores and clients.
-        indexes: Keys of the indexes the row is measured on (both, unless
-            the row says otherwise).
         six: Whether the row is one of the six Contextual Retrieval
             strategies, on every index it lists.
         llm_per_query: Whether retrieving calls the LLM for every question
@@ -121,65 +111,29 @@ class Strategy:
 
 
 def config_key(strategy: Strategy, index: EvalIndex) -> str:
-    """Name the config that measures one strategy on one index.
-
-    Args:
-        strategy: The table row.
-        index: The index it is measured on.
-
-    Returns:
-        ``{strategy}_{index}`` — ``hybrid_rerank_contextual``, say.
-    """
+    """Name the config that measures one strategy on one index: ``{strategy}_{index}``."""
     return f"{strategy.key}_{index.key}"
 
 
 def _semantic(deps: RetrieverDeps) -> Retriever:
-    """Build the dense retriever (pgvector cosine).
-
-    Args:
-        deps: The run's stores and clients.
-
-    Returns:
-        The retriever.
-    """
+    """Build the dense retriever (pgvector cosine)."""
     return SemanticRetriever(store=deps.stores.store, embeddings=deps.embeddings)
 
 
 def _bm25(deps: RetrieverDeps) -> Retriever:
-    """Build the sparse retriever (Elasticsearch BM25).
-
-    Args:
-        deps: The run's stores and clients.
-
-    Returns:
-        The retriever.
-    """
+    """Build the sparse retriever (Elasticsearch BM25)."""
     return BM25Retriever(bm25=deps.stores.bm25, store=deps.stores.store)
 
 
 def _hybrid(deps: RetrieverDeps) -> Retriever:
-    """Build the rank-fusion retriever over both stores.
-
-    Args:
-        deps: The run's stores and clients.
-
-    Returns:
-        The retriever.
-    """
+    """Build the rank-fusion retriever over both stores."""
     return HybridRetriever(
         store=deps.stores.store, bm25=deps.stores.bm25, embeddings=deps.embeddings
     )
 
 
 def _hyde(deps: RetrieverDeps) -> Retriever:
-    """Build HyDE over hybrid: the dense arm searches with an LLM-written passage.
-
-    Args:
-        deps: The run's stores and clients.
-
-    Returns:
-        The retriever.
-    """
+    """Build HyDE over hybrid: the dense arm searches with an LLM-written passage."""
     return HydeRetriever(base=_hybrid(deps), llm=deps.llm, embeddings=deps.embeddings)
 
 
@@ -192,12 +146,8 @@ def _rerank(
     pool while the cross-encoder still judges the real query.
 
     Args:
-        base: Builds the retriever that produces the candidate pool.
         include_context: Whether the reranker reads each candidate's blurb
             alongside its content. ``False`` is the content-only row.
-
-    Returns:
-        The builder of the reranked retriever.
     """
 
     def build(deps: RetrieverDeps) -> Retriever:

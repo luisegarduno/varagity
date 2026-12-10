@@ -37,20 +37,6 @@ _EXCLUDED = (
 # does. Each entry is a list of path prefixes. A sweep deletes its area once the
 # area is clean, and the last test below fails on an area with nothing left to exempt.
 _NOT_YET_SWEPT: dict[str, list[str]] = {
-    "eval and the CLI": [
-        "varagity/eval/",
-        "varagity/cli/",
-        "tests/unit/test_eval_",
-        "tests/unit/test_graph_eval.py",
-        "tests/unit/test_graph_fixtures.py",
-        "tests/unit/test_cli",
-        "tests/integration/test_cookbook_eval.py",
-        "web/lib/evals.ts",
-        "web/lib/__tests__/evals.test.ts",
-        "web/components/evals/",
-        "web/app/evals/page.tsx",
-        "web/e2e/evals.spec.ts",
-    ],
     "the platform and the app shell": [
         "varagity/__init__.py",
         "varagity/config.py",

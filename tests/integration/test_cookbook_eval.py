@@ -248,7 +248,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     llm = SituatingLLM(dataset)
     document, held, embeddings, reranker = run(llm)
 
-    # ── the fill: every blurb generated once, into the file the document names ──
+    # The fill: every blurb generated once, into the file the document names.
     assert llm.asked == [chunk["chunk_id"] for raw in DOCUMENTS for chunk in raw["chunks"]]
     assert llm.models_asked == 1 + N_CHUNKS  # up front, then after each generation
     prompt_sha256 = hashlib.sha256(CONTEXTUAL_PROMPT.encode()).hexdigest()
@@ -262,7 +262,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     ) == (0, N_CHUNKS, 0)
     assert len(cache_path.read_bytes().splitlines()) == 1 + N_CHUNKS  # the header, then a line each
 
-    # ── identity: what the two files resolve to is what the stores held ──
+    # Identity: what the two files resolve to is what the stores held.
     doc_ids = {
         raw["original_uuid"]: derive_doc_id(
             raw["original_uuid"], content_hash(raw["content"].encode())
@@ -306,8 +306,8 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     assert [row[5] for row in held["contextual"]["chunks"]] == blurbs
     assert all(row[6] == f"{row[5]}\n\n{row[4]}" for row in held["contextual"]["chunks"])
 
-    # ── the strict answer-key check passed: the run got past it, and every
-    # golden id it scored against is one of the stored chunks ──
+    # The strict answer-key check passed: the run got past it, and every
+    # golden id it scored against is one of the stored chunks.
     assert [query["query"] for query in document["per_query"]] == questions
     assert [query["golden"] for query in document["per_query"]] == [
         [f"{doc_ids[uuid]}::{index}" for uuid, index in pairs] for _, pairs in QUESTIONS
@@ -325,7 +325,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     # doc_2 opens with the same header as the golden doc_1 chunk 0.
     assert document["ambiguous_golden"] == ["doc_1_chunk_0"]
 
-    # ── every config carries its three fields beside its scores ──
+    # Every config carries its three fields beside its scores.
     measured = [
         (row, index) for index in INDEXES for row in NO_LLM_PER_QUERY if index.key in row.indexes
     ]
@@ -354,7 +354,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     assert document["indexes"] == [{"key": index.key, "label": index.label} for index in INDEXES]
     assert list(document["ingest_seconds"]) == [index.key for index in INDEXES]
 
-    # ── the model services: one ping, then each rerank row's questions ──
+    # The model services: one ping, then each rerank row's questions.
     assert reranker.calls[0] == ("ping", ["pong"])
     assert [query for query, _ in reranker.calls[1:]] == questions * 3
     # On the non-contextual index the reranker judged the chunks as they are
@@ -370,8 +370,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     # One query encoding per question for each config but BM25's.
     assert sorted(embeddings.query_calls) == sorted(7 * questions)
 
-    # ── the rerank reports ──
-    # Eight chunks fit inside the top ten whoever orders them: all tied.
+    # The rerank reports. Eight chunks fit inside the top ten whoever orders them: all tied.
     assert document["rerank_input"] == {
         "k": 10,
         "content_and_blurb_better": 0,
@@ -386,7 +385,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     ) == (768, 256, "chars")
     assert document["rerank_docs_over_cap"] == {"content_only": 0, "content_and_blurb": 0}
 
-    # ── the file is written, as the document that was returned ──
+    # The file is written, as the document that was returned.
     assert document["kind"] == "cookbook_retrieval"
     assert document["dataset"] == {
         "repo": "anthropics/claude-cookbooks",
@@ -404,7 +403,7 @@ def test_the_runner_measures_both_indexes_against_real_stores_and_reuses_its_blu
     written = json.loads(path.read_text(encoding="utf-8"))
     assert written == {key: value for key, value in document.items() if key != "results_path"}
 
-    # ── a second run: new stores, new clients, the same cache file ──
+    # A second run: new stores, new clients, the same cache file.
     cache_before = cache_path.read_bytes()
     # The server has another model loaded by now, which a full cache never notices.
     later_llm = SituatingLLM(dataset, models=["/models/another.gguf"])

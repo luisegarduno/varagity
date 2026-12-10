@@ -73,9 +73,6 @@ _QUESTIONS = 12
 _POOL = [f"doc_{doc}_chunk_{chunk}" for doc in range(10) for chunk in range(6)]
 
 
-# ── measured runs ────────────────────────────────────────────────────────
-
-
 class _Ranked:
     """A retriever returning a fixed ranked list per question."""
 
@@ -141,9 +138,6 @@ def measured_run(*, cookbook: bool = True, seed: int = 7) -> dict[str, Any]:
     else:
         document["corpus"] = "tests/fixtures/corpus"
     return document
-
-
-# ── the fake client ──────────────────────────────────────────────────────
 
 
 def _stored(value: Any) -> Any:
@@ -399,9 +393,6 @@ def _import(
     return import_run(name, results_dir=results_dir, client=phoenix, **options)
 
 
-# ── question_scores and import_order ─────────────────────────────────────
-
-
 class TestQuestionScores:
     def test_recall_then_pass_at_each_k(self) -> None:
         ranks = {"a": 1, "b": 7, "c": None}
@@ -468,9 +459,6 @@ class TestImportOrder:
 
     def test_a_document_without_configs_orders_nothing(self) -> None:
         assert import_order({}) == []
-
-
-# ── an import ────────────────────────────────────────────────────────────
 
 
 class TestImport:
@@ -549,7 +537,7 @@ class TestImport:
     def test_each_experiments_means_are_its_configs_scores_in_the_file(
         self, tmp_path: Path, phoenix: FakePhoenix, cookbook: bool
     ) -> None:
-        """★ The upload carries the numbers ``/evals`` charts, at every k."""
+        """The upload carries the numbers ``/evals`` charts, at every k."""
         name = COOKBOOK_RUN if cookbook else MATRIX_RUN
         document = measured_run(cookbook=cookbook)
         write_run(tmp_path, name, document)
@@ -716,9 +704,6 @@ class TestImportingAgain:
         assert len(phoenix.experiments_of(COOKBOOK_RUN)) == 8
 
 
-# ── refusals before Phoenix is contacted ─────────────────────────────────
-
-
 def _changed(document: dict[str, Any], change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     change(document)
     return document
@@ -859,8 +844,6 @@ class TestRefusedBeforeAnyCall:
         assert phoenix.calls == []
 
 
-# ── Phoenix failing ──────────────────────────────────────────────────────
-
 _REQUEST = httpx.Request("GET", f"{DEFAULT_URL}/v1/datasets")
 # One of Phoenix's pages, and the listing under it: Phoenix answers it with
 # the app's HTML.
@@ -938,7 +921,7 @@ class TestPhoenixFailing:
     def test_a_refused_listing_gets_the_advice_its_status_calls_for(
         self, tmp_path: Path, status: int, message: str
     ) -> None:
-        """★ Only a 401 or a 403 is about a login.
+        """Only a 401 or a 403 is about a login.
 
         The listing is an import's first request, so it is where a wrong
         address shows: a 404 (Varagity's own API answers it so) or a
@@ -975,7 +958,7 @@ class TestPhoenixFailing:
     def test_an_address_that_is_not_one_is_refused_before_any_request(
         self, tmp_path: Path, url: str, reason: str
     ) -> None:
-        """★ Not a traceback, and not "start Phoenix": the address is what's wrong.
+        """Not a traceback, and not "start Phoenix": the address is what's wrong.
 
         Through the real client, with no route to answer a request. httpx
         refuses an address it can't parse as it builds the client, with an
@@ -1086,7 +1069,7 @@ class TestPhoenixFailing:
     def test_a_score_phoenix_refused_is_not_a_success(
         self, tmp_path: Path, phoenix: FakePhoenix
     ) -> None:
-        """★ Only Phoenix's own copy shows a score it refused to store.
+        """Only Phoenix's own copy shows a score it refused to store.
 
         The client logs the refusal and returns that score like the rest: no
         error, only a placeholder id. Phoenix's mean for the config would be
@@ -1129,7 +1112,7 @@ class TestPhoenixFailing:
     def test_a_page_as_the_address_ends_the_cli_with_one_line_and_exit_1(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """★ ``--url`` at a page of Phoenix, through the real client: not a traceback.
+        """``--url`` at a page of Phoenix, through the real client: not a traceback.
 
         As Phoenix 22.1 does, the page answers the dataset listing with 200
         and itself, and the client fails to read that as JSON.
@@ -1156,7 +1139,7 @@ class TestPhoenixFailing:
     def test_a_malformed_url_ends_the_cli_with_one_line_and_exit_1(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, reason: str
     ) -> None:
-        """★ ``--url`` httpx can't parse, through the real client: not a traceback.
+        """``--url`` httpx can't parse, through the real client: not a traceback.
 
         httpx refuses such an address as it builds the client, with an
         ``InvalidURL`` that is no ``HTTPError``.
@@ -1170,8 +1153,6 @@ class TestPhoenixFailing:
         (line,) = capture.get().splitlines()
         assert line == f"Not importing: {_not_an_address(url, reason)}"
 
-
-# ── the read-back, through the real client ───────────────────────────────
 
 _EXPERIMENT_ID = "RXhwZXJpbWVudDox"
 _EXPERIMENT_URL = f"{DEFAULT_URL}/v1/experiments/{_EXPERIMENT_ID}"
@@ -1253,7 +1234,7 @@ class TestTheReadBack:
 
 
 def test_importing_the_importer_imports_no_phoenix() -> None:
-    """★ ``arize-phoenix-client`` loads inside ``import_run``, never on import.
+    """``arize-phoenix-client`` loads inside ``import_run``, never on import.
 
     The CLI imports this module on every start, and the API image has no
     eval group. Checked in a fresh interpreter: this one already holds
