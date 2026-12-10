@@ -255,7 +255,7 @@
       "id": 12,
       "type": "timeseries",
       "title": "Documents in corpus by file type",
-      "description": "Corpus composition by format (pdf/txt/md + the v2 office/web modalities).",
+      "description": "Corpus composition by file type: pdf, txt and md, plus the office, web and image formats.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
