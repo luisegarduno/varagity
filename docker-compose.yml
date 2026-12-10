@@ -1,3 +1,8 @@
+# Pinned, so the volumes are varagity_<volume> (the names the docs use)
+# whatever the checkout's folder is called. The fixed container_names
+# already allow only one stack per host.
+name: varagity
+
 services:
 
   llamacpp:
