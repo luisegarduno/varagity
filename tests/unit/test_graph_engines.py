@@ -666,7 +666,7 @@ class TestLightRAGSessionLoop:
 
         async def slow_process() -> None:
             entered.set()
-            while not released.is_set():  # noqa: ASYNC110 (a test's hand-rolled gate)
+            while not released.is_set():  # a test's hand-rolled gate
                 await asyncio.sleep(0.001)
 
         rag.apipeline_process_enqueue_documents = slow_process  # type: ignore[method-assign]

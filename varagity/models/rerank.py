@@ -193,7 +193,9 @@ class _TokenizerLoader:
                 tokenizer = Tokenizer.from_pretrained(source)
             tokenizer.no_truncation()
             tokenizer.no_padding()
-        except Exception as error:  # noqa: BLE001 — any load failure (network, rate limit, cache perms, no such repo, unreadable file) degrades the same way
+        except Exception as error:
+            # Any load failure (network, rate limit, cache perms, no such repo,
+            # unreadable file) degrades the same way.
             self._fail(source, error, on_disk=on_disk, named=bool(settings.RERANK_TOKENIZER))
             return None
         if self._failures:

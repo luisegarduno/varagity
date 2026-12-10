@@ -109,10 +109,12 @@ line-length = 100
 [tool.ruff.lint]
 # E/W/F = pycodestyle + Pyflakes (flake8 parity), I = isort, B = bugbear,
 # SIM = simplify, UP = pyupgrade, D = pydocstyle (docstring enforcement),
-# TID251 = banned APIs.
-select = ["E", "W", "F", "I", "B", "SIM", "UP", "D", "TID251"]
+# TID251 = banned APIs, RUF100 = a noqa that suppresses nothing, T20 = print.
+select = ["E", "W", "F", "I", "B", "SIM", "UP", "D", "TID251", "RUF100", "T20"]
+ignore = ["D417"]  # Args: lists only the parameters that carry a why
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.getenv".msg = "Read configuration through varagity.config.get_settings()."
 "tenacity.retry".msg = "Retry through varagity.retry_policy.transient_retry."
 "tenacity.Retrying".msg = "Retry through varagity.retry_policy.transient_retry."
 "tenacity.AsyncRetrying".msg = "Retry through varagity.retry_policy.transient_retry."
@@ -123,11 +125,15 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 # Tests don't need docstrings on every function/module.
 "tests/**" = ["D1"]
+"scripts/**" = ["T20"]
+"varagity/graph/sources/imessage.py" = ["T20"]  # the __main__ inspection block
+"tests/bakeoff/**" = ["T20"]                    # prints the bake-off's answers for a person to read
 
 [tool.mypy]
 python_version = "3.12"
 disallow_untyped_defs = true
 warn_return_any = true
+warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 # Ships no py.typed marker; imported (deferred) by varagity.eval.containers.

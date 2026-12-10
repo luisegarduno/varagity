@@ -17,6 +17,7 @@ const NO_USE_EFFECT = [
 ].join(" ");
 
 const eslintConfig = defineConfig([
+  { linterOptions: { reportUnusedDisableDirectives: "error" } },
   ...nextVitals,
   ...nextTs,
   {
