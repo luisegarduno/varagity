@@ -40,13 +40,13 @@ So a retry in the same process writes a line of its own, as a new run would.
 - Any other line that is not a blurb line is skipped with a warning: its
   chunk is a miss.
 - A blurb written for other chunk text (its ``chunk_sha256`` differs) is a
-  miss too (:meth:`BlurbCache.lookup`).
+  miss too (``BlurbCache.lookup``).
 
 An empty blurb is a blurb like any other: the LLM was asked and returned
 nothing usable, and asking again on every run would never fill the cache.
 
 This module is the file format only. It knows nothing of the dataset whose
-blurbs it holds: :mod:`varagity.eval.cookbook` decides what is missing and
+blurbs it holds: ``varagity.eval.cookbook`` decides what is missing and
 generates it. One process writes a cache file at a time.
 """
 
@@ -88,9 +88,9 @@ class _CachedBlurb:
 class BlurbCache:
     """One LLM's blurbs for one prompt, in one append-only file.
 
-    Nothing is read until the cache is first used. :meth:`load` reads the
+    Nothing is read until the cache is first used. ``load`` reads the
     file again from disk; the other methods read it once and then answer
-    from memory, which :meth:`append` keeps in step with the file. An
+    from memory, which ``append`` keeps in step with the file. An
     append that fails forgets that memory, so the next use reads the file
     again.
 
@@ -155,13 +155,13 @@ class BlurbCache:
         first, and a refused file is left as it is. A torn last line (one
         that does not parse) is dropped, with a warning, and cut off the
         file. A whole last line that lost its newline is kept, and the next
-        :meth:`append` ends it. A line that is not a blurb line is skipped,
+        ``append`` ends it. A line that is not a blurb line is skipped,
         with a warning. Where a chunk has several lines, the last one
         counts.
 
         Returns:
             Each cached blurb by ``(document uuid, chunk index)``, whatever
-            chunk text it was written for (:meth:`lookup` checks that).
+            chunk text it was written for (``lookup`` checks that).
 
         Raises:
             ValueError: If the file's first line is not this run's header.
@@ -185,7 +185,7 @@ class BlurbCache:
 
         Raises:
             ValueError: If the file's first line is not this run's header
-                (on first use; see :meth:`load`).
+                (on first use; see ``load``).
         """
         cached = self._loaded().get((doc_uuid, index))
         if cached is None or cached.chunk_sha256 != chunk_sha256:
@@ -214,7 +214,7 @@ class BlurbCache:
 
         Raises:
             ValueError: If the file's first line is not this run's header
-                (on first use; see :meth:`load`), or an argument could not
+                (on first use; see ``load``), or an argument could not
                 be read back (an empty uuid or hash, a negative index).
                 Nothing is written either way.
             OSError: If the line could not be written, whether the write or
@@ -253,7 +253,7 @@ class BlurbCache:
 
         Raises:
             ValueError: If the file's first line is not this run's header
-                (on first use; see :meth:`load`).
+                (on first use; see ``load``).
         """
         return {key: cached.blurb for key, cached in self._loaded().items()}
 
@@ -275,7 +275,7 @@ class BlurbCache:
 
         Nothing is changed in a file whose header is refused. Otherwise a
         torn last line is cut off the file, and a whole last line that lost
-        its newline is kept, for :meth:`append` to end.
+        its newline is kept, for ``append`` to end.
 
         Returns:
             The file's blurbs by ``(document uuid, chunk index)``; empty
@@ -374,7 +374,7 @@ class BlurbCache:
 
         Raises:
             ValueError: If the line is not a header, or its header differs
-                from :attr:`header` in any field.
+                from ``header`` in any field.
         """
         try:
             first = json.loads(line)
@@ -422,7 +422,7 @@ def _parses(line: bytes) -> bool:
         line: The line, without a newline.
 
     Returns:
-        Whether the line parses as JSON. A line :func:`_encode` wrote never
+        Whether the line parses as JSON. A line ``_encode`` wrote never
         does once it is cut short of its closing brace: no strict prefix of
         a JSON object parses.
     """

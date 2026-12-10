@@ -2,7 +2,7 @@
 
 The workdir is laid out with the file names LightRAG 1.5.4 actually writes,
 plus the repo's two sidecars written by their real writers; the service is
-the real :class:`~varagity.graph.service.GraphService` over a fake engine
+the real ``varagity.graph.service.GraphService`` over a fake engine
 (``test_graph_service.py``'s), so the write lock under test is the one every
 build takes. Bundles are real zips in ``tmp_path``.
 """

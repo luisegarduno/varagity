@@ -1,6 +1,6 @@
 """Store-derived corpus gauges: the spec_v3 §6.1a scrape-time collector.
 
-The ingest counters in :mod:`varagity.observability.metrics` answer "what
+The ingest counters in ``varagity.observability.metrics`` answer "what
 did *this process* do" — and they are the wrong instrument for "how big is
 my corpus". Ingestion is rare and bursty, so a counter sits flat for hours
 and ``increase()`` over it is ``0``; worse, after an API restart the series
@@ -16,7 +16,7 @@ they also show CLI ingests, which record into a never-scraped registry.
 Failure posture: a store outage must degrade ``/metrics``, never 500 it.
 The last good snapshot is re-served (going stale) and a fresh process with
 no snapshot yet emits the gauges with no samples at all.
-:data:`varagity.observability.metrics.DEPENDENCY_UP` is what reports store
+``varagity.observability.metrics.DEPENDENCY_UP`` is what reports store
 health; these gauges deliberately do not. A backup restore is the same
 posture: its ``TRUNCATE`` holds both tables until it commits (ADR-019), so
 the gauge connection carries a lock timeout — a scrape during the load gives
@@ -106,8 +106,8 @@ class CorpusCollector(Collector):
     """Expose the corpus gauges, querying pgvector at scrape time.
 
     Registered in the default registry by the API's app factory when
-    ``METRICS_ENABLED`` (:func:`register_corpus_collector`). A short TTL
-    (:data:`CACHE_TTL_SECONDS`) bounds the query rate; a store outage
+    ``METRICS_ENABLED`` (``register_corpus_collector``). A short TTL
+    (``CACHE_TTL_SECONDS``) bounds the query rate; a store outage
     serves the last good snapshot rather than raising.
     """
 
@@ -121,7 +121,7 @@ class CorpusCollector(Collector):
 
         Args:
             store_factory: Builds a connected store per refresh (override
-                seam for tests); :func:`gauge_store`, with its lock timeout,
+                seam for tests); ``gauge_store``, with its lock timeout,
                 by default. Called inside a ``with`` block, so the
                 connection closes after every refresh.
             ttl_seconds: How long a snapshot is served before re-querying.
@@ -137,7 +137,7 @@ class CorpusCollector(Collector):
         """Declare the gauge families without touching the store.
 
         Registration calls this to detect duplicate names; without it
-        ``prometheus_client`` would call :meth:`collect` at registration
+        ``prometheus_client`` would call ``collect`` at registration
         time, turning app startup into a database query.
 
         Returns:
@@ -221,7 +221,7 @@ class CorpusCollector(Collector):
                 families with no samples (never-reachable store).
 
         Returns:
-            One family per :data:`CORPUS_GAUGES` entry, in catalog order.
+            One family per ``CORPUS_GAUGES`` entry, in catalog order.
         """
         documents = GaugeMetricFamily(_DOCS, "Documents currently in the corpus (from pgvector).")
         chunks = GaugeMetricFamily(_CHUNKS, "Chunks currently stored (from pgvector).")

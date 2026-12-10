@@ -1,1 +1,1 @@
-"""Human-facing verbose/debug console rendering (see :mod:`varagity.debug.show`)."""
+"""Human-facing verbose/debug console rendering (see ``varagity.debug.show``)."""

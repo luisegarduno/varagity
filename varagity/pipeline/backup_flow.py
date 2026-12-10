@@ -1,9 +1,9 @@
 """Prefect backup flows: export and restore, for both corpora (ADR-019).
 
-Thin ``@flow`` shells over :func:`varagity.backup.rag.export_rag`,
-:func:`varagity.backup.rag.restore_rag`,
-:func:`varagity.backup.graph.export_graph` and
-:func:`varagity.backup.graph.restore_graph`, for the reason the graph build
+Thin ``@flow`` shells over ``varagity.backup.rag.export_rag``,
+``varagity.backup.rag.restore_rag``,
+``varagity.backup.graph.export_graph`` and
+``varagity.backup.graph.restore_graph``, for the reason the graph build
 is one: the work belongs to the backup package (one corpus snapshot and one
 all-or-nothing bundle write; one replacing transaction and one index
 rebuild; one copy of the graph's workdir under its write lock; one extract

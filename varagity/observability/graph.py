@@ -17,7 +17,7 @@ the engine (stage-2 decision #18):
   dashboard rather than only in the tab.
 * ``varagity_graph_entities`` / ``_relations`` / ``_messages`` come from the
   summary sidecar every build and delete refreshes
-  (:mod:`varagity.graph.manifest`), which exists precisely so a status poll
+  (``varagity.graph.manifest``), which exists precisely so a status poll
   or a scrape never walks a multi-megabyte graphml.
 
 Opening a session here would be worse than slow: the engine is
@@ -31,7 +31,7 @@ the last good snapshot (going stale) rather than raising, because a scrape
 that 500s takes ``/metrics`` down including the metrics that are fine. An
 **unbuilt** graph is not an error and not a zero: the families are emitted
 with no samples at all, the same honesty
-:class:`~varagity.api.schemas.GraphStatusOut` keeps when it reports ``None``
+``varagity.api.schemas.GraphStatusOut`` keeps when it reports ``None``
 rather than ``0`` for a graph nothing has been extracted into yet.
 """
 
@@ -135,8 +135,8 @@ class GraphCollector(Collector):
     """Expose the graph gauges, reading the workdir at scrape time.
 
     Registered in the default registry by the API's app factory when
-    ``METRICS_ENABLED`` (:func:`register_graph_collector`). A short TTL
-    (:data:`CACHE_TTL_SECONDS`) bounds the read rate; an unreadable workdir
+    ``METRICS_ENABLED`` (``register_graph_collector``). A short TTL
+    (``CACHE_TTL_SECONDS``) bounds the read rate; an unreadable workdir
     serves the last good snapshot rather than raising.
     """
 
@@ -169,7 +169,7 @@ class GraphCollector(Collector):
         """Declare the gauge families without touching the workdir.
 
         Registration calls this to detect duplicate names; without it
-        ``prometheus_client`` would call :meth:`collect` at registration
+        ``prometheus_client`` would call ``collect`` at registration
         time, turning app startup into a disk read.
 
         Returns:
@@ -246,7 +246,7 @@ class GraphCollector(Collector):
                 families with no samples (never-readable workdir).
 
         Returns:
-            One family per :data:`GRAPH_GAUGES` entry, in catalog order.
+            One family per ``GRAPH_GAUGES`` entry, in catalog order.
             Fields the workdir does not know stay sample-less: an unbuilt
             graph must not report itself as a graph with zero entities.
         """

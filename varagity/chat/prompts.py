@@ -1,9 +1,9 @@
 """The condense prompt (spec_v3 §4.5) and its history formatting.
 
 A module-level constant following ``ANSWER_PROMPT``
-(:mod:`varagity.generation.answer`) exactly — plain :meth:`str.format`, no
+(``varagity.generation.answer``) exactly — plain ``str.format``, no
 templating engine — sent as a single user message via the non-streaming
-:meth:`~varagity.models.llm.LLMClient.generate` path.
+``varagity.models.llm.LLMClient.generate`` path.
 
 The topic-shift instruction is the prompt's load-bearing line: dragging the
 old topic into a question that changed the subject is the failure mode that

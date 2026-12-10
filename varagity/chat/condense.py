@@ -3,14 +3,14 @@
 Rewrites a follow-up question into a standalone search query against the
 conversation history — one non-streaming LLM call before retrieval — while
 the answer prompt still gets the user's original words (the
-:class:`~varagity.chat.base.PreparedQuery` two-string split).
+``varagity.chat.base.PreparedQuery`` two-string split).
 
 Failure is a fallback, not an error (§4.6): a transient LLM failure (after
 the client's own ``tenacity`` retries), an empty result, or an absurdly
 long one all degrade to searching with the raw query at ``WARNING`` — a
 degraded search query still answers a lot of questions; a 500 answers
 none. ``CONDENSE_ENABLED=false`` is the kill switch, checked inside
-:meth:`~CondenseContextEngine.prepare` exactly as ``RERANK_ENABLED`` is
+``CondenseContextEngine.prepare`` exactly as ``RERANK_ENABLED`` is
 checked inside the ``reranked`` retriever — deliberately orthogonal to
 engine selection.
 """

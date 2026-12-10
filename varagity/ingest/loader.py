@@ -29,13 +29,13 @@ row with ``n_chunks = 0``, a warning, and a dedicated summary count.
 Exclusion: a run holds the corpus's advisory lock **shared** from before its
 first write until it returns (ADR-019). Ingests overlap each other as they
 always have; a backup restore — which holds it exclusive — refuses an ingest
-up front with :class:`~varagity.stores.vector_store.CorpusLocked` (and is
+up front with ``varagity.stores.vector_store.CorpusLocked`` (and is
 refused by one), whichever process each runs in.
 
 Orchestration seam: each spec §9 stage is a named module function
-(:func:`parse_document`, :func:`chunk_document`, :func:`contextualize_chunks`,
-:func:`embed_chunks`, :func:`store_chunks`), and the run loop invokes them
-through an :class:`IngestStages` bundle. By default the bundle holds the
+(``parse_document``, ``chunk_document``, ``contextualize_chunks``,
+``embed_chunks``, ``store_chunks``), and the run loop invokes them
+through an ``IngestStages`` bundle. By default the bundle holds the
 functions themselves; ``varagity.pipeline.ingest_flow`` passes task-wrapped
 equivalents so every stage becomes a tracked, retryable Prefect task run —
 one orchestration loop, with or without Prefect.
@@ -119,7 +119,7 @@ def file_timestamps(path: Path) -> tuple[datetime | None, datetime | None]:
 
     Birth time is best-effort by nature: ``os.stat`` exposes
     ``st_birthtime`` on macOS/Windows but not on Linux (CPython doesn't
-    surface ``statx``), so :func:`_birthtime_fallback` shells out to GNU
+    surface ``statx``), so ``_birthtime_fallback`` shells out to GNU
     coreutils there; filesystems without birth times, or a copy/download
     that reset them, yield ``None`` rather than a guess (``st_ctime`` is
     inode-change time, not creation, and would lie).
@@ -144,7 +144,7 @@ def file_timestamps(path: Path) -> tuple[datetime | None, datetime | None]:
 def _birthtime_fallback(path: Path) -> float | None:
     """Read a file's birth time via GNU coreutils (``stat -c %W``).
 
-    The Linux leg of :func:`file_timestamps`: the kernel exposes birth
+    The Linux leg of ``file_timestamps``: the kernel exposes birth
     times through ``statx()``, which CPython doesn't wrap — but coreutils'
     ``stat`` does. One short subprocess per *file* (not per chunk) is noise
     next to parsing and embedding.
@@ -215,7 +215,7 @@ def contextualize_chunks(
     """Generate one situating blurb per chunk, or the identity path (spec §9.4).
 
     The document is fitted into its prompt budget once
-    (:func:`~varagity.context.contextual.fit_document_preamble` — a served
+    (``varagity.context.contextual.fit_document_preamble`` — a served
     token count per document, not per chunk), then chunks are processed
     sequentially, in document order: every call shares the byte-identical
     preamble and llama.cpp reuses its prompt cache. Progress is a per-chunk

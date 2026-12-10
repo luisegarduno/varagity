@@ -1,17 +1,17 @@
 """``POST /api/chat`` — the streaming question endpoint (spec_v2 §4.2, §4.3).
 
 Reuses the pipeline, never reimplements it: the request runs
-:func:`~varagity.pipeline.query_flow.query_stream_flow` (every stage a
+``varagity.pipeline.query_flow.query_stream_flow`` (every stage a
 tracked Prefect task, exactly like the CLI) in a worker thread, while this
 module's async generator relays the flow's callback events to the client as
 typed SSE frames — ``retrieval`` first (the evidence before the prose),
 then ``reasoning``/``token`` deltas, then ``done`` after the turn persists.
 
 ``corpus="graph"`` (spec_graphrag §4.2 — the field a router will later fill)
-swaps the flow for :func:`~varagity.pipeline.graph_flow.graph_query_stream_flow`
+swaps the flow for ``varagity.pipeline.graph_flow.graph_query_stream_flow``
 and nothing else: same protocol, same event order, same persistence, with
 the ``retrieval`` event carrying graph evidence instead of chunks. Whether
-the graph *can* answer is settled in :func:`prepare_chat`, because ADR-017's
+the graph *can* answer is settled in ``prepare_chat``, because ADR-017's
 degrade (kill switch off, engine unavailable → answer from the chunk corpus,
 requested corpus still recorded) has to be decided before any evidence is on
 the wire.
@@ -111,7 +111,7 @@ _EXCERPT_MAX_CHARS = 4000
 class ChatPlan:
     """A validated, ready-to-run chat request.
 
-    Assembled by :func:`prepare_chat` so every failure that *can* be
+    Assembled by ``prepare_chat`` so every failure that *can* be
     detected before streaming is raised while the response status can
     still express it — including the graph degrade decision, which is
     settled here rather than mid-stream (ADR-017's semantics say a degraded
@@ -167,7 +167,7 @@ class ChatPlan:
         Returns:
             The graph query mode for a live graph turn, else the retrieval
             method's registry name — including for a *degraded* graph turn,
-            which really did retrieve chunks (:class:`RetrievalEvent`'s
+            which really did retrieve chunks (``RetrievalEvent``'s
             ``method`` and the persisted ``retrieval_method`` both use this).
         """
         return self.graph_mode if self.graph_service is not None else self.method
@@ -250,9 +250,9 @@ def graph_retrieval_payload(retrieval: GraphRetrieval) -> GraphRetrievalPayload:
     """Map a graph retrieval onto the SSE ``retrieval`` event's graph half.
 
     Two things are dropped on the way out, both deliberately:
-    :attr:`~varagity.graph.records.GraphEvidence.raw` (the engine-native
+    ``varagity.graph.records.GraphEvidence.raw`` (the engine-native
     payload, kept for autopsies, not for browsers) and everything past
-    :data:`_EXCERPT_MAX_CHARS` of each passage — a transcript day can run to
+    ``_EXCERPT_MAX_CHARS`` of each passage — a transcript day can run to
     thousands of characters and the panel shows a card, not a file.
 
     Args:
@@ -334,7 +334,7 @@ def _clip(text: str) -> str:
         text: The retrieved passage.
 
     Returns:
-        The passage, elided at :data:`_EXCERPT_MAX_CHARS` when longer.
+        The passage, elided at ``_EXCERPT_MAX_CHARS`` when longer.
     """
     if len(text) <= _EXCERPT_MAX_CHARS:
         return text
@@ -349,7 +349,7 @@ class RecordingEngine:
     and the flow state only returns after the stream ends — too late. The
     condense stage runs strictly before retrieval in the same worker
     thread, so a delegating wrapper observes the
-    :class:`~varagity.chat.base.PreparedQuery` exactly when the retrieval
+    ``varagity.chat.base.PreparedQuery`` exactly when the retrieval
     callback needs it, with no flow-signature change. Per-request by
     construction: registry engines are shared singletons and must not
     carry request state.
@@ -609,7 +609,7 @@ async def chat(plan: Annotated[ChatPlan, Depends(prepare_chat)]) -> AsyncIterato
 
     ``stats`` is optional in the protocol: it appears only when the model
     server reports its own decode counters (llama.cpp does; see
-    :class:`~varagity.models.llm.GenerationTimings`), so clients must treat
+    ``varagity.models.llm.GenerationTimings``), so clients must treat
     zero ``stats`` frames as normal rather than as a stalled stream.
 
     Args:

@@ -7,12 +7,12 @@ decision #10). Probe points call the ``observe_*``/``count_*``/``set_*``
 helpers below instead of touching the metric objects, so the label
 vocabulary stays in one place:
 
-* the Prefect flows (:mod:`varagity.pipeline.query_flow`,
-  :mod:`varagity.pipeline.ingest_flow`) — per-stage query latency,
+* the Prefect flows (``varagity.pipeline.query_flow``,
+  ``varagity.pipeline.ingest_flow``) — per-stage query latency,
   retrieval scores + rerank deltas, query/ingest counters, LLM tokens;
-* the reranked retriever (:mod:`varagity.retrieval.reranked`) — the
+* the reranked retriever (``varagity.retrieval.reranked``) — the
   ``rerank`` stage's latency;
-* the API health probes (:mod:`varagity.api.deps`) — per-dependency
+* the API health probes (``varagity.api.deps``) — per-dependency
   reachability.
 
 Metrics accumulate per process: the API (a single uvicorn worker — plan
@@ -288,8 +288,8 @@ def catalog() -> dict[str, tuple[str, ...]]:
     Returns:
         Metric name → declared label names, covering the module-level
         catalog, the store-derived corpus gauges
-        (:mod:`varagity.observability.corpus`), and the workdir-derived
-        graph gauges (:mod:`varagity.observability.graph`).
+        (``varagity.observability.corpus``), and the workdir-derived
+        graph gauges (``varagity.observability.graph``).
     """
     from varagity.observability.corpus import CORPUS_GAUGES
     from varagity.observability.graph import GRAPH_GAUGES

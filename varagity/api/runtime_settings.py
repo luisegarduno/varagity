@@ -2,8 +2,8 @@
 
 The GUI tunes the pipeline without editing ``.env``: overrides persist in
 the ``app_settings`` table (migration ``002``, via
-:class:`~varagity.stores.app_settings_store.AppSettingsStore`) and are
-**merged over the env-loaded** :class:`~varagity.config.Settings` with the
+``varagity.stores.app_settings_store.AppSettingsStore``) and are
+**merged over the env-loaded** ``varagity.config.Settings`` with the
 exact mechanism the eval harness proved
 (``pinned_eval_settings``): export the values as environment variables —
 which pydantic-settings gives precedence over ``.env`` — then
@@ -11,18 +11,18 @@ which pydantic-settings gives precedence over ``.env`` — then
 (the convention) sees the override on its next call, so query-time knobs
 take effect on the next question with zero pipeline edits.
 
-This module owns the *process-env* side: the :data:`OVERRIDABLE` catalog
+This module owns the *process-env* side: the ``OVERRIDABLE`` catalog
 (which settings the GUI may override, grouped per spec §4.7, flagged when
 reingest-affecting), atomic apply-with-validation (an invalid merge rolls
 the environment back and raises, so a bad ``PATCH`` can never leave the
 process half-configured), and the startup replay of persisted rows.
 Persistence and the corpus-stale flag live in the store; the route
-(:mod:`varagity.api.routes.settings`) orchestrates both.
+(``varagity.api.routes.settings``) orchestrates both.
 
 Single-worker caveat (plan decision #11): the environment is process-global
 state, which is exactly why one uvicorn worker serves the API. A PATCH
 racing an in-flight request can hand that request the old or new values —
-acceptable for the single-user posture, guarded by :data:`_lock` against
+acceptable for the single-user posture, guarded by ``_lock`` against
 torn writes.
 """
 
@@ -230,7 +230,7 @@ def _swap_env(overrides: Mapping[str, str]) -> None:
     env value snapshotted once); keys absent are restored to that snapshot.
     The settings cache is cleared so the next ``get_settings()`` rebuilds.
 
-    Caller must hold :data:`_lock`.
+    Caller must hold ``_lock``.
 
     Args:
         overrides: The complete desired override set (env-string values).
@@ -254,7 +254,7 @@ def apply_overrides(overrides: Mapping[str, str]) -> Settings:
     """Atomically make ``overrides`` the complete active override set.
 
     The merged environment is validated by constructing
-    :class:`~varagity.config.Settings` (every config validator runs — the
+    ``varagity.config.Settings`` (every config validator runs — the
     weight pair, the rerank constraints, the vocabularies); a failure rolls
     the environment back to the previous override set and re-raises, so the
     process never serves half-applied settings.
@@ -262,7 +262,7 @@ def apply_overrides(overrides: Mapping[str, str]) -> Settings:
     Args:
         overrides: Setting name → env-string value; must be the *entire*
             desired set (the route merges patches over
-            :func:`active_overrides`). Keys must be in :data:`OVERRIDABLE`.
+            ``active_overrides``). Keys must be in ``OVERRIDABLE``.
 
     Returns:
         The now-effective settings.

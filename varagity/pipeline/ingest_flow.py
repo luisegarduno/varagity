@@ -1,8 +1,8 @@
 """Prefect ingestion flow: the spec §9 pipeline as tracked task runs.
 
-The flow delegates to :func:`varagity.ingest.loader.ingest_corpus` — the
+The flow delegates to ``varagity.ingest.loader.ingest_corpus`` — the
 single orchestration loop — passing an
-:class:`~varagity.ingest.loader.IngestStages` bundle whose entries are
+``varagity.ingest.loader.IngestStages`` bundle whose entries are
 ``@task``-wrapped equivalents of the loader's stage functions, so every
 stage of every file becomes a task run visible at the Prefect UI (``:4200``)
 with state, duration, and logs.
@@ -198,7 +198,7 @@ def store_chunks_task(
 
     Both writes share this one task boundary: a partial failure fails the
     task loudly and the retry re-runs both writes (idempotent — see
-    :func:`varagity.ingest.loader.store_chunks` for the ordering rationale).
+    ``varagity.ingest.loader.store_chunks`` for the ordering rationale).
 
     Args:
         records: The document's chunk records (non-empty).
@@ -245,7 +245,7 @@ def ingest_flow(
 ) -> IngestSummary:
     """Ingest the corpus with every stage tracked as a Prefect task run.
 
-    A thin ``@flow`` shell over :func:`varagity.ingest.loader.ingest_corpus`
+    A thin ``@flow`` shell over ``varagity.ingest.loader.ingest_corpus``
     (same parameters, same behavior — one file failing is counted, logged,
     and visible as a failed task run, never aborting the corpus).
 

@@ -47,7 +47,7 @@ def run_migrations(conn: psycopg.Connection, migrations_path: Path | None = None
     Args:
         conn: An open (autocommit) connection to the target database.
         migrations_path: Directory of ``NNN_*.sql`` files; defaults to
-            :data:`MIGRATIONS_PATH`.
+            ``MIGRATIONS_PATH``.
 
     Returns:
         The names of the migrations applied by this call, in order

@@ -14,7 +14,7 @@ still work — just via a slower doc-values scan, which is fine at dev scale.
 
 Every field of an indexed document is a copy of a ``chunks`` column, so the
 whole index can be rebuilt from the stored rows with no model call —
-:meth:`ElasticsearchBM25.rebuild`, which a backup restore runs (ADR-019).
+``ElasticsearchBM25.rebuild``, which a backup restore runs (ADR-019).
 """
 
 import logging
@@ -85,7 +85,7 @@ _REBUILD_MAX_RETRIES = 3
 class IndexableChunk(Protocol):
     """What the index needs of one chunk: the five fields it mirrors.
 
-    Satisfied by :class:`~varagity.stores.records.ChunkRecord` (ingest) and
+    Satisfied by ``varagity.stores.records.ChunkRecord`` (ingest) and
     by the vector store's ``CorpusIndexRow`` (a restore's rebuild).
     """
 
@@ -141,8 +141,8 @@ class BM25Hit(BaseModel):
 class ElasticsearchBM25(ClosingContextMixin):
     """Sparse keyword store over an Elasticsearch BM25 index.
 
-    Owns one client. Use as a context manager or call :meth:`close` when
-    done. The index is created lazily via :meth:`create_index` (the loader
+    Owns one client. Use as a context manager or call ``close`` when
+    done. The index is created lazily via ``create_index`` (the loader
     calls it idempotently at ingest start).
     """
 

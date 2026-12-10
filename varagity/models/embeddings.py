@@ -121,7 +121,7 @@ class EmbeddingsClient:
         """Embed a search query (e5 **query mode** — instruction-wrapped).
 
         Args:
-            query: The user's query; wrapped via :func:`format_query` before
+            query: The user's query; wrapped via ``format_query`` before
                 embedding.
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.

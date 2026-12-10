@@ -2,7 +2,7 @@
 
 Both backing servers speak the OpenAI ``/v1`` surface, so the ``openai`` SDK
 pointed at local base URLs is the single client library. Obtain clients via
-:func:`varagity.models.registry.get_model`.
+``varagity.models.registry.get_model``.
 """
 
 from varagity.models.embeddings import EmbeddingsClient

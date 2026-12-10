@@ -9,13 +9,13 @@ rewritten for generation. The stage is always in the graph (plan decision
 #14): under the ``simple`` engine it is a no-LLM pass-through, so a
 tracked run is its only cost. Query embedding — encapsulated inside the
 retrievers on the plain path
-(:func:`varagity.generation.answer.answer_query`) — is hoisted into its
+(``varagity.generation.answer.answer_query``) — is hoisted into its
 own tracked stage here via the retrievers'
-:meth:`~varagity.retrieval.base.Retriever.encode_query` seam, which also
+``varagity.retrieval.base.Retriever.encode_query`` seam, which also
 fills the state's ``query_vector`` (``None`` for ``bm25``: nothing to
 encode).
 
-:func:`query_stream_flow` is the flow's streaming twin (spec_v2 §4.3): the
+``query_stream_flow`` is the flow's streaming twin (spec_v2 §4.3): the
 same embed/retrieve stages, with generation swapped for a tracked task that
 hands deltas to a callback while it runs — the task boundary (and its run
 log) is preserved while tokens flow out to the HTTP API's SSE stream.
@@ -231,7 +231,7 @@ def generate_answer_stream_task(
         verbose: Validated console verbosity.
 
     Returns:
-        The completed :class:`~varagity.generation.answer.StreamedAnswer`.
+        The completed ``varagity.generation.answer.StreamedAnswer``.
     """
     result = generate_answer_stream(
         query,
@@ -307,7 +307,7 @@ def _prepare_retrieval(
 ) -> _PreparedRetrieval:
     """Resolve the query context and run condense → embed → retrieve.
 
-    The block :func:`query_flow` and :func:`query_stream_flow` share before
+    The block ``query_flow`` and ``query_stream_flow`` share before
     they diverge into (non-)streaming generation: settings/retriever/engine
     resolution, the three tracked pre-generation stages with their per-stage
     Prometheus timings, ``observe_retrieval``, the optional ``on_retrieved``
@@ -402,7 +402,7 @@ def query_stream_flow(
 ) -> StreamedQueryState:
     """Answer one question with tracked stages, streaming generation deltas.
 
-    :func:`query_flow`'s streaming twin, backing ``POST /api/chat``
+    ``query_flow``'s streaming twin, backing ``POST /api/chat``
     (spec_v2 §4.3): identical condense/embed/retrieve staging
     (``on_retrieved`` still fires before generation — the SSE ``retrieval``
     event), then the streaming generate task hands each classified delta to
@@ -432,7 +432,7 @@ def query_stream_flow(
             never fires on a server that reports no ``timings``.
 
     Returns:
-        The completed :class:`StreamedQueryState`.
+        The completed ``StreamedQueryState``.
 
     Raises:
         ValueError: If ``verbose`` is invalid.
@@ -497,7 +497,7 @@ def query_flow(
 ) -> QueryState:
     """Answer one question with every stage tracked as a Prefect task run.
 
-    The tracked twin of :func:`varagity.generation.answer.answer_query`
+    The tracked twin of ``varagity.generation.answer.answer_query``
     (same state dict); the composition differs in query embedding and chat
     engine preparation each running as their own stage. Parameter
     validation is off because callers inject duck-typed retriever/client
@@ -521,7 +521,7 @@ def query_flow(
             generation (the CLI's matches table — spec §10.1 step 4).
 
     Returns:
-        The completed :class:`~varagity.generation.answer.QueryState`.
+        The completed ``varagity.generation.answer.QueryState``.
 
     Raises:
         ValueError: If ``verbose`` is invalid.

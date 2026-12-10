@@ -3,22 +3,22 @@
 The ``/evals`` page compares configs, and two runs, in aggregate. Phoenix
 adds the view the page leaves out: the per-question drill-down — where each
 config ranked each question's golden chunks, and which questions two
-configs disagree on. :func:`import_run` turns one saved matrix or cookbook
+configs disagree on. ``import_run`` turns one saved matrix or cookbook
 run into a Phoenix **dataset** named after the run, with one example per
 question, plus one **experiment** per config, named by its config key.
 
 **Nothing is re-run.** A matrix or cookbook run saves the rank of each
 golden chunk in each config's retrieved list (``per_query[].golden_ranks``).
 An experiment's task is a lookup into those ranks, and its evaluators score
-each question from them (:func:`question_scores`) by the rules
-:func:`~varagity.eval.evaluate.recall_at_k` and
-:func:`~varagity.eval.evaluate.pass_at_k` scored the run with. So an
+each question from them (``question_scores``) by the rules
+``varagity.eval.evaluate.recall_at_k`` and
+``varagity.eval.evaluate.pass_at_k`` scored the run with. So an
 experiment's mean ``recall@20`` is its config's recall@20 in the file — the
 number ``/evals`` charts as 1 − failed retrievals. The import builds no
 retriever and calls no model: the run file stays the source of truth, and
 Phoenix is only a view of it.
 
-**Order** (:func:`import_order`). Phoenix's dataset page charts only the
+**Order** (``import_order``). Phoenix's dataset page charts only the
 seven newest experiments, so the configs outside Anthropic's six are created
 first and the six last, and that chart always holds the six. The experiments
 table and the compare view list every config either way.
@@ -30,7 +30,7 @@ that pairs each example with the stored one of the same content, so the
 dataset still holds one example per question.
 
 ``arize-phoenix-client`` is an ``eval`` dependency-group package, imported
-inside :func:`import_run`: importing this module — which the CLI does on
+inside ``import_run``: importing this module — which the CLI does on
 every start — never requires it, and the API image (``--no-dev``) never
 carries it.
 """
@@ -83,7 +83,7 @@ class PhoenixImport:
             (``20261203T224004Z-cookbook``).
         examples: How many examples the dataset holds: one per question.
         experiments: The config keys, one experiment each, in the order they
-            were created (:func:`import_order`).
+            were created (``import_order``).
         url: The dataset's experiments page in Phoenix.
     """
 
@@ -153,7 +153,7 @@ def import_order(document: Mapping[str, Any]) -> list[str]:
     group of a matrix run. Created after the rest, the six always make it.
 
     Args:
-        document: A charted run (:func:`~varagity.eval.runs.is_chartable`).
+        document: A charted run (``varagity.eval.runs.is_chartable``).
 
     Returns:
         The config keys outside Anthropic's six (``six`` is not ``True``),
@@ -170,8 +170,8 @@ def import_order(document: Mapping[str, Any]) -> list[str]:
 def question_scores(ranks: Ranks, k_values: Sequence[int]) -> dict[str, float]:
     """Score one question at each k from the ranks its golden chunks got.
 
-    The rules :func:`~varagity.eval.evaluate.recall_at_k` and
-    :func:`~varagity.eval.evaluate.pass_at_k` apply to the retrieved list,
+    The rules ``varagity.eval.evaluate.recall_at_k`` and
+    ``varagity.eval.evaluate.pass_at_k`` apply to the retrieved list,
     read off the ranks it left behind: a golden chunk is in the top k when
     its rank is at most k, and a ``None`` rank was never retrieved. Exact
     for every k up to the depth the run retrieved at (20), which is why a
@@ -218,7 +218,7 @@ def import_run(
     order: an existing dataset of the run's name is refused (or, with
     ``replace``, its experiments are deleted); the questions are uploaded
     as the dataset; and each config's experiment is created and scored
-    (:func:`import_order`), its task a lookup into the run's saved ranks,
+    (``import_order``), its task a lookup into the run's saved ranks,
     then read back to check that Phoenix stored every run and score.
 
     Args:
@@ -665,7 +665,7 @@ def _evaluator(name: str, k_values: Sequence[int]) -> Callable[[Mapping[str, Any
     """Build the evaluator for one score.
 
     Args:
-        name: The score (``recall@20``), a key of :func:`question_scores`.
+        name: The score (``recall@20``), a key of ``question_scores``.
         k_values: The run's own k values.
 
     Returns:

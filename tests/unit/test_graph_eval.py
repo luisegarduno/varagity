@@ -4,7 +4,7 @@ No engine library, no GPU service, no store: a throwaway ``_probe`` engine is
 registered for the duration of a test (the ``test_chat_engines.py`` precedent)
 and hands back canned answers, so the scoring math, the settings pinning, the
 corpus/workdir lifecycle, and the results shape are all exercised end to end
-through :func:`run_graph_eval` itself.
+through ``run_graph_eval`` itself.
 
 The corpus half is real: the harness builds the shipped fixture ``chat.db``
 and parses it with the product parser, which is what makes the manifest-pin
@@ -120,7 +120,7 @@ def answer(
 
 @dataclass
 class ProbeSession:
-    """A :class:`~varagity.graph.base.GraphSession` double with canned answers."""
+    """A ``varagity.graph.base.GraphSession`` double with canned answers."""
 
     engine: "ProbeEngine"
     workdir: Path

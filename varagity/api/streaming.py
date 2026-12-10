@@ -5,12 +5,12 @@ Two concerns live here:
 * **Typed framing** — one constructor per event in the chat protocol
   (``retrieval``, ``reasoning``, ``token``, ``stats``, ``done``,
   ``error``), each pairing the event name with its
-  :mod:`varagity.api.schemas` payload, so routes can't emit a misnamed or
+  ``varagity.api.schemas`` payload, so routes can't emit a misnamed or
   mistyped frame.
 * **The bridge** — the query pipeline is synchronous and runs in a worker
   thread (spec_v2 §4.1: async at the edge, sync flows underneath), while
   the SSE response is an async generator on the event loop.
-  :class:`EventBridge` carries frames from the flow's callbacks to the
+  ``EventBridge`` carries frames from the flow's callbacks to the
   generator (thread-safe, order-preserving) and carries the client's
   disconnect back to the flow as an abort flag polled between tokens.
 """
@@ -108,10 +108,10 @@ def error_event(code: str, message: str) -> ServerSentEvent:
 class EventBridge:
     """Order-preserving conduit between a worker-thread flow and an SSE stream.
 
-    Built on the running event loop; the flow's callbacks call :meth:`emit`
+    Built on the running event loop; the flow's callbacks call ``emit``
     from their thread (marshalled with ``call_soon_threadsafe``), the async
-    generator drains :meth:`events`, and the stream side signals the flow to
-    stop with :meth:`abort` (polled via :meth:`should_abort` between
+    generator drains ``events``, and the stream side signals the flow to
+    stop with ``abort`` (polled via ``should_abort`` between
     tokens — how a closed tab frees the GPU, spec_v2 §4.3 cancellation).
 
     Must be constructed on the event loop thread.
@@ -141,7 +141,7 @@ class EventBridge:
         self._send(frame)
 
     def close(self) -> None:
-        """Signal end-of-stream; :meth:`events` finishes after the backlog."""
+        """Signal end-of-stream; ``events`` finishes after the backlog."""
         self._send(None)
 
     def abort(self) -> None:
@@ -149,7 +149,7 @@ class EventBridge:
         self._abort.set()
 
     def should_abort(self) -> bool:
-        """Whether :meth:`abort` was called (the flow's poll seam).
+        """Whether ``abort`` was called (the flow's poll seam).
 
         Returns:
             ``True`` once the stream side requested a stop.
@@ -157,7 +157,7 @@ class EventBridge:
         return self._abort.is_set()
 
     async def events(self) -> AsyncIterator[ServerSentEvent]:
-        """Drain frames in emission order until :meth:`close`.
+        """Drain frames in emission order until ``close``.
 
         Yields:
             Each enqueued frame.

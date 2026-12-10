@@ -7,20 +7,20 @@ bundle written into ``<corpus root>/varagity-exports/`` survives with them,
 and holds what a rebuild would otherwise have to recompute with the LLM and
 the embedder.
 
-* :mod:`varagity.backup.bundle` — the container: the ``bundle.json``
+* ``varagity.backup.bundle`` — the container: the ``bundle.json``
   manifest, the all-or-nothing writer (``.partial`` → ``os.replace``, a
   sha256 per member), the one-member manifest read, the folder listing with
   each bundle's cheap restore verdict, and the full sha256 verification.
-* :mod:`varagity.backup.rag` — what a RAG bundle holds, how it is cut from
+* ``varagity.backup.rag`` — what a RAG bundle holds, how it is cut from
   one consistent corpus snapshot, and how a restore turns it back into rows
   (and a rebuilt BM25 index) with no model call.
-* :mod:`varagity.backup.graph` — what a graph bundle holds (the engine's
+* ``varagity.backup.graph`` — what a graph bundle holds (the engine's
   working directory, verbatim), how it is copied under the graph service's
   write lock while chat keeps answering, and how a restore extracts it and
   swaps it in for the live workdir with no model call.
 
 The package knows nothing about HTTP: the API's backup runner and routes
-(:mod:`varagity.api.backup_runner`, :mod:`varagity.api.routes.backups`)
+(``varagity.api.backup_runner``, ``varagity.api.routes.backups``)
 drive it through the ``rag-export``, ``rag-restore``, ``graph-export`` and
 ``graph-restore`` Prefect flows.
 """

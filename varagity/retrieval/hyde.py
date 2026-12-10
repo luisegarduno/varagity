@@ -4,7 +4,7 @@ The Gao et al. (2022) pattern adapted to the registry convention: one
 non-streaming LLM call writes a *hypothetical answer passage* for the
 query, and the **dense arm searches with that passage's embedding** instead
 of the query's. The passage is embedded in e5 **passage mode**
-(:meth:`~varagity.models.embeddings.EmbeddingsClient.embed_passages` — the
+(``varagity.models.embeddings.EmbeddingsClient.embed_passages`` — the
 paper's document-encoder choice), landing it in the same vector space as
 the ingested corpus, where passage↔passage neighbors are exactly the
 chunks that *look like* the answer.
@@ -26,9 +26,9 @@ empty cleaned passage, or an absurdly long one all degrade to the base
 method's raw-query retrieval at ``WARNING``. ``HYDE_ENABLED=false`` is the
 kill switch, checked inside the retriever exactly as ``RERANK_ENABLED`` is
 — deliberately orthogonal to method selection. The generated passage
-**must** pass through :func:`~varagity.models.llm.clean_response`: llama.cpp
+**must** pass through ``varagity.models.llm.clean_response``: llama.cpp
 emits ``<think>`` blocks and the non-streaming
-:meth:`~varagity.models.llm.LLMClient.generate` does not strip them — an
+``varagity.models.llm.LLMClient.generate`` does not strip them — an
 unstripped one embedded as the search probe silently destroys retrieval.
 """
 
@@ -119,7 +119,7 @@ class HydeRetriever:
 
         One non-streaming LLM call, post-processed exactly like the
         condense stage: ``<think>`` stages stripped
-        (:func:`~varagity.models.llm.clean_response`), a prompt-label echo
+        (``varagity.models.llm.clean_response``), a prompt-label echo
         removed, then the empty/overlong guards. Every unusable outcome —
         including a transport failure after the client's own retries —
         returns ``None`` at ``WARNING`` so the caller degrades to the
@@ -182,7 +182,7 @@ class HydeRetriever:
         """Encode the *hypothetical passage* the dense arm searches with.
 
         Generates the passage and embeds it in e5 **passage mode** — the
-        vector its :meth:`retrieve` uses, per the protocol contract. With
+        vector its ``retrieve`` uses, per the protocol contract. With
         ``HYDE_ENABLED=false`` (logged), or whenever no usable passage was
         generated (the fallback), the base method's own query encoding is
         returned instead — retrieval then behaves exactly like the base.
@@ -237,7 +237,7 @@ class HydeRetriever:
             k: Number of chunks to return.
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed :meth:`encode_query` output (the
+            query_vector: Pre-computed ``encode_query`` output (the
                 flow's embed stage — already the hypothetical passage's
                 vector); generated and encoded here when omitted.
 

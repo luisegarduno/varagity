@@ -1,8 +1,8 @@
 """Shared store lifecycle plumbing.
 
 Every persistent store in this package owns a single client or connection and
-exposes an idempotent :meth:`~ClosingContextMixin.close`.
-:class:`ClosingContextMixin` supplies the identical ``with``-statement wiring
+exposes an idempotent ``ClosingContextMixin.close``.
+``ClosingContextMixin`` supplies the identical ``with``-statement wiring
 they all need — enter returns the store, exit closes it — so each store only
 writes the ``close`` body that actually differs (a pgvector connection, an
 Elasticsearch client).
@@ -14,11 +14,11 @@ from typing import Self
 
 
 class ClosingContextMixin(ABC):
-    """Context-manager plumbing over a store's own :meth:`close`.
+    """Context-manager plumbing over a store's own ``close``.
 
     Mixed into the pgvector, Elasticsearch, settings, and conversation
     stores: entering the ``with`` block yields the store, leaving it calls
-    :meth:`close`. ``__exit__`` returns ``None``, so an exception raised
+    ``close``. ``__exit__`` returns ``None``, so an exception raised
     inside the block propagates unchanged.
     """
 

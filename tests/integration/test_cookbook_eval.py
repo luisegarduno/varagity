@@ -1,8 +1,8 @@
 """Integration test for the cookbook retrieval eval against real stores.
 
-:func:`varagity.eval.cookbook.run_cookbook_eval` runs whole: its loaders,
+``varagity.eval.cookbook.run_cookbook_eval`` runs whole: its loaders,
 the blurb fill into a real cache file, the throwaway pgvector Postgres and
-Elasticsearch it starts for itself (the :mod:`varagity.eval.containers`
+Elasticsearch it starts for itself (the ``varagity.eval.containers``
 helpers), both pre-chunked ingests, and the real retrievers under
 ``measure_strategies``. Only the three GPU services are stood in for: the
 e2e suite's hashed bag-of-words embeddings, under which lexically similar

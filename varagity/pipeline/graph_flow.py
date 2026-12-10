@@ -1,8 +1,8 @@
 """Prefect graph flows: the build and the query path (spec_graphrag §5.2, §4.3).
 
 **The build** is a thin ``@flow`` shell over
-:meth:`varagity.graph.service.GraphService.build`, for the same reason
-:mod:`varagity.pipeline.eval_flow` is one: the work itself belongs to the
+``varagity.graph.service.GraphService.build``, for the same reason
+``varagity.pipeline.eval_flow`` is one: the work itself belongs to the
 service (which owns the session, the write lock, and the manifest diff),
 while Prefect owns the *record* that a build ran, how long it took, and
 whether it failed. A multi-day backfill with no run in the UI would be an
@@ -11,10 +11,10 @@ document**: the engine enqueues documents into its own durable status store
 and processes them in batches inside a single call, so per-document task
 runs would have to reach inside the engine's pipeline. Per-document progress
 is reported instead by the runner's status sampler
-(:mod:`varagity.api.graph_runner`), which reads the engine's own document
+(``varagity.api.graph_runner``), which reads the engine's own document
 counts — tracking and streaming compose, as they do for ingest.
 
-**The query path** is :func:`varagity.pipeline.query_flow.query_stream_flow`
+**The query path** is ``varagity.pipeline.query_flow.query_stream_flow``
 with one stage swapped: condense → *graph retrieve* → stream the answer. The
 condense and generation stages are the **same tasks** the chunk path runs, so
 a graph turn inherits the search/answer query split (the original words
@@ -24,7 +24,7 @@ second implementation of any of them. Only the middle stage differs, because
 only the middle stage is actually different.
 
 Parameter validation is off (the service is a live handle, not a
-serializable payload — and the batches ride in :class:`GraphBatches`, so the
+serializable payload — and the batches ride in ``GraphBatches``, so the
 flow-run record stores a placeholder rather than megabytes of messages) and
 there are no Prefect-level retries: an engine that
 fails mid-backfill must surface, not silently re-run hours of extraction —
@@ -205,7 +205,7 @@ def graph_query_stream_flow(
 ) -> StreamedGraphState:
     """Answer one question from the graph, streaming generation deltas.
 
-    :func:`varagity.pipeline.query_flow.query_stream_flow`'s graph twin,
+    ``varagity.pipeline.query_flow.query_stream_flow``'s graph twin,
     backing ``POST /api/chat`` with ``corpus="graph"``: condense (the same
     task, so a follow-up is rewritten into a standalone search query exactly
     as it is for chunk RAG) → graph retrieve → ``on_retrieved`` (the SSE
@@ -236,7 +236,7 @@ def graph_query_stream_flow(
             arrive.
 
     Returns:
-        The completed :class:`StreamedGraphState`.
+        The completed ``StreamedGraphState``.
 
     Raises:
         ValueError: If ``verbose`` is invalid.

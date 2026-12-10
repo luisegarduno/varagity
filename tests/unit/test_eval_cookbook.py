@@ -919,14 +919,14 @@ def blurb_settings(model_names: None, settings_env: Callable[..., None]) -> None
 class SituatingLLM(RecordingLLM):
     """``test_contextual``'s stub LLM, answering for a cookbook corpus.
 
-    Each chunk gets the blurb :func:`blurbs_for` gives it, unless ``answers``
+    Each chunk gets the blurb ``blurbs_for`` gives it, unless ``answers``
     scripts another raw response for its label. ``asked`` lists the chunks a
     blurb was generated for, in order, and the inherited ``prompts`` counts
     the generations. The stub also says which models it serves, and can fail
     from its Nth generation on, as a server that went away. Or it can be
     restarted with another model after its first ``switch_after``
     generations, as llama.cpp that came back within the retries: from then
-    on it serves :data:`OTHER_MODEL`, and each blurb it writes opens with
+    on it serves ``OTHER_MODEL``, and each blurb it writes opens with
     that model's id. The switch lands just as the next generation is asked
     for, so a served-model check made before that generation still passes.
     """
@@ -1527,7 +1527,7 @@ class TestCountRerankDocsOverCap:
     """Counted in words: one token each under ``word_tokenizer``.
 
     ``HEADER``, ``DECODE`` and ``ENCODE`` are 8 words and ``SOLVE`` is 4. A
-    blurb from :func:`blurbs_for` is 4 more and the ``Context:`` label 1, so
+    blurb from ``blurbs_for`` is 4 more and the ``Context:`` label 1, so
     a rerank document with its blurb is 13 words, or 9 for ``SOLVE``.
     """
 

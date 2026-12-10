@@ -3,7 +3,7 @@
 ``POST /api/graph/build`` must return a run handle immediately: a real
 archive indexes at ADR-017's measured 7.17 s/message, so a full backfill is
 *hours to days* of extraction on the single llama.cpp slot. This module is
-:mod:`varagity.api.ingest_runner`'s shape applied to that job — one run at a
+``varagity.api.ingest_runner``'s shape applied to that job — one run at a
 time on a daemon thread, an event feed with full backlog replay, log records
 relayed from the ``varagity.graph`` namespace — with the three differences a
 multi-day job forces:
@@ -16,7 +16,7 @@ multi-day job forces:
   unless asked.
 * **Progress comes from two clocks.** Scanning and parsing the corpus
   directory takes seconds and emits per-file frames; the engine's own
-  extraction takes hours and is sampled — :data:`_SAMPLE_INTERVAL_S` apart —
+  extraction takes hours and is sampled — ``_SAMPLE_INTERVAL_S`` apart —
   from its document-status counts, on a second thread, while the build call
   is still blocked inside the flow.
 * **Bounds are applied before the engine sees anything.** ``message_limit``
@@ -26,15 +26,15 @@ multi-day job forces:
   delete the rest of the archive (stage-2 decision #9).
 
 The build itself runs through
-:func:`varagity.pipeline.graph_flow.graph_build_flow`, so every attempt is a
+``varagity.pipeline.graph_flow.graph_build_flow``, so every attempt is a
 tracked Prefect flow run, and through
-:class:`~varagity.graph.service.GraphService`, so the API stays the single
+``varagity.graph.service.GraphService``, so the API stays the single
 writer of the graph working directory.
 
 **One writer per corpus** (ADR-019): a run also claims the graph corpus's
-:class:`~varagity.api.corpus_gate.CorpusGate` for its whole life, so a build
+``varagity.api.corpus_gate.CorpusGate`` for its whole life, so a build
 and a graph backup never overlap — a start while a backup holds the corpus
-raises :class:`~varagity.api.corpus_gate.CorpusBusy` (``409 corpus_busy``),
+raises ``varagity.api.corpus_gate.CorpusBusy`` (``409 corpus_busy``),
 and the run turns terminal and frees the corpus in one critical section,
 *before* the terminal frame — so a start that sees the run finished, by its
 frame or by the single-flight check, always finds the corpus free. The reserved
@@ -103,7 +103,7 @@ Feed = tuple[str, BaseModel]
 
 
 class GraphBuildAlreadyRunning(RuntimeError):
-    """Raised by :meth:`GraphBuildRunner.start` while a build is in flight."""
+    """Raised by ``GraphBuildRunner.start`` while a build is in flight."""
 
 
 class ScannedDocument(BaseModel):
@@ -268,7 +268,7 @@ class _RunState:
         """Render the wire form of this run.
 
         Returns:
-            The :class:`~varagity.api.schemas.GraphBuildRunOut` snapshot.
+            The ``varagity.api.schemas.GraphBuildRunOut`` snapshot.
         """
         return GraphBuildRunOut(
             run_id=self.run_id,

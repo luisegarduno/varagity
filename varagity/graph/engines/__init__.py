@@ -10,7 +10,7 @@ retriever and chat-engine registries are.
 
 **Importing this package must not import a single engine library.** The
 adapter imports ``lightrag`` inside
-:meth:`~varagity.graph.base.GraphEngine.session` (stage-1 decision #8) even
+``varagity.graph.base.GraphEngine.session`` (stage-1 decision #8) even
 though it is a main dependency now, so the registry stays free, unit tests
 never touch the engine, and CI's collection cost is unchanged.
 ``tests/unit/test_graph_engines.py`` fails if that ever regresses.

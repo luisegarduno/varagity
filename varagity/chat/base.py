@@ -11,7 +11,7 @@ import line — no caller edits, exactly as the retrieval registry's
 
 An engine decides **what string the retriever searches with**, given the
 turn and its conversation history. It is deliberately not a
-:class:`~varagity.retrieval.base.Retriever`: condensing needs chat history,
+``varagity.retrieval.base.Retriever``: condensing needs chat history,
 which doesn't fit ``Retriever.retrieve(query, k, …)`` — widening that
 signature would force a parameter on three retrievers that will never use
 it.
@@ -68,7 +68,7 @@ class ChatEngine(Protocol):
     """Decides what string the retriever searches with, given a turn and its history.
 
     ``runtime_checkable`` for the same reason
-    :class:`~varagity.retrieval.base.Retriever` is: the protocol appears in
+    ``varagity.retrieval.base.Retriever`` is: the protocol appears in
     Prefect flow signatures (``varagity.pipeline.query_flow``), and Prefect
     builds a pydantic parameter schema from the annotations at decoration
     time, which requires types usable with ``isinstance``.

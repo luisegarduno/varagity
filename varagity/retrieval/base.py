@@ -60,7 +60,7 @@ class Retriever(Protocol):
             k: Number of chunks to return.
             verbose: Console verbosity (0–2); defaults to
                 ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed :meth:`encode_query` output; when
+            query_vector: Pre-computed ``encode_query`` output; when
                 omitted, methods that need a vector encode the query
                 themselves. Methods that don't (``bm25``) ignore it.
 

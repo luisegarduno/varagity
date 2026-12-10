@@ -2,13 +2,13 @@
 
 A bundle is an ordinary ``.zip`` in a corpus root's reserved
 ``varagity-exports/`` folder. Its data members stream in first, each hashed
-as it is written, and ``bundle.json`` — the :class:`BundleManifest` — is the
+as it is written, and ``bundle.json`` — the ``BundleManifest`` — is the
 **last** member, so it can record every data member's size and sha256. The
-zip's central directory then lets :func:`read_manifest` open that one member
+zip's central directory then lets ``read_manifest`` open that one member
 without touching the (possibly hundreds of megabytes of) rest: listing the
 backups panel costs a directory read, not an unpack.
 
-Writing never exposes a half-made file. :func:`write_bundle` writes into a
+Writing never exposes a half-made file. ``write_bundle`` writes into a
 hidden ``.{name}.partial`` sibling and renames it into place
 (``os.replace``) only once the manifest is sealed and the bytes are synced;
 any failure removes the partial instead, and the next export sweeps whatever
@@ -17,36 +17,36 @@ Listings skip hidden files, so a bundle is either whole or invisible.
 
 Reading has two depths, because hashing is the expensive part:
 
-* :func:`inspect_bundle` is the **cheap verdict** every listed bundle gets —
+* ``inspect_bundle`` is the **cheap verdict** every listed bundle gets —
   the zip's central directory and ``bundle.json`` alone: the format version,
   the corpus, the member allowlist and safety rules, each member's recorded
   size against the zip's, the embedding model and dimension against this
   stack's, and for a graph bundle the engine format its files are in. No
   data member is opened, so a folder of large bundles still lists in
   milliseconds.
-* :func:`open_bundle` hands out **verifying streams**: every byte a restore
+* ``open_bundle`` hands out **verifying streams**: every byte a restore
   loads passes through a member's sha256, which is checked when the member
   is drained — the only check that sees a bundle damaged *inside* an intact
   zip. A restore reads the bundle exactly once this way, and its writes
   only take effect after every member checked out (the RAG restore's
   transaction commits, the graph restore's staged folder is swapped in), so
-  a damaged bundle can never restore. :func:`verify_bundle` runs the same
+  a damaged bundle can never restore. ``verify_bundle`` runs the same
   check standalone — every member hashed, nothing loaded.
 
-Two refusals come out of both: :class:`BundleInvalid` (not a sound bundle;
-:class:`BundleDamaged` when only its bytes are wrong) and
-:class:`BundleIncompatible` (a sound bundle this stack must not restore —
+Two refusals come out of both: ``BundleInvalid`` (not a sound bundle;
+``BundleDamaged`` when only its bytes are wrong) and
+``BundleIncompatible`` (a sound bundle this stack must not restore —
 another embedding space, or a graph engine format this stack's engine may
 not read — refused, never converted).
 
 This module knows the container, not the corpora: what goes *inside* a bundle
-is :mod:`varagity.backup.rag`'s and :mod:`varagity.backup.graph`'s business —
+is ``varagity.backup.rag``'s and ``varagity.backup.graph``'s business —
 except each corpus's member allowlist, which the verdict needs — and nothing
 here knows about HTTP. The two allowlists differ in kind: a RAG bundle holds
 exactly three named members, while a graph bundle holds whatever files its
 engine's working directory held, so its rule is a pattern — flat files with
 safe names, under one folder named for the engine (``lightrag/…``) — and its
-manifest records that engine's file format (:attr:`BundleManifest.engine`).
+manifest records that engine's file format (``BundleManifest.engine``).
 """
 
 import hashlib
@@ -167,7 +167,7 @@ class BundleManifest(BaseModel):
 
     Attributes:
         format: Always ``"varagity-backup"``.
-        version: The bundle layout version (:data:`BUNDLE_VERSION`).
+        version: The bundle layout version (``BUNDLE_VERSION``).
         corpus: Which corpus the bundle backs up.
         created_at: When the export's snapshot was taken (UTC).
         embedding_model: ``EMBEDDING_MODEL`` at export — the store checks
@@ -288,7 +288,7 @@ class BundleVerdict:
 
 @dataclass(frozen=True)
 class WrittenBundle:
-    """A bundle :func:`write_bundle` published.
+    """A bundle ``write_bundle`` published.
 
     Attributes:
         name: The bundle's file name.
@@ -532,7 +532,7 @@ class MemberSink:
 class BundleWriter:
     """Fills one bundle: data members first, then the sealed manifest.
 
-    Obtained from :func:`write_bundle`; :attr:`result` is available once its
+    Obtained from ``write_bundle``; ``result`` is available once its
     ``with`` block exits cleanly.
 
     Attributes:
@@ -644,7 +644,7 @@ class BundleWriter:
 
     @property
     def manifest(self) -> BundleManifest | None:
-        """The sealed manifest (``None`` until :meth:`seal` runs).
+        """The sealed manifest (``None`` until ``seal`` runs).
 
         Returns:
             The manifest, or ``None``.
@@ -656,7 +656,7 @@ class BundleWriter:
         """The published bundle.
 
         Returns:
-            What :func:`write_bundle` moved into place.
+            What ``write_bundle`` moved into place.
 
         Raises:
             RuntimeError: If the bundle was not (yet) published.
@@ -666,7 +666,7 @@ class BundleWriter:
         return self._result
 
     def _publish(self, result: WrittenBundle) -> None:
-        """Record the published bundle (called by :func:`write_bundle`).
+        """Record the published bundle (called by ``write_bundle``).
 
         Args:
             result: The bundle now in place.
@@ -681,7 +681,7 @@ def write_bundle(
     """Write a new bundle into ``directory``, all-or-nothing.
 
     Sweeps this corpus's stale partials, chooses a free name
-    (:func:`bundle_name`), and opens ``.{name}.partial``. When the ``with``
+    (``bundle_name``), and opens ``.{name}.partial``. When the ``with``
     block exits cleanly *and* the writer was sealed, the partial is synced
     and renamed into place with ``os.replace`` — same directory, so the
     rename is atomic and a listing sees the whole bundle or nothing. Any
@@ -693,7 +693,7 @@ def write_bundle(
         created_at: The export's instant (defaults to now).
 
     Yields:
-        The writer to fill; read :attr:`BundleWriter.result` after the block.
+        The writer to fill; read ``BundleWriter.result`` after the block.
 
     Raises:
         RuntimeError: If the block exits without sealing the manifest (the
@@ -1173,10 +1173,10 @@ def inspect_bundle(path: Path, corpus: Corpus) -> BundleVerdict:
     corpus, the member allowlist and zip-slip rules, each member's recorded
     size against the zip's, the embedding model and dimension against this
     stack's settings, and for a graph bundle the engine that wrote its files
-    against this stack's (:func:`running_engine_format`). What it can't see
+    against this stack's (``running_engine_format``). What it can't see
     is a member damaged *inside* an intact zip with unchanged sizes: the
-    restore's verifying streams (:func:`open_bundle`) — or
-    :func:`verify_bundle`, standalone — hash for that.
+    restore's verifying streams (``open_bundle``) — or
+    ``verify_bundle``, standalone — hash for that.
 
     Args:
         path: The bundle file.
@@ -1196,9 +1196,9 @@ def inspect_bundle(path: Path, corpus: Corpus) -> BundleVerdict:
 class MemberStream:
     """The read end of one bundle member, hashed and counted as it is read.
 
-    Every byte handed to the reader passes through :meth:`read` or
-    :meth:`readline`, so once the member is drained the digest covers it
-    whole; :meth:`verify` then holds it to the manifest's record.
+    Every byte handed to the reader passes through ``read`` or
+    ``readline``, so once the member is drained the digest covers it
+    whole; ``verify`` then holds it to the manifest's record.
 
     Attributes:
         name: The member's name.
@@ -1365,8 +1365,8 @@ def open_bundle(path: Path, manifest: BundleManifest) -> Iterator[BundleSource]:
 
     Args:
         path: The bundle file.
-        manifest: Its manifest (from :func:`inspect_bundle` or
-            :func:`verify_bundle`).
+        manifest: Its manifest (from ``inspect_bundle`` or
+            ``verify_bundle``).
 
     Yields:
         The open bundle.
@@ -1385,9 +1385,9 @@ def open_bundle(path: Path, manifest: BundleManifest) -> Iterator[BundleSource]:
 def verify_bundle(path: Path, corpus: Corpus) -> BundleManifest:
     """Run every check a restore makes, without restoring anything.
 
-    :func:`inspect_bundle`'s verdict, then the sha256 of every member —
+    ``inspect_bundle``'s verdict, then the sha256 of every member —
     every byte of the bundle is read once. A restore makes the same checks
-    as it loads (through :func:`open_bundle`'s verifying streams, so it
+    as it loads (through ``open_bundle``'s verifying streams, so it
     reads the bundle only once); this is the standalone form, for a caller
     that wants the full verdict without a restore.
 

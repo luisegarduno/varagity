@@ -11,22 +11,22 @@ sorted by relevance.
 
 Only a served **cross-encoder** (``bge-reranker-v2-m3``) can fulfill
 ``/rerank`` — infinity structurally rejects bi-encoders (e5, jina) with a
-4xx, which this client surfaces as a clear :class:`ValueError` instead of a
+4xx, which this client surfaces as a clear ``ValueError`` instead of a
 bare HTTP error.
 
 Two guards exist because of how the reranker fails. A pair long enough to
 exhaust the card's memory ends infinity's rerank worker without failing the
 request: nothing ever answers, and the container stays healthy.
 
-- **A length cap.** :func:`truncate_rerank_tokens` cuts a text to a budget
+- **A length cap.** ``truncate_rerank_tokens`` cuts a text to a budget
   counted with the reranker's own tokenizer. The reranked retriever holds
   each document to ``RERANK_MAX_DOC_TOKENS`` with it
-  (:func:`varagity.retrieval.reranked.rerank_document`) and the question to
+  (``varagity.retrieval.reranked.rerank_document``) and the question to
   ``RERANK_MAX_QUERY_TOKENS``, so every pair stays inside the lengths
   infinity proves at startup.
 - **Fail fast.** A read timeout is not retried — a stopped worker never
   answers, so retrying only waits longer. It surfaces as a
-  :class:`RuntimeError` that names the fix.
+  ``RuntimeError`` that names the fix.
 
 The cap's tokenizer comes from ``RERANK_TOKENIZER``, or from
 ``RERANK_MODEL`` when that is unset: a Hugging Face repo id, whose
@@ -36,9 +36,9 @@ characters instead, and every failed load logs a warning. Characters only
 approximate tokens: the cut usually trims more than it needs to, but it is
 no hard bound in tokens, because a character the tokenizer's normalizer
 expands counts once and becomes several tokens. A failure is not final:
-the first use of the cap :data:`TOKENIZER_COOLDOWN_SECONDS` after it tries
+the first use of the cap ``TOKENIZER_COOLDOWN_SECONDS`` after it tries
 again, and each further failure in a row doubles that wait, up to
-:data:`TOKENIZER_COOLDOWN_MAX_SECONDS`. An outage at startup then costs
+``TOKENIZER_COOLDOWN_MAX_SECONDS``. An outage at startup then costs
 token counting until it ends, not until the process restarts. A loaded
 tokenizer is kept for the life of the process.
 """
@@ -121,9 +121,9 @@ class _TokenizerLoader:
     """Loads the reranker's tokenizer: keeps a success, retries a failure.
 
     A loaded tokenizer is kept for good. A failed load holds for a
-    cool-down only (:data:`TOKENIZER_COOLDOWN_SECONDS`, doubled by each
-    further failure in a row up to :data:`TOKENIZER_COOLDOWN_MAX_SECONDS`),
-    during which :meth:`get` answers ``None`` at once; the first call after
+    cool-down only (``TOKENIZER_COOLDOWN_SECONDS``, doubled by each
+    further failure in a row up to ``TOKENIZER_COOLDOWN_MAX_SECONDS``),
+    during which ``get`` answers ``None`` at once; the first call after
     it tries again. Every failure logs a warning, with the traceback only
     the first time, and the first success after a failure logs that the
     cap counts tokens again.
@@ -261,11 +261,11 @@ def _rerank_tokenizer() -> Tokenizer | None:
     A loaded tokenizer is kept for the life of the process. A failed load
     is not: the first call after its cool-down tries again, and waits for
     that attempt. A call that finds another thread loading doesn't wait
-    (:class:`_TokenizerLoader`). The cap reads the tokenizer only through
+    (``_TokenizerLoader``). The cap reads the tokenizer only through
     this function, so tests replace it to keep off Hugging Face.
 
     Returns:
-        The tokenizer, or ``None`` (and :func:`truncate_rerank_tokens`
+        The tokenizer, or ``None`` (and ``truncate_rerank_tokens``
         counts characters) while a failed load's cool-down runs, while
         another thread is loading it, or when this call's own load fails.
     """
@@ -275,7 +275,7 @@ def _rerank_tokenizer() -> Tokenizer | None:
 def _reset_rerank_tokenizer(clock: Callable[[], float] = time.monotonic) -> None:
     """Forget the tokenizer and every failed load, as a new process would.
 
-    For tests: the next :func:`_rerank_tokenizer` call loads afresh.
+    For tests: the next ``_rerank_tokenizer`` call loads afresh.
 
     Args:
         clock: Time source the fresh loader's cool-down is measured on
@@ -298,7 +298,7 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
     ``text``, so a cut there keeps all of them. The cut is therefore
     re-encoded, and moved back a token at a time until it fits.
 
-    The first call loads the tokenizer (:func:`_rerank_tokenizer`), and so
+    The first call loads the tokenizer (``_rerank_tokenizer``), and so
     does the first call after a failed load's cool-down; that call waits
     for the load.
 
@@ -343,7 +343,7 @@ def truncate_rerank_tokens(text: str, max_tokens: int) -> str:
 
 
 def rerank_cap_unit() -> Literal["tokens", "chars"]:
-    """Say what :func:`truncate_rerank_tokens` counts in, as of this call.
+    """Say what ``truncate_rerank_tokens`` counts in, as of this call.
 
     For a caller that reports how many documents the cap cut: the number
     means something else when the tokenizer is not loaded. The answer can
@@ -363,7 +363,7 @@ def _is_retryable(error: BaseException) -> bool:
 
     The other model clients' policy — connection trouble, 5xx, and 429 —
     with one exception: a read timeout. The request reached infinity and
-    nothing came back within :data:`TIMEOUT_SECONDS`, which is what a
+    nothing came back within ``TIMEOUT_SECONDS``, which is what a
     stopped rerank worker looks like, and a stopped worker stays stopped.
     Other 4xx (bad model, bad auth) are permanent and surface immediately.
 
@@ -403,7 +403,7 @@ class RerankClient:
 
     Retries transient failures with exponential backoff (``tenacity`` owns
     retries, mirroring the embeddings/LLM clients) — except a read timeout,
-    which fails after one attempt (:func:`_is_retryable`). The whole
+    which fails after one attempt (``_is_retryable``). The whole
     candidate pool goes in one request — batching across the pool is the
     server's concern (infinity's ``'32;4'`` batch cap on the reranker).
     """
@@ -461,7 +461,7 @@ class RerankClient:
                 the request permanently (e.g. ``RERANK_MODEL`` is not a
                 served cross-encoder).
             RuntimeError: If nothing answers within
-                :data:`TIMEOUT_SECONDS`. Raised after one attempt: the
+                ``TIMEOUT_SECONDS``. Raised after one attempt: the
                 likely cause is a rerank worker that stopped after a GPU
                 out-of-memory error, which only a restart of
                 ``infinity-embeddings`` brings back.
@@ -510,7 +510,7 @@ class RerankClient:
             httpx.HTTPStatusError: On a non-2xx response (retried for
                 5xx/429, then reraised).
             httpx.ReadTimeout: When nothing answers within
-                :data:`TIMEOUT_SECONDS` (not retried).
+                ``TIMEOUT_SECONDS`` (not retried).
             httpx.TransportError: On other connection trouble, after
                 retries.
         """

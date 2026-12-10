@@ -93,7 +93,7 @@ def locate(pdf_path: Path, chunk_text: str, *, min_coverage: float) -> LocateRes
 
 
 def _page_texts(pdf: pdfium.PdfDocument) -> list[str]:
-    """Extract every page's raw text (caller holds :data:`PDFIUM_LOCK`).
+    """Extract every page's raw text (caller holds ``PDFIUM_LOCK``).
 
     Args:
         pdf: The open document.
@@ -166,7 +166,7 @@ def _highlight_rects(
     match into per-line rectangles (``count_rects``/``get_rect``), which are
     y-flipped to a top-left origin, normalized by the page size, deduplicated
     on rounded coordinates (the stride overlap re-finds line fragments), and
-    capped at :data:`_MAX_RECTS`.
+    capped at ``_MAX_RECTS``.
 
     Args:
         pdf: The open document.

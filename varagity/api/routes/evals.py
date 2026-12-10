@@ -7,7 +7,7 @@ through a read-only bind, so a run saved a moment ago lists without
 rebuilding an image — and nothing here writes to it.
 
 The handlers are synchronous thin adapters (FastAPI runs them in its
-threadpool) over :mod:`varagity.eval.runs`, and read the folder on every
+threadpool) over ``varagity.eval.runs``, and read the folder on every
 request, as the graph-source and backup listings do: a few dozen small
 files, and no cache to go stale.
 """
@@ -56,7 +56,7 @@ def get_eval_run(run: str, results_dir: ResultsDirDep) -> EvalRunResponse:
     The document comes back whole and uninterpreted — the run file is the
     source of truth, and the page reads it the way the CLI's renderers do.
     A name opens exactly when the list would show it
-    (:func:`~varagity.eval.runs.run_path`).
+    (``varagity.eval.runs.run_path``).
 
     Args:
         run: The run's name (``20261203T224004Z-cookbook``), as the list
@@ -73,7 +73,7 @@ def get_eval_run(run: str, results_dir: ResultsDirDep) -> EvalRunResponse:
             ``422 eval_run_unreadable`` when the run's file is there but is
             not a JSON object the API can send — a run caught half-written,
             damaged by hand, or holding text that isn't UTF-8 or nesting too
-            deep (:func:`~varagity.eval.runs.load_run`) — the runs the list
+            deep (``varagity.eval.runs.load_run``) — the runs the list
             shows as ``unreadable``.
     """
     path = run_path(results_dir, run)

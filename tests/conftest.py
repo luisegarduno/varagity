@@ -20,7 +20,7 @@ def rerank_tokenizer_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     count downloads from Hugging Face on first use. With the loader
     returning ``None`` the caps count characters instead, which is their
     fallback and what every test that reaches ``retrieve`` runs on. Tests
-    of the token caps ask for :func:`word_tokenizer`.
+    of the token caps ask for ``word_tokenizer``.
     """
     monkeypatch.setattr(rerank, "_rerank_tokenizer", lambda: None)
 
@@ -32,7 +32,7 @@ def word_tokenizer(monkeypatch: pytest.MonkeyPatch) -> Tokenizer:
     It is built in memory, so nothing downloads, and one token per word
     lets a test read its token counts off its strings. It stands in for the
     loader for the length of the test, in place of
-    :func:`rerank_tokenizer_unavailable`.
+    ``rerank_tokenizer_unavailable``.
 
     Returns:
         The tokenizer, for a test that needs to change it.
@@ -56,7 +56,7 @@ def settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., None
     at all):
 
     - ``GRAPH_HANDLE_NAMES_FILE`` naming the container's contacts file makes
-      :attr:`~varagity.config.Settings.graph_handle_name_map` *raise*
+      ``varagity.config.Settings.graph_handle_name_map`` *raise*
       wherever that path doesn't exist, failing every message-parsing test.
       The eval harness pins the same setting empty for the same reason.
     - ``RETRIEVAL_METHOD=reranked`` makes config validation reject the small

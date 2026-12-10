@@ -2,7 +2,7 @@
 
 Quantifies the retrieval-quality ladder on the golden set over
 ``tests/fixtures/corpus``. What is measured is declared once, in
-:mod:`varagity.eval.strategies`: every strategy in the table runs on each
+``varagity.eval.strategies``: every strategy in the table runs on each
 index it lists — the non-contextual one (chunks as they are) and the
 contextual one (each chunk with its LLM blurb) — as the config
 ``{strategy}_{index}``. The ladder climbs from ``semantic_noncontextual``,
@@ -12,24 +12,24 @@ the vanilla-RAG v1 baseline, through contextual embeddings
 re-ranking (``hybrid_rerank_contextual``, ≈67% tier, spec_v2 §5.5); the
 table's other rows are measured beside it.
 
-:func:`measure_strategies` is the loop that runs the table: for each index
+``measure_strategies`` is the loop that runs the table: for each index
 in turn it ingests, then measures every row that lists that index. Every
 eval over the table shares it and supplies only how to ingest an index.
 Each config it returns carries its label, its index, whether it is one of
 the six Contextual Retrieval strategies, and its ``seconds`` beside its
 scores, so a results file describes itself. ``seconds`` is the wall-clock
-time of the one :func:`measure_retriever` call that covers all of a
+time of the one ``measure_retriever`` call that covers all of a
 config's questions: a rerank row's time includes its base retrieval, and a
 HyDE row's includes its passage generations.
 
 The **chunker sweep** (spec_v2 §7.4) follows the matrix: every
 registered chunking strategy gets its own contextual ingest over the same
-ephemeral stores and is measured across :data:`SWEEP_RETRIEVAL_CONFIGS` —
+ephemeral stores and is measured across ``SWEEP_RETRIEVAL_CONFIGS`` —
 the table's contextual rows that call no LLM per question.
 Because the golden set's ``chunk_index`` refs are authored against the
 pinned default boundaries, the sweep re-resolves each ref **by content**:
 a ref's ``fact`` snippet is located in the strategy-true chunks
-(:func:`resolve_golden_by_fact`), and a ref counts as retrieved when *any*
+(``resolve_golden_by_fact``), and a ref counts as retrieved when *any*
 chunk containing its fact is in the top-k — index-anchored scoring under
 foreign boundaries would measure nothing but the boundary mismatch.
 
@@ -43,21 +43,21 @@ one (``CONTEXTUALIZE=false``) first, then the contextual one
 doubles as the sweep's ``recursive_character`` row. Each remaining
 chunking strategy adds one reingest. After every ingest, the chat eval's
 included, the Postgres tables are analyzed before anything reads them, so
-vector search is exact (see :func:`measure_strategies`). The HyDE rows
+vector search is exact (see ``measure_strategies``). The HyDE rows
 additionally pay one live-LLM passage generation per query each
 (independent generations — sampling noise between ``hyde`` and
 ``hyde_rerank`` is part of what the pairing comparison measures).
 
-Metric semantics: :func:`recall_at_k` is the Anthropic cookbook's
+Metric semantics: ``recall_at_k`` is the Anthropic cookbook's
 evaluation number (there called *Pass@n*) — the per-query fraction of
 golden chunks present in the top-k, averaged over queries.
-:func:`pass_at_k` is the stricter complement reported alongside it: the
+``pass_at_k`` is the stricter complement reported alongside it: the
 fraction of queries whose golden chunks are **all** in the top-k. The
-sweep's :func:`recall_at_k_any` / :func:`pass_at_k_any` are the same two
+sweep's ``recall_at_k_any`` / ``pass_at_k_any`` are the same two
 numbers with each golden ref generalized from one chunk id to an
 acceptable **set** (fact-containing chunks).
 
-The eval pipeline settings are pinned (:data:`PINNED_EVAL_SETTINGS`) rather
+The eval pipeline settings are pinned (``PINNED_EVAL_SETTINGS``) rather
 than inherited from ``.env``: golden ``chunk_index`` values assume those
 chunk boundaries, and pinning keeps runs comparable across machines. Pins
 are applied by exporting environment variables and clearing the settings
@@ -67,7 +67,7 @@ single-threaded CLI path, where this is safe. The rerank rows' length caps
 (``RERANK_MAX_DOC_TOKENS`` on each document, ``RERANK_MAX_QUERY_TOKENS`` on
 the question) are among the pins, and what they count in can still change
 partway through a run (the reranker's tokenizer may load late), so every
-run over the rerank rows records how its caps ran (:class:`RerankCapWatch`).
+run over the rerank rows records how its caps ran (``RerankCapWatch``).
 
 The **chat-engine eval** (spec_v3 §4.9) is the multi-turn
 counterpart: every registered chat engine runs the hand-authored
@@ -77,7 +77,7 @@ retrieval is scored fact-anchored exactly like the sweep — the engine's
 drives retrieval, and a turn's ref is satisfied when any fact-carrying
 chunk lands in the top-k. Assistant replies are scripted in the fixtures,
 so both engines see byte-identical history: the comparison isolates the
-engine, never its answers. Depths are :data:`CHAT_K_VALUES`, shallower
+engine, never its answers. Depths are ``CHAT_K_VALUES``, shallower
 than the matrix's: the eval corpus ingests ~16 chunks, so recall@20 is
 1.0 by definition and k=5 is the production context cut
 (``RERANK_TOP_N``).
@@ -237,7 +237,7 @@ class FactResolvedEntry(BaseModel):
 
     Attributes:
         query: The evaluation question.
-        refs: One :class:`FactRef` per golden ref, in ref order.
+        refs: One ``FactRef`` per golden ref, in ref order.
     """
 
     query: str
@@ -272,7 +272,7 @@ def recall_at_k(golden: Collection[str], retrieved: Sequence[str], k: int) -> fl
 def pass_at_k(golden: Collection[str], retrieved: Sequence[str], k: int) -> float:
     """Whether **all** golden chunk ids are in the top-k (0.0 or 1.0).
 
-    The strict complement of :func:`recall_at_k`: a query passes only if
+    The strict complement of ``recall_at_k``: a query passes only if
     nothing a perfect retriever would return is missing. Callers average
     over queries into a pass rate.
 
@@ -295,7 +295,7 @@ def recall_at_k_any(
 ) -> float:
     """Fraction of golden refs with **any** acceptable chunk in the top-k.
 
-    :func:`recall_at_k` generalized for the chunker sweep: a ref is
+    ``recall_at_k`` generalized for the chunker sweep: a ref is
     satisfied by whichever strategy-true chunk carries its fact. An empty
     acceptable set (the fact matched no chunk) can never be satisfied.
 
@@ -394,7 +394,7 @@ def measure_retriever_facts(
 ) -> tuple[dict[str, dict[str, float]], list[dict[str, int | None]]]:
     """Score one retriever over fact-resolved entries at every depth.
 
-    The sweep counterpart of :func:`measure_retriever` — identical shape,
+    The sweep counterpart of ``measure_retriever`` — identical shape,
     with each ref satisfied by *any* of its acceptable chunk ids.
 
     Args:
@@ -484,7 +484,7 @@ def measure_chat_engine(
     ``condense_context``; none under ``simple``), then that **one**
     ``search_query`` is scored under every retrieval config by swapping it
     into the turn's fact-resolved entry and reusing
-    :func:`measure_retriever_facts`. History threads the fixture's
+    ``measure_retriever_facts``. History threads the fixture's
     scripted replies, so every engine sees the identical conversation —
     the comparison isolates the engine. Engine rendering is silenced
     (``verbose=0``): the harness reports rewrites itself, and per-turn
@@ -598,7 +598,7 @@ def measure_chat_engine(
 
 @contextmanager
 def pinned_eval_settings(**overrides: str) -> Iterator[None]:
-    """Apply :data:`PINNED_EVAL_SETTINGS` (plus overrides) for a block.
+    """Apply ``PINNED_EVAL_SETTINGS`` (plus overrides) for a block.
 
     Exports the pins as environment variables and clears the settings
     cache, restoring both on exit — the eval-harness counterpart of the
@@ -629,7 +629,7 @@ def pinned_eval_settings(**overrides: str) -> Iterator[None]:
 
 
 RerankCapCountedIn = Literal["tokens", "chars", "mixed"]
-"""What a results document's ``rerank_cap_counted_in`` says (:class:`RerankCapWatch`)."""
+"""What a results document's ``rerank_cap_counted_in`` says (``RerankCapWatch``)."""
 
 
 @dataclass(frozen=True)
@@ -637,17 +637,17 @@ class RerankCapWatch:
     """The length caps a run's rerank rows are measured under, read at both ends.
 
     Every rerank row holds each document to ``RERANK_MAX_DOC_TOKENS``
-    (:func:`~varagity.retrieval.reranked.rerank_document`) and the question
+    (``varagity.retrieval.reranked.rerank_document``) and the question
     to ``RERANK_MAX_QUERY_TOKENS``
-    (:meth:`~varagity.retrieval.reranked.RerankedRetriever.retrieve`), and
-    :data:`PINNED_EVAL_SETTINGS` pins both. The caps count the reranker's
+    (``varagity.retrieval.reranked.RerankedRetriever.retrieve``), and
+    ``PINNED_EVAL_SETTINGS`` pins both. The caps count the reranker's
     own tokens, or characters while its tokenizer is not loaded, and a
     retried load that succeeds partway through a run switches them from
     characters to tokens, never back
-    (:func:`~varagity.models.rerank.rerank_cap_unit`). They share the
+    (``varagity.models.rerank.rerank_cap_unit``). They share the
     tokenizer, so they always count in the same unit. One reading can't
-    speak for a whole run, so a run takes two: :meth:`start` before its
-    first rerank row and :meth:`finish` after its last. As the unit never
+    speak for a whole run, so a run takes two: ``start`` before its
+    first rerank row and ``finish`` after its last. As the unit never
     goes back to characters, two readings that agree held for everything
     between them, and two that don't mean the run was capped partly in
     characters.
@@ -657,10 +657,10 @@ class RerankCapWatch:
 
     Attributes:
         max_doc_tokens: The document cap as the rerank rows read it:
-            ``RERANK_MAX_DOC_TOKENS`` under :func:`pinned_eval_settings`,
+            ``RERANK_MAX_DOC_TOKENS`` under ``pinned_eval_settings``,
             whatever the host env sets.
         max_query_tokens: The question cap, read the same way:
-            ``RERANK_MAX_QUERY_TOKENS`` under :func:`pinned_eval_settings`.
+            ``RERANK_MAX_QUERY_TOKENS`` under ``pinned_eval_settings``.
         counted_in_at_start: What the caps counted in when measuring started.
     """
 
@@ -823,7 +823,7 @@ def validate_golden_against_store(
 
 @dataclass(frozen=True)
 class StrategyRun:
-    """What :func:`measure_strategies` measured, and what it left loaded.
+    """What ``measure_strategies`` measured, and what it left loaded.
 
     Attributes:
         configs: Per config key (``{strategy}_{index}``), the config's
@@ -831,7 +831,7 @@ class StrategyRun:
             ``recall`` and ``pass`` scores — a results document's
             ``configs`` section as is.
         ranks: Per config key, each entry's golden ranks (the second half
-            of :func:`measure_retriever`'s return).
+            of ``measure_retriever``'s return).
         ingest_seconds: Wall-clock seconds of each index's ingest, by index
             key.
         chunks: Chunks written by the last index's ingest.
@@ -891,13 +891,13 @@ def measure_strategies(
     The loop every eval over the strategy table runs; an eval supplies only
     how to ingest an index. One retriever is built per strategy, bound to
     the run's stores, so it reads whichever index is loaded. Then, for each
-    index in order, under :func:`pinned_eval_settings` with
+    index in order, under ``pinned_eval_settings`` with
     ``CONTEXTUALIZE`` set as the index says:
 
     1. the index is ingested — a reingest for every index after the first,
        since they share the stores;
     2. its Postgres tables are analyzed
-       (:meth:`~varagity.stores.vector_store.ContextualVectorDB.analyze`), so
+       (``varagity.stores.vector_store.ContextualVectorDB.analyze``), so
        the planner sees the table's real size and every vector search is
        exact. Until autovacuum gets to a freshly written table, the planner
        overestimates it and can send a search through the HNSW index, which
@@ -913,7 +913,7 @@ def measure_strategies(
     from settings.
 
     A config's ``seconds`` is the wall-clock time of its one
-    :func:`measure_retriever` call, which covers all of its questions,
+    ``measure_retriever`` call, which covers all of its questions,
     rounded like the ingest's. A rerank row's time therefore includes its
     base retrieval, and a HyDE row's its passage generations.
 
@@ -987,7 +987,7 @@ class ResultsUnwritable(RuntimeError):
 def ensure_results_writable(results_dir: Path = RESULTS_DIR) -> None:
     """Prove, before an eval measures anything, that its run can be saved.
 
-    :func:`write_results` runs only once a whole eval has finished, so a
+    ``write_results`` runs only once a whole eval has finished, so a
     folder it can't write would cost the measurement and the tables printed
     from it. The folder is created if it is missing, then a temporary file
     is created in it and removed: the write is tried, not predicted with
@@ -1021,7 +1021,7 @@ def ensure_results_writable(results_dir: Path = RESULTS_DIR) -> None:
 def write_results(kind: str, payload: dict[str, Any], *, results_dir: Path = RESULTS_DIR) -> Path:
     """Persist one evaluation run's results as timestamped JSON (spec §16).
 
-    The CLI checks the folder with :func:`ensure_results_writable` before
+    The CLI checks the folder with ``ensure_results_writable`` before
     the eval starts, since this runs only at its end.
 
     Args:
@@ -1051,14 +1051,14 @@ def run_matrix(
 ) -> dict[str, Any]:
     """Run the retrieval matrix + the chunker sweep; persist results.
 
-    :func:`measure_strategies` runs the whole strategy table over the
+    ``measure_strategies`` runs the whole strategy table over the
     fixtures corpus: the non-contextual ingest, then the contextual
     reingest into the same ephemeral stores (see the module docstring). The
     chunker sweep then reingests once per remaining registered chunking
     strategy (``recursive_character`` reuses the contextual index the
     matrix left loaded), analyzes the tables after each reingest as the
     matrix does, and measures each across
-    :data:`SWEEP_RETRIEVAL_CONFIGS` with fact-anchored golden resolution,
+    ``SWEEP_RETRIEVAL_CONFIGS`` with fact-anchored golden resolution,
     timing every measurement like the matrix's. Embeddings, the
     contextualizing LLM (which also writes the HyDE passages), and the
     reranker resolve from settings — the live GPU services (the ``semantic``
@@ -1084,7 +1084,7 @@ def run_matrix(
         ran under, and ``rerank_cap_counted_in`` what the caps counted in
         for the whole run: ``"tokens"``, ``"chars"`` when the reranker's
         tokenizer could not be loaded, or ``"mixed"`` when it loaded
-        partway through (:class:`RerankCapWatch`).
+        partway through (``RerankCapWatch``).
 
     Raises:
         ValueError: If ``verbose`` is invalid, or the golden set doesn't
@@ -1233,8 +1233,8 @@ def run_chat_eval(
     tables analyzed before anything is retrieved, as the matrix's are; every
     registered chat engine (enumerated from the registry, like the chunker
     sweep) then plays each conversation fixture, and every turn is scored
-    fact-anchored under :data:`CHAT_EVAL_RETRIEVAL_CONFIGS`. The condense
-    settings are pinned (:data:`PINNED_CHAT_SETTINGS`) so a host env with
+    fact-anchored under ``CHAT_EVAL_RETRIEVAL_CONFIGS``. The condense
+    settings are pinned (``PINNED_CHAT_SETTINGS``) so a host env with
     the kill switch off can't silently measure ``condense_context`` as
     ``simple``. This harness decides the shipped ``CHAT_ENGINE`` default —
     and "the default stays ``simple``" is a valid result, not a failure.
@@ -1254,8 +1254,8 @@ def run_chat_eval(
         ``"results_path"`` key naming the file. Its
         ``rerank_max_doc_tokens``, ``rerank_max_query_tokens`` and
         ``rerank_cap_counted_in`` record the length caps the ``reranked``
-        scores ran under, as :func:`run_matrix`'s do
-        (:class:`RerankCapWatch`).
+        scores ran under, as ``run_matrix``'s do
+        (``RerankCapWatch``).
 
     Raises:
         ValueError: If ``verbose`` is invalid or a fixture fails

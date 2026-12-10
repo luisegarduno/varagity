@@ -1,7 +1,7 @@
 """Plain-text parser for ``.txt`` and ``.md`` (spec §9.2).
 
 Reads UTF-8, normalizes newlines, and repairs hyphen-broken words via
-:func:`remove_hyphen_space` (carried over from the reference implementation).
+``remove_hyphen_space`` (carried over from the reference implementation).
 """
 
 import re

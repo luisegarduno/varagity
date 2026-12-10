@@ -1,7 +1,7 @@
 """Unit tests for the synthetic message corpus and its golden QA (spec_graphrag §12).
 
 Every assertion runs through the **product** path — build the database with
-:func:`build_fixture_chat_db`, then read it back with the Phase-1 parser via
+``build_fixture_chat_db``, then read it back with the Phase-1 parser via
 ``batch_for_path`` — so a generator that writes something the parser can't
 recover fails here rather than in the bake-off. The ``full`` profile is
 exercised at a reduced message target (the ``message_target`` knob); the real

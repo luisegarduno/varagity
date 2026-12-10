@@ -4,15 +4,15 @@ Uses tiktoken's ``cl100k_base`` encoding as a **documented approximation**
 (plan decision #8): the e5 embedding model actually tokenizes with an
 XLM-RoBERTa SentencePiece vocabulary, but a portable approximation is enough
 for the two consumers here — the ``n_tokens`` provenance field on
-:class:`~varagity.stores.records.ChunkRecord` and the near-512-token ingest
-warning in :class:`~varagity.models.embeddings.EmbeddingsClient`.
+``varagity.stores.records.ChunkRecord`` and the near-512-token ingest
+warning in ``varagity.models.embeddings.EmbeddingsClient``.
 
 It is **not** the served chat model's count. That model gives every digit
 its own token where cl100k packs up to three, so digit-dense text runs far
 over its cl100k estimate — 1.45× on a timestamp-and-coordinate export, 3×
 on bare digit runs. Anything that must fit the llama.cpp window exactly
 asks the server instead
-(:meth:`varagity.models.llm.LLMClient.count_served_tokens`).
+(``varagity.models.llm.LLMClient.count_served_tokens``).
 
 tiktoken downloads its BPE ranks file on first use (cached afterwards). If
 that download fails (offline host), counting falls back to a chars/4 estimate
@@ -72,7 +72,7 @@ def truncate_to_tokens(text: str, max_tokens: int) -> str:
 
     The contextualizer's cheap first cut of an oversized document preamble;
     the served tokenizer then has the last word on whether the cut fits
-    (:func:`varagity.context.contextual.fit_document_preamble`).
+    (``varagity.context.contextual.fit_document_preamble``).
 
     Args:
         text: The text to truncate.

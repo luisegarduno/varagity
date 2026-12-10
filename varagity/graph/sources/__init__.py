@@ -4,7 +4,7 @@ Importing this package imports every implementation module so each
 ``@register``-decorated source self-registers (the spec §5.1 pattern, applied
 to the message-source family — spec_graphrag §5.2). Adding a platform later
 means adding the module and its import line here; selection is structural
-(:func:`~varagity.graph.sources.base.find_message_source`), so there is no
+(``varagity.graph.sources.base.find_message_source``), so there is no
 caller edit and no ``config.py`` vocabulary tuple to update.
 """
 

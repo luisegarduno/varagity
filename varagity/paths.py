@@ -3,16 +3,16 @@
 A stored ``source`` path — or an upload's declared target — is *data*, not
 authority: before the API writes a file, lists it relative to the corpus,
 unlinks it, or serves a preview of it, the path is re-resolved and confirmed
-to still land inside ``DOCS_PATH``. :func:`resolve_contained` is the single
+to still land inside ``DOCS_PATH``. ``resolve_contained`` is the single
 implementation the upload, corpus-list, delete, and preview sites share.
 
 This module also names the one folder inside each corpus root that is *not*
-corpus: :data:`EXPORTS_DIRNAME`, where backup bundles live (ADR-019).
-Discovery and the upload routes consult :func:`is_exports_path` rather than
+corpus: ``EXPORTS_DIRNAME``, where backup bundles live (ADR-019).
+Discovery and the upload routes consult ``is_exports_path`` rather than
 importing the backup package, so the rule "a bundle is never a source" has
 one definition for every reader of a corpus folder to share.
 
-And it holds :func:`fsync_directory`, the one durability helper both a
+And it holds ``fsync_directory``, the one durability helper both a
 bundle's publish and a graph restore's swap need: a rename only survives a
 power loss once its directory is synced.
 """
@@ -101,7 +101,7 @@ def is_exports_path(relative: str | PurePath) -> bool:
             flat upload's bare file name.
 
     Returns:
-        ``True`` when the path's first segment is :data:`EXPORTS_DIRNAME`.
+        ``True`` when the path's first segment is ``EXPORTS_DIRNAME``.
     """
     parts = PurePath(relative).parts
     return bool(parts) and parts[0].casefold() == EXPORTS_DIRNAME

@@ -4,14 +4,14 @@ Each message-source module defines one implementation decorated with
 ``@register("name")``; unlike the chat/retriever registries (settings-field
 selection), sources are chosen by **structural dispatch** — the parser
 precedent (``varagity.ingest.loader._BUCKET_PARSERS``): a file is routed to
-the first source whose :meth:`MessageSource.matches` accepts it, so there is
+the first source whose ``MessageSource.matches`` accepts it, so there is
 no ``config.py`` vocabulary tuple to keep in lockstep. v1 registers only
 ``imessage``; adding a platform later is one new module plus its import line
-in :mod:`varagity.graph.sources`, zero caller edits.
+in ``varagity.graph.sources``, zero caller edits.
 
 A message source produces **structured messages** (speaker, timestamp,
 thread, per-message identity) — not prose for chunking — so the family lives
-under :mod:`varagity.graph`, not :mod:`varagity.ingest`. The models are
+under ``varagity.graph``, not ``varagity.ingest``. The models are
 pydantic (not dataclasses) because the fixture generator, eval results, and
 stage-2 wire payloads all serialize them.
 """
@@ -30,7 +30,7 @@ class Tapback(BaseModel):
     """One folded reaction on a message (a sentiment signal, not a message).
 
     Tapback rows in ``chat.db`` never become standalone
-    :class:`SourceMessage` records — they fold onto the message they react to
+    ``SourceMessage`` records — they fold onto the message they react to
     (spec_graphrag §10.1).
 
     Attributes:
@@ -58,7 +58,7 @@ class SourceMessage(BaseModel):
         sender_handle: Raw handle (phone number / email); ``""`` for the
             owner (whose handle is not modelled — ego is structural).
         sender_name: Mapped display name (``GRAPH_HANDLE_NAMES``), falling
-            back to the raw handle; the owner label when :attr:`is_from_me`.
+            back to the raw handle; the owner label when ``is_from_me``.
         is_from_me: Whether the owner sent it (``message.is_from_me`` — the
             structural ego marker that Q3-class attribution needs).
         timestamp: Send time as a timezone-aware UTC datetime (both Apple
@@ -83,13 +83,13 @@ class MessageBatch(BaseModel):
     """A parsed source file: its stable identity plus every message in it.
 
     The identity recipe is the corpus recipe reused verbatim
-    (:func:`varagity.stores.records.derive_doc_id` over the path relative to
+    (``varagity.stores.records.derive_doc_id`` over the path relative to
     ``GRAPH_DOCS_PATH`` plus the file's byte hash), so a graph document's
     ``doc_id`` is portable across host/container/machines exactly as a RAG
     document's is.
 
     Attributes:
-        doc_id: Stable id of the source file (see :func:`batch_for_path`).
+        doc_id: Stable id of the source file (see ``batch_for_path``).
         relative_path: POSIX path of the file relative to the graph root.
         messages: Every parsed message, oldest first.
     """
@@ -101,9 +101,9 @@ class MessageBatch(BaseModel):
 
 @runtime_checkable
 class MessageSource(Protocol):
-    """Parses one file format into :class:`SourceMessage` objects.
+    """Parses one file format into ``SourceMessage`` objects.
 
-    ``runtime_checkable`` mirrors :class:`~varagity.chat.base.ChatEngine`:
+    ``runtime_checkable`` mirrors ``varagity.chat.base.ChatEngine``:
     the protocol will appear in stage-2 Prefect flow signatures, and Prefect
     builds a pydantic parameter schema from the annotations at decoration
     time, which requires types usable with ``isinstance``.
@@ -124,11 +124,11 @@ class MessageSource(Protocol):
     def parse(self, path: Path, *, verbose: int = 0) -> list[SourceMessage]:
         """Parse ``path`` into normalized messages, oldest first.
 
-        Called only after :meth:`matches` has accepted ``path``.
+        Called only after ``matches`` has accepted ``path``.
 
         Args:
             path: File to parse (its format already confirmed by
-                :meth:`matches`).
+                ``matches``).
             verbose: Validated console verbosity (0–2).
 
         Returns:
@@ -144,7 +144,7 @@ get_message_source = MESSAGE_SOURCE_REGISTRY.lookup
 
 
 def find_message_source(path: Path) -> MessageSource | None:
-    """Find the first registered source whose :meth:`MessageSource.matches` accepts ``path``.
+    """Find the first registered source whose ``MessageSource.matches`` accepts ``path``.
 
     Structural dispatch (the ``_BUCKET_PARSERS`` precedent): a file with no
     matching source returns ``None`` rather than raising, so callers can
@@ -163,14 +163,14 @@ def find_message_source(path: Path) -> MessageSource | None:
 
 
 def batch_for_path(path: Path, root: Path, *, verbose: int = 0) -> MessageBatch:
-    """Parse ``path`` into a :class:`MessageBatch` with a stable ``doc_id``.
+    """Parse ``path`` into a ``MessageBatch`` with a stable ``doc_id``.
 
     ``doc_id`` is derived from the path relative to ``root`` plus the file's
     byte hash — the same recipe as RAG documents
-    (:func:`varagity.stores.records.derive_doc_id`) — so overlapping
+    (``varagity.stores.records.derive_doc_id``) — so overlapping
     re-ingests of a growing database can upsert against a stable id. A
     ``path`` outside ``root`` (e.g. a symlink target) falls back to the file
-    name, exactly as :func:`varagity.ingest.loader._ingest_file` does.
+    name, exactly as ``varagity.ingest.loader._ingest_file`` does.
 
     Args:
         path: File to parse (must be claimed by a registered source).

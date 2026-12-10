@@ -108,11 +108,11 @@ class FakeSession:
 
 
 FAKE_FORMAT = EngineFormat(name="lightrag", package="lightrag-hku", version="1.5.4")
-"""What :class:`FakeEngine` says its files are (the shipped engine's shape)."""
+"""What ``FakeEngine`` says its files are (the shipped engine's shape)."""
 
 
 class FakeEngine:
-    """Hands out :class:`FakeSession`s, or refuses to."""
+    """Hands out ``FakeSession``s, or refuses to."""
 
     def __init__(
         self,

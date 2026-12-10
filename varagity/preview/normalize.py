@@ -4,7 +4,7 @@ Chunk text is docling markdown — headings, emphasis, GFM table pipes,
 ``<!-- image -->``-style placeholder comments, list bullets, dot leaders —
 while a PDF's text layer carries none of that decoration. These pure
 functions reduce a chunk to the words that actually appear on the page, so
-page scoring (:func:`words`) and pdfium snippet search (:func:`snippets`)
+page scoring (``words``) and pdfium snippet search (``snippets``)
 can match against the extracted page text.
 """
 
@@ -91,7 +91,7 @@ def snippets(text: str, size: int = 8, stride: int = 4) -> list[str]:
     their punctuation — the needle must match the page's characters.
 
     Args:
-        text: Normalized chunk text (:func:`normalize_chunk_text` output).
+        text: Normalized chunk text (``normalize_chunk_text`` output).
         size: Window length in whitespace tokens.
         stride: Window step in whitespace tokens.
 

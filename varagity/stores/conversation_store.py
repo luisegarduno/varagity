@@ -4,7 +4,7 @@ Single-user chat history lives in the same Postgres as the chunks (one
 datastore to operate) but in independent tables: an assistant turn's
 evidence is **snapshotted** into ``message_sources.trace`` — content,
 context, source provenance, and the
-:class:`~varagity.stores.records.RetrievalTrace` — with ``chunk_id`` kept
+``varagity.stores.records.RetrievalTrace`` — with ``chunk_id`` kept
 only as a soft reference, so a historical conversation still explains
 itself after a reingest replaces the chunk rows. A graph-targeted turn
 (spec_graphrag §4.2) rides the same table under a ``kind`` discriminator:
@@ -13,7 +13,7 @@ transcript ``doc_key``, and the same reasoning applies — a graph rebuild
 re-derives keys, and the answer must still explain itself afterwards.
 
 The tables are created by the migration runner
-(:mod:`varagity.stores.migrate`), not ``schema.sql``.
+(``varagity.stores.migrate``), not ``schema.sql``.
 """
 
 import logging
@@ -34,7 +34,7 @@ from varagity.stores.vector_store import default_conninfo
 logger = logging.getLogger(__name__)
 
 DEFAULT_TITLE = "New conversation"
-"""Title given at creation; :meth:`ConversationStore.auto_title` replaces it."""
+"""Title given at creation; ``ConversationStore.auto_title`` replaces it."""
 
 # Auto-titling prompt (spec_v2 §4.2: "LLM one-liner, cheap").
 _TITLE_PROMPT = (
@@ -133,11 +133,11 @@ class StoredSource(BaseModel):
             or, on a graph turn, to the cited transcript day's ``doc_key``.
         trace: The persisted snapshot: ``score``, ``content``, ``context``,
             source provenance fields, and the serialized
-            :class:`~varagity.stores.records.RetrievalTrace` under
+            ``varagity.stores.records.RetrievalTrace`` under
             ``"trace"`` (``None`` when the retriever attached none). A graph
             turn's rows carry the other shape instead —
             ``kind="graph_transcript"`` plus thread/span/excerpt/guids
-            (:func:`_graph_source_snapshot`) — so readers branch on
+            (``_graph_source_snapshot``) — so readers branch on
             ``kind``.
     """
 
@@ -264,8 +264,8 @@ class ConversationStore(ClosingContextMixin):
 
     Owns one autocommit connection (per-turn writes group into explicit
     transactions), mirroring
-    :class:`~varagity.stores.vector_store.ContextualVectorDB`. Use as a
-    context manager or call :meth:`close` when done.
+    ``varagity.stores.vector_store.ContextualVectorDB``. Use as a
+    context manager or call ``close`` when done.
     """
 
     def __init__(self, conninfo: str | None = None) -> None:
@@ -289,8 +289,8 @@ class ConversationStore(ClosingContextMixin):
         """Insert a new conversation.
 
         Args:
-            title: Initial title; defaults to :data:`DEFAULT_TITLE` (the
-                first chat turn replaces it via :meth:`auto_title`).
+            title: Initial title; defaults to ``DEFAULT_TITLE`` (the
+                first chat turn replaces it via ``auto_title``).
 
         Returns:
             The created conversation's summary (``message_count = 0``).
@@ -394,7 +394,7 @@ class ConversationStore(ClosingContextMixin):
         """Fetch a conversation's newest turns, re-ordered oldest first.
 
         The chat engine's history feed (spec_v3 §4.4) — deliberately not
-        :meth:`get_conversation`, which hydrates every message's snapshotted
+        ``get_conversation``, which hydrates every message's snapshotted
         sources and traces: evidence the condenser must not see, on the
         pre-first-token hot path, growing with conversation length. Here the
         bound is applied **in SQL** (newest ``limit`` rows) and only
@@ -630,7 +630,7 @@ class ConversationStore(ClosingContextMixin):
 
         Returns:
             The new title, or ``None`` when the conversation is unknown or
-            no longer carries :data:`DEFAULT_TITLE`.
+            no longer carries ``DEFAULT_TITLE``.
         """
         row = self._conn.execute(
             "SELECT title FROM conversations WHERE conversation_id = %s", (conversation_id,)

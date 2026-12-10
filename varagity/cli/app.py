@@ -14,7 +14,7 @@ Every subcommand but ``eval phoenix`` runs through the Prefect flows
 deployment (spec §21 #8) — so every ingest stage and every question is a
 tracked run at the Prefect UI (``:4200``). ``eval phoenix`` measures
 nothing: it uploads a saved run to the optional Phoenix viewer
-(:mod:`varagity.eval.phoenix`), so it is no flow.
+(``varagity.eval.phoenix``), so it is no flow.
 
 An ingest refused by the corpus lock — a backup restore holds the corpus
 (ADR-019) — is not a crash: ``ingest`` and ``chat`` say so in one line and
@@ -548,7 +548,7 @@ def _run_eval_phoenix(run: str | None, *, url: str, replace: bool) -> int:
     """Execute the ``eval phoenix`` subcommand: upload a saved run to Phoenix.
 
     The one ``eval`` target that is no Prefect flow: it measures nothing,
-    only reads a run file and uploads it (:func:`~varagity.eval.phoenix.import_run`).
+    only reads a run file and uploads it (``varagity.eval.phoenix.import_run``).
 
     Args:
         run: The run's name, or ``None`` for the newest run ``/evals`` charts.
@@ -585,7 +585,7 @@ def _show_configs(results: dict[str, Any], title: str) -> None:
     """Render a results document's configs as one table, grouped by index.
 
     Rows, groups and labels all come from the document — the strategy table
-    (:mod:`varagity.eval.strategies`) wrote them there — so every eval over
+    (``varagity.eval.strategies``) wrote them there — so every eval over
     the table renders through this function, and a new strategy needs no
     edit here. Each index is a heading with its configs beneath it, in
     document order. Rows outside the six Contextual Retrieval strategies
@@ -639,10 +639,10 @@ def _show_matrix_results(results: dict[str, Any]) -> None:
     """Render the retrieval matrix and the chunker sweep as tables.
 
     A run whose rerank cap did not count tokens throughout says so in one
-    line under the tables (:func:`_show_rerank_cap_note`).
+    line under the tables (``_show_rerank_cap_note``).
 
     Args:
-        results: The :func:`varagity.eval.evaluate.run_matrix` document.
+        results: The ``varagity.eval.evaluate.run_matrix`` document.
     """
     _show_configs(
         results,
@@ -684,8 +684,8 @@ def _show_rerank_cap_note(results: dict[str, Any]) -> None:
     file from before the cap was recorded.
 
     Args:
-        results: The :func:`varagity.eval.evaluate.run_matrix` or
-            :func:`varagity.eval.evaluate.run_chat_eval` document.
+        results: The ``varagity.eval.evaluate.run_matrix`` or
+            ``varagity.eval.evaluate.run_chat_eval`` document.
     """
     counted_in = results.get("rerank_cap_counted_in")
     if counted_in is None or counted_in == "tokens":
@@ -708,14 +708,14 @@ def _show_cookbook_results(results: dict[str, Any]) -> None:
     3. how many rerank documents are over the length cap, with and without
        their blurbs, in the unit the cap counted in: tokens, characters,
        or characters then tokens for a run whose reranker tokenizer loaded
-       partway through (:func:`_rerank_cap`).
+       partway through (``_rerank_cap``).
 
     Every number is the document's own. A note whose fields the document
     lacks is left out, so a file from before the contextual index renders
     as its table alone. The results path comes last.
 
     Args:
-        results: The :func:`varagity.eval.cookbook.run_cookbook_eval`
+        results: The ``varagity.eval.cookbook.run_cookbook_eval``
             document.
     """
     _show_configs(
@@ -756,7 +756,7 @@ def _show_chunker_sweep(results: dict[str, Any]) -> None:
     """Render the chunker sweep as a strategy × method table (spec_v2 §7.4).
 
     Args:
-        results: The :func:`varagity.eval.evaluate.run_matrix` document
+        results: The ``varagity.eval.evaluate.run_matrix`` document
             (older result files without a sweep render nothing, and a
             sweep entry without a ``label`` prints its raw key).
     """
@@ -796,10 +796,10 @@ def _show_chat_results(results: dict[str, Any]) -> None:
     """Render the chat-engine eval: slice summaries and follow-up detail.
 
     A run whose rerank cap did not count tokens throughout says so in one
-    line above the results path (:func:`_show_rerank_cap_note`).
+    line above the results path (``_show_rerank_cap_note``).
 
     Args:
-        results: The :func:`varagity.eval.evaluate.run_chat_eval` document.
+        results: The ``varagity.eval.evaluate.run_chat_eval`` document.
     """
     k_values: list[int] = results["k_values"]
     engines: dict[str, Any] = results["engines"]
@@ -928,7 +928,7 @@ def _show_graph_results(results: dict[str, Any]) -> None:
     """Render the graph bake-off: per-engine headline numbers and kind slices.
 
     Args:
-        results: The :func:`varagity.eval.graph_eval.run_graph_eval` document.
+        results: The ``varagity.eval.graph_eval.run_graph_eval`` document.
     """
     engines: dict[str, Any] = results["engines"]
     corpus = results["corpus"]
@@ -1018,7 +1018,7 @@ def _show_ocr_results(results: dict[str, Any]) -> None:
     """Render the OCR benchmark: intrinsic quality and retrieval impact.
 
     Args:
-        results: The :func:`varagity.eval.ocr_benchmark.run_ocr_benchmark`
+        results: The ``varagity.eval.ocr_benchmark.run_ocr_benchmark``
             document.
     """
     k_values: list[int] = results["k_values"]

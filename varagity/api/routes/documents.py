@@ -140,7 +140,7 @@ def _safe_relative_path(raw: str) -> PurePosixPath | None:
     2. No empty segments, no ``.``-prefixed segments (dotfiles, ``.git/``),
        no Windows reserved device names.
     3. Every segment must already *be* its own sanitized basename (the
-       :func:`_safe_name` rules applied per segment) — strictly: a segment
+       ``_safe_name`` rules applied per segment) — strictly: a segment
        sanitization would change is rejected, never transformed, so two
        lookalike paths can never collapse onto one target.
     4. Bounded shape: whole path ≤ 1024 characters, each segment ≤ 255
@@ -253,7 +253,7 @@ def _store_upload(
 
     Shared by both corpus surfaces: the chunk-RAG upload passes its
     extension allow-list, while the graph corpus
-    (:mod:`varagity.api.routes.graph`) passes ``None`` and decides format by
+    (``varagity.api.routes.graph``) passes ``None`` and decides format by
     sniffing the stored bytes instead — a copied ``chat.db`` is routinely
     renamed, so its name proves nothing.
 

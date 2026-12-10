@@ -1,7 +1,7 @@
 """Synthetic iMessage fixture corpus for the graph eval (spec_graphrag §12).
 
 Writes a **real** ``chat.db`` — the schema subset
-:mod:`varagity.graph.sources.imessage` reads — so the bake-off and the
+``varagity.graph.sources.imessage`` reads — so the bake-off and the
 permanent regression harness parse the fixture through the product code path
 (``find_message_source`` → ``batch_for_path``), never a test shortcut.
 
@@ -17,7 +17,7 @@ Two profiles (plan decision #11):
 Golden QA (``data/eval/graph_golden_qa.jsonl``) is authored strictly against
 scripted messages, which are byte-identical in both profiles, so a golden
 never depends on filler. Filler is held to the opposite discipline: it must
-never mention a golden entity or fact term (:data:`FILLER_BLOCKLIST`,
+never mention a golden entity or fact term (``FILLER_BLOCKLIST``,
 asserted at generation time) — that is what keeps the corpus discriminative
 at 10⁴ scale rather than merely large.
 
@@ -333,13 +333,13 @@ _FILLER_WINDOW = (datetime(2013, 1, 1, tzinfo=UTC), datetime(2024, 12, 31, tzinf
 
 
 class FixtureManifest(BaseModel):
-    """What one :func:`build_fixture_chat_db` call wrote (never persisted).
+    """What one ``build_fixture_chat_db`` call wrote (never persisted).
 
     Returned for assertions and for the harness's settings pins: the parser
     maps handles to names through ``GRAPH_HANDLE_NAMES`` and the owner
     through ``GRAPH_OWNER_ALIASES``, so a caller that wants the scripted
     display names ("Bob Nakamura", not "+12145550101") pins
-    :attr:`handle_names` and :attr:`owner_label` before parsing.
+    ``handle_names`` and ``owner_label`` before parsing.
 
     Attributes:
         profile: The profile built (``smoke`` | ``full``).
@@ -405,7 +405,7 @@ class _Row(BaseModel):
 def apple_date(when: datetime) -> int:
     """Encode a datetime as a ``message.date`` value in its era's units.
 
-    Rows before :data:`_ERA_BOUNDARY` are written in seconds (the pre-macOS
+    Rows before ``_ERA_BOUNDARY`` are written in seconds (the pre-macOS
     10.13/iOS 11 format) and later rows in nanoseconds, so a single fixture
     database contains both eras exactly as a decade-spanning real export
     does.
@@ -433,7 +433,7 @@ def assert_filler_clean(text: str, *, context: str) -> None:
         context: Where it came from, for the error message.
 
     Raises:
-        ValueError: If ``text`` contains a :data:`FILLER_BLOCKLIST` term.
+        ValueError: If ``text`` contains a ``FILLER_BLOCKLIST`` term.
     """
     hit = _BLOCKED_RE.search(text)
     if hit is not None:
@@ -560,7 +560,7 @@ def _filler_people(rng: random.Random) -> list[tuple[str, str]]:
         scripted cast's (different area code).
 
     Raises:
-        ValueError: If a generated name hits :data:`FILLER_BLOCKLIST`.
+        ValueError: If a generated name hits ``FILLER_BLOCKLIST``.
     """
     people: list[tuple[str, str]] = []
     for index, first in enumerate(_FILLER_FIRST_NAMES):
@@ -582,7 +582,7 @@ def _filler_line(rng: random.Random) -> str:
         The rendered line.
 
     Raises:
-        ValueError: If the rendered line hits :data:`FILLER_BLOCKLIST`.
+        ValueError: If the rendered line hits ``FILLER_BLOCKLIST``.
     """
     template = rng.choice(_FILLER_TEMPLATES)
     values = {slot: rng.choice(options) for slot, options in _FILLER_SLOTS.items()}
@@ -727,7 +727,7 @@ def build_fixture_chat_db(
             rows.
 
     Returns:
-        The :class:`FixtureManifest` describing the build.
+        The ``FixtureManifest`` describing the build.
 
     Raises:
         FileNotFoundError: If the script or blob fixture is missing.

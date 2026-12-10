@@ -1,7 +1,7 @@
 """``POST /api/ingest`` + ``GET /api/ingest/status`` (spec_v2 §4.2).
 
 Triggering returns a run handle immediately (the flow runs on a background
-thread — see :mod:`varagity.api.ingest_runner`); the status endpoint is an
+thread — see ``varagity.api.ingest_runner``); the status endpoint is an
 SSE stream of the run's events — a ``status`` snapshot, per-stage/per-file
 ``progress`` frames (with per-chunk contextualize ticks), relayed ``log``
 lines, and the terminal ``status`` with the summary counters. The stream

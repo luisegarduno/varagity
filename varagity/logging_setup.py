@@ -1,6 +1,6 @@
 """Central logging configuration.
 
-Installs a :class:`rich.logging.RichHandler` on the root logger, once, at
+Installs a ``rich.logging.RichHandler`` on the root logger, once, at
 application startup. Modules obtain their own logger with
 ``logging.getLogger(__name__)`` and never configure handlers themselves —
 this module is the only place logging is configured (spec §14, channel 2).

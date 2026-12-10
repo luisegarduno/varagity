@@ -7,10 +7,10 @@ returns prose, not chunk ids. With the ADR accepted it stays on as the graph
 regression guard: a retrieval-side change (query mode, the e5 prefix, a
 rerank hook) is one ``--skip-build`` re-score away from a number.
 
-Structurally this is :func:`varagity.eval.evaluate.run_chat_eval` again
+Structurally this is ``varagity.eval.evaluate.run_chat_eval`` again
 (registry-enumerated engine loop, pinned settings, fact-anchored scoring,
-:func:`~varagity.eval.evaluate.write_results` persistence, a thin Prefect
-shell in :mod:`varagity.pipeline.eval_flow`) with three differences that come
+``varagity.eval.evaluate.write_results`` persistence, a thin Prefect
+shell in ``varagity.pipeline.eval_flow``) with three differences that come
 from the subject matter:
 
 * **No stores, no testcontainers.** Graph engines self-store in their own
@@ -18,7 +18,7 @@ from the subject matter:
   only external needs are the live llama.cpp and infinity services.
 * **Scoring is over answers.** Each golden entry carries ``expected_facts``
   (an AND of OR-groups, matched case-insensitively as substrings of the
-  answer — :func:`~varagity.eval.evaluate.resolve_golden_by_fact`'s trick
+  answer — ``varagity.eval.evaluate.resolve_golden_by_fact``'s trick
   applied to prose) and ``required_guids`` (provenance). An engine that
   surfaces no source ids scores ``None`` provenance rather than 0: that
   honesty *is* criterion §8.2#4 data. Question ``kind`` slices the report and
@@ -27,10 +27,10 @@ from the subject matter:
   Sender display names come from ``GRAPH_OWNER_ALIASES`` /
   ``GRAPH_HANDLE_NAMES``, so a parse without those pins yields raw phone
   handles and every golden naming "Bob" fails against a corpus that only ever
-  says "+12145550101". :func:`manifest_settings_pins` derives them from what
-  the generator actually wrote, and :func:`pinned_graph_settings` applies them
+  says "+12145550101". ``manifest_settings_pins`` derives them from what
+  the generator actually wrote, and ``pinned_graph_settings`` applies them
   the way the rest of the harness pins settings (environment export + cache
-  clear — see :func:`varagity.eval.evaluate.pinned_eval_settings`).
+  clear — see ``varagity.eval.evaluate.pinned_eval_settings``).
 
 Three cost controls shape the run, because a full-profile index is hours per
 engine on a single-slot llama.cpp: ``--engine`` runs one engine per session,
@@ -39,7 +39,7 @@ scoring can be iterated without re-paying an index, and ``--message-target``
 caps the corpus below its profile's size — Graphiti indexes at ~51 s/message,
 which makes an uncapped 10,001-message build about six days, so its
 full-profile seat is a capped slice and the cap is reported with the numbers.
-A capped run is a **different corpus**: :func:`corpus_stem` gives it its own
+A capped run is a **different corpus**: ``corpus_stem`` gives it its own
 database, manifest, and per-engine working directories (``full-mt1000``), so a
 capped run can never clobber the uncapped corpus another engine is still
 indexing against. The scripted messages are written in every corpus regardless
@@ -48,7 +48,7 @@ of the cap, so the golden set's provenance anchors always resolve.
 The **incremental re-index check** (criterion §8.2#3) runs only on the
 ``smoke`` profile and only when building: a second ``build`` over an
 overlapping batch — the same messages plus
-:data:`INCREMENTAL_DELTA_MESSAGES` new ones — measures what a re-export of a
+``INCREMENTAL_DELTA_MESSAGES`` new ones — measures what a re-export of a
 grown ``chat.db`` costs. The delta messages are generator filler, which is
 blocklist-guaranteed never to mention a golden term, so the check cannot
 perturb the scores that follow it.
@@ -129,12 +129,12 @@ def pinned_graph_settings(**pins: str) -> Iterator[None]:
     """Apply graph settings pins for a block, restoring them on exit.
 
     The graph counterpart of
-    :func:`varagity.eval.evaluate.pinned_eval_settings`, and the same
+    ``varagity.eval.evaluate.pinned_eval_settings``, and the same
     mechanism for the same reason: deep code (here the iMessage parser)
     resolves ``get_settings()`` internally, and the eval harness is a
     single-threaded CLI path where an environment override is safe. There is
     no standing pin set — every pin is derived from the fixture manifest the
-    run just built (:func:`manifest_settings_pins`), because the names the
+    run just built (``manifest_settings_pins``), because the names the
     corpus was written with are the only correct ones.
 
     Args:
@@ -162,8 +162,8 @@ def manifest_settings_pins(*manifests: FixtureManifest) -> dict[str, str]:
     """Derive the parser's naming pins from what the generator wrote.
 
     Sender display names are a settings concern
-    (:attr:`~varagity.config.Settings.graph_handle_name_map`,
-    :attr:`~varagity.config.Settings.graph_owner_label`), so parsing a fixture
+    (``varagity.config.Settings.graph_handle_name_map``,
+    ``varagity.config.Settings.graph_owner_label``), so parsing a fixture
     without these pins yields raw handles and every golden question naming a
     participant is unanswerable. ``GRAPH_HANDLE_NAMES_FILE`` is pinned empty
     alongside them: a host ``.env`` pointing it at a contacts file that does
@@ -175,7 +175,7 @@ def manifest_settings_pins(*manifests: FixtureManifest) -> dict[str, str]:
             runs). Their handle maps are merged, later manifests winning.
 
     Returns:
-        The pins, ready for :func:`pinned_graph_settings`.
+        The pins, ready for ``pinned_graph_settings``.
 
     Raises:
         ValueError: If no manifest is given, or two manifests disagree about
@@ -237,7 +237,7 @@ def prepare_corpus(
         corpus_dir: Directory holding the generated databases (created if
             absent).
         profile: ``smoke`` or ``full`` (see
-            :data:`~varagity.eval.graph_fixtures.PROFILE_TARGETS`).
+            ``varagity.eval.graph_fixtures.PROFILE_TARGETS``).
         seed: Filler RNG seed.
         message_target: Overrides the profile's message count (the
             incremental delta corpus uses it to ask for "the corpus plus a
@@ -283,7 +283,7 @@ def validate_golden_against_manifest(
     """Check that every golden provenance anchor exists in the built corpus.
 
     The golden-validation precedent
-    (:func:`varagity.eval.evaluate.validate_golden_against_store`), and strict
+    (``varagity.eval.evaluate.validate_golden_against_store``), and strict
     for the same reason: a ``required_guid`` that no longer exists would score
     every engine's provenance down for a drift in the *fixture*, silently.
     Runs before any engine opens a session, so the failure costs seconds
@@ -390,7 +390,7 @@ def measure_graph_engine(
     than aborting the engine: at hours per index, losing a whole engine's
     numbers to one bad question would be the expensive kind of strict, and
     engine failure counts are themselves criterion §8.2#2 data — the same
-    posture :attr:`~varagity.graph.records.BuildReport.failures` takes for
+    posture ``varagity.graph.records.BuildReport.failures`` takes for
     indexing.
 
     Args:
@@ -402,7 +402,7 @@ def measure_graph_engine(
 
     Returns:
         ``{"summary": …, "by_kind": …, "queries": […]}`` — the overall slice,
-        one slice per :data:`~varagity.eval.datasets.GRAPH_GOLDEN_KINDS` that
+        one slice per ``varagity.eval.datasets.GRAPH_GOLDEN_KINDS`` that
         has questions, and the full per-query detail (answer text included,
         for the ADR autopsy).
 
@@ -566,7 +566,7 @@ def _build_block(report: BuildReport, stats: GraphStats) -> dict[str, Any]:
     """Shape one build's report and the resulting graph size for the results.
 
     Args:
-        report: The build's :class:`~varagity.graph.records.BuildReport`.
+        report: The build's ``varagity.graph.records.BuildReport``.
         stats: The graph's size after the build.
 
     Returns:
@@ -620,7 +620,7 @@ def run_graph_eval(
             corpus (Graphiti, ~51 s/message) still gets a full-profile seat.
             The scripted messages are always written, so the golden set holds;
             filler tops the corpus up to the cap. A capped run gets its own
-            corpus and working directories (:func:`corpus_stem`).
+            corpus and working directories (``corpus_stem``).
         eval_root: Root for the generated corpus and the engines' working
             directories; resolved to an absolute path before use.
         golden_path: The graph golden Q&A file.

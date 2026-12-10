@@ -5,10 +5,10 @@ is written, and ``GET /api/backups/{corpus}/status`` must stream where the
 run is — the same contract ingest and the graph build already keep, so the
 ``/corpus`` panels fold all three with the same kind of pure reducer:
 
-* **One writer per corpus.** :meth:`BackupRunner.start` claims the corpus's
-  :class:`~varagity.api.corpus_gate.CorpusGate` and holds it for the whole
+* **One writer per corpus.** ``BackupRunner.start`` claims the corpus's
+  ``varagity.api.corpus_gate.CorpusGate`` and holds it for the whole
   run; a second export or restore — or an ingest, which claims the same
-  gate — is refused with :class:`~varagity.api.corpus_gate.CorpusBusy`, the
+  gate — is refused with ``varagity.api.corpus_gate.CorpusBusy``, the
   route's ``409 corpus_busy``. There is no separate single-flight flag: the
   gate *is* the one-run-at-a-time rule.
 * **A tracked flow.** The run executes the ``rag-export``, ``rag-restore``,
@@ -27,7 +27,7 @@ run is — the same contract ingest and the graph build already keep, so the
   to finish can't silence the other's feed.
 * **A refused bundle is remembered.** A restore verifies every member as
   it loads it; when that finds the bundle unsound or damaged, the run
-  records it in :class:`DamagedBundles`, so the list shows it as such and
+  records it in ``DamagedBundles``, so the list shows it as such and
   the next restore of it is refused up front.
 
 The terminal transition is one critical section: the run turns terminal,
@@ -222,7 +222,7 @@ def get_damaged_bundles() -> DamagedBundles:
     """Provide the process's refused-bundle memory (FastAPI dependency, override seam).
 
     Returns:
-        The one :class:`DamagedBundles` for the life of the process — the
+        The one ``DamagedBundles`` for the life of the process — the
         runners record into it, the backup routes read it.
     """
     return _damaged_bundles
@@ -304,7 +304,7 @@ class _RunState:
         """Render the wire form of this run.
 
         Returns:
-            The :class:`~varagity.api.schemas.BackupRunOut` snapshot.
+            The ``varagity.api.schemas.BackupRunOut`` snapshot.
         """
         return BackupRunOut(
             run_id=self.run_id,
@@ -326,7 +326,7 @@ class _RelayHandler(logging.Handler):
     Args:
         emit: The runner's emit function.
         run_id: The run whose records to relay — a record logged while
-            :data:`_CURRENT_RUN` names another run (the other corpus's,
+            ``_CURRENT_RUN`` names another run (the other corpus's,
             running beside it) or none is not this run's line.
     """
 
@@ -399,7 +399,7 @@ class BackupRunner:
                 ``graph``; the corpus's own when omitted.
             ingest_settings: Provider of the reingest-affecting settings —
                 what a RAG export's bundle records and what a RAG restore's
-                stale flag is judged against; :func:`current_ingest_settings`
+                stale flag is judged against; ``current_ingest_settings``
                 by default (never called for the graph, which has none).
             damaged: Where a restore records a bundle it refused for its
                 contents; the process-wide memory the backup routes read

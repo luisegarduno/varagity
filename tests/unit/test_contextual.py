@@ -53,7 +53,7 @@ def digit_split_count(text: str) -> int:
     """Count like the served model, faked: one token per digit, cl100k for the rest.
 
     cl100k packs up to three digits into a token; the served model spends
-    one per digit. On :data:`DIGIT_ROW` this drifts 1.44× — the real export
+    one per digit. On ``DIGIT_ROW`` this drifts 1.44× — the real export
     measured 1.45×.
     """
     return count_tokens(re.sub(r"\d", "", text)) + sum(char.isdigit() for char in text)

@@ -17,16 +17,16 @@ The bundle's data members, in write order::
 (``null`` for a document ingested from elsewhere): ``doc_id`` already hashes
 it, and it is what lets a restore re-root ``source`` onto whatever corpus
 directory the restoring stack has. Everything is read from **one** corpus
-snapshot (:meth:`~varagity.stores.vector_store.ContextualVectorDB.iter_corpus`),
+snapshot (``varagity.stores.vector_store.ContextualVectorDB.iter_corpus``),
 so the three members always describe the same moment.
 
-A **restore** (:func:`restore_rag`) turns a bundle back into rows without a
+A **restore** (``restore_rag``) turns a bundle back into rows without a
 model call. Under the corpus's exclusive advisory lock, one Postgres
 transaction replaces both tables — the bundle's lines streamed straight into
 binary ``COPY``, each member's sha256 checked again as it is read — and its
 commit is where the restore takes effect. The BM25 index is then rebuilt
 from the restored rows. The corpus-stale flag it leaves comes from the
-bundle (:func:`derive_corpus_stale`).
+bundle (``derive_corpus_stale``).
 """
 
 import json
@@ -326,7 +326,7 @@ def _write_chunks(
     """Write ``chunks.jsonl`` and spool the matching vectors, in one pass.
 
     A zip takes one member at a time, so the matrix can't stream beside the
-    rows; it is spooled instead and copied in by :func:`_write_embeddings`.
+    rows; it is spooled instead and copied in by ``_write_embeddings``.
     One pass over one snapshot is what makes row *i* of the matrix the
     vector of line *i* — by construction, not by re-sorting.
 
@@ -363,7 +363,7 @@ def _write_embeddings(bundle: BundleWriter, spool: IO[bytes]) -> None:
 
     Args:
         bundle: The bundle being filled.
-        spool: The temporary file :func:`_write_chunks` filled.
+        spool: The temporary file ``_write_chunks`` filled.
     """
     spool.seek(0)
     with bundle.member(EMBEDDINGS_MEMBER, compress=False) as member:
@@ -625,7 +625,7 @@ def derive_corpus_stale(manifest: BundleManifest, current: Mapping[str, str]) ->
 def vector_from_bytes(raw: bytes, dim: int) -> Vector:
     """Decode one little-endian float32 matrix row back into a vector, bit-exact.
 
-    The inverse of :func:`vector_bytes`: one byte swap turns the row into
+    The inverse of ``vector_bytes``: one byte swap turns the row into
     pgvector's big-endian payload, on any host.
 
     Args:
@@ -672,7 +672,7 @@ def _document_rows(
     """Stream ``documents.jsonl`` as restorable rows, re-rooted.
 
     Fills ``sources`` (``doc_id`` → restored ``source``) as it goes, which
-    the chunk stream reads — :meth:`ContextualVectorDB.replace_corpus`
+    the chunk stream reads — ``ContextualVectorDB.replace_corpus``
     consumes this stream whole before it starts on the chunks.
 
     Args:

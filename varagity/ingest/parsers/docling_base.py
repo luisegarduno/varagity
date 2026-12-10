@@ -2,13 +2,13 @@
 
 The generic machinery ``parsers/pdf.py`` proved in v1 — ``DocumentConverter``
 conversion → structure-aware markdown export → hyphen repair → page/character
-provenance → :class:`~varagity.ingest.parsers.base.RawDocument` assembly —
+provenance → ``varagity.ingest.parsers.base.RawDocument`` assembly —
 lifted out so the office (``.docx``/``.pptx``/``.xlsx``) and web
 (``.html``/``.htm``) parsers reuse one markdown/table/provenance pipeline.
 
 **No OCR lives here.** The two-pass OCR fallback is PDF-specific (scanned
 pages) and stays in ``pdf.py``; the formats parsed through
-:class:`DoclingParser` carry digital text, so a single no-OCR conversion
+``DoclingParser`` carry digital text, so a single no-OCR conversion
 suffices and every document is ``extraction="text"``.
 
 Page semantics per format (verified against Docling's backends): ``.pptx``
@@ -97,7 +97,7 @@ def raw_document(
         extraction: ``"text"``, ``"ocr"``, or ``"ocr_fallback"``.
 
     Returns:
-        The :class:`~varagity.ingest.parsers.base.RawDocument` handed to the
+        The ``varagity.ingest.parsers.base.RawDocument`` handed to the
         chunker. ``source_meta`` carries ``page`` — the first page (slide
         for ``.pptx``, sheet for ``.xlsx``) that contributed text, ``None``
         when the format has no pagination — and ``extraction``.

@@ -1,7 +1,7 @@
 """Static guards on the provisioned Grafana dashboards (spec_v3 §6.4).
 
 Every panel expression is parsed and checked against the metric catalog
-(:func:`varagity.observability.metrics.catalog`) — no live Prometheus, so
+(``varagity.observability.metrics.catalog``) — no live Prometheus, so
 this runs in the default unit suite.
 
 Three classes of bug, one test each:

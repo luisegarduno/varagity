@@ -9,7 +9,7 @@ the repo's two sidecars, the build manifest that keeps the next build a
 diffing upsert and the size summary. Nothing is converted or re-derived —
 every file goes into the bundle byte for byte — so a bundle is tied to the
 engine version that wrote it, which is why its manifest records that
-engine's file format (:attr:`~varagity.backup.bundle.BundleManifest.engine`).
+engine's file format (``varagity.backup.bundle.BundleManifest.engine``).
 
 The bundle's data members, under one folder named for the engine::
 
@@ -20,8 +20,8 @@ The bundle's data members, under one folder named for the engine::
     ├── varagity_manifest.json            the build diff
     └── varagity_graph_summary.json       the size cache — the bundle's counts
 
-**The write lock does the hard part.** :func:`export_graph` copies the files
-under :meth:`~varagity.graph.service.GraphService.writing`, the lock every
+**The write lock does the hard part.** ``export_graph`` copies the files
+under ``varagity.graph.service.GraphService.writing``, the lock every
 build, resume and delete takes, so no build can change the graph mid-copy —
 while reads take no lock, so chat and ``/graph`` keep answering throughout.
 A read does write one file: LightRAG flushes its LLM response cache to disk
@@ -38,10 +38,10 @@ then recorded. Only a completed rebuild clears the flag, and the corpus gate
 keeps rebuilds out for the whole export, so a late read is never less
 accurate than an early one.
 
-**A restore is extract, swap and open** (:func:`restore_graph`), with no
+**A restore is extract, swap and open** (``restore_graph``), with no
 model call. The bundle's files are extracted — each member's sha256 checked
 again as it is read — into a staging folder beside the workdir, on the same
-volume, and :meth:`~varagity.graph.service.GraphService.replace_workdir`
+volume, and ``varagity.graph.service.GraphService.replace_workdir``
 swaps it in under the service's write and open locks, opens it, and puts
 the previous graph back if it won't open. The graph-stale flag the restore
 leaves is the bundle's own (the ``graph-restore`` flow writes it).
@@ -111,7 +111,7 @@ class GraphExportReport:
 
     @property
     def counts(self) -> dict[str, int]:
-        """What the bundle holds, by the graph's own summary (see :func:`graph_counts`).
+        """What the bundle holds, by the graph's own summary (see ``graph_counts``).
 
         Returns:
             The manifest's counts.
@@ -218,7 +218,7 @@ def graph_counts(workdir: Path) -> dict[str, int]:
 
 
 class _ByteProgress:
-    """Throttled byte counts for a copying stage — about :data:`_PROGRESS_FRAMES` frames.
+    """Throttled byte counts for a copying stage — about ``_PROGRESS_FRAMES`` frames.
 
     Args:
         report: The export's or restore's progress callback.
@@ -413,12 +413,12 @@ def restore_graph(
     1. ``validate`` — the cheap verdict (the route checked it before the
        run; this guards a direct call and a file swapped since);
     2. ``extract`` — every file into a fresh staging folder beside the
-       workdir (:meth:`~varagity.graph.service.GraphService.staging_dir`, on
+       workdir (``varagity.graph.service.GraphService.staging_dir``, on
        the same volume), each member's sha256 checked as it is read — the
        restore's one read of the bundle, and its only hash — and each file
        synced to disk, so a damaged bundle can never go live;
     3. ``swap`` and ``open`` —
-       :meth:`~varagity.graph.service.GraphService.replace_workdir` closes
+       ``varagity.graph.service.GraphService.replace_workdir`` closes
        the session, swaps the folders under the service's write and open
        locks, and opens the restored graph; if it won't open, the previous
        graph is put back.

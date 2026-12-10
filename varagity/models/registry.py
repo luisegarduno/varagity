@@ -47,7 +47,7 @@ def get_model(model_type: str) -> EmbeddingsClient | LLMClient | RerankClient:
     """Build the client for a model type.
 
     Args:
-        model_type: One of :data:`MODEL_TYPES`. ``embedding`` resolves to the
+        model_type: One of ``MODEL_TYPES``. ``embedding`` resolves to the
             infinity embeddings client; ``rerank`` to the infinity
             cross-encoder client (spec_v2 §5.4); ``default`` — and its v1
             aliases ``reasoning`` and ``tool`` — to the llama.cpp chat

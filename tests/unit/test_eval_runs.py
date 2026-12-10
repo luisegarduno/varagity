@@ -152,7 +152,7 @@ NO_CHART_K = [
 
 
 def with_k_values(document: dict[str, Any], k_values: Any) -> dict[str, Any]:
-    """``document`` with ``k_values`` in place of its own, or with none for :data:`MISSING`."""
+    """``document`` with ``k_values`` in place of its own, or with none for ``MISSING``."""
     changed = {key: value for key, value in document.items() if key != "k_values"}
     if k_values is not MISSING:
         changed["k_values"] = k_values
@@ -168,7 +168,7 @@ def write_run(results_dir: Path, name: str, document: Any) -> Path:
 
 
 def write_loops(results_dir: Path) -> None:
-    """Link each of :data:`LOOPS` in ``results_dir`` as ``ln -s`` would, by its target's name."""
+    """Link each of ``LOOPS`` in ``results_dir`` as ``ln -s`` would, by its target's name."""
     results_dir.mkdir(parents=True, exist_ok=True)
     for name, target in LOOPS.items():
         (results_dir / f"{name}.json").symlink_to(f"{target}.json")

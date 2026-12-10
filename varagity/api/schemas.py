@@ -173,7 +173,7 @@ class RetrievalEvent(BaseModel):
     Attributes:
         chunks: The retrieved chunks, best first, each carrying its full
             metadata record and (when the method fills it) the
-            :class:`~varagity.stores.records.RetrievalTrace`. Empty for a
+            ``varagity.stores.records.RetrievalTrace``. Empty for a
             graph turn.
         method: What actually retrieved, in the corpus's own vocabulary: the
             retrieval-method registry name for a chunk turn, the engine
@@ -1052,7 +1052,7 @@ class GraphStatusOut(BaseModel):
     Every size field is optional because "nothing has been built here yet"
     and "the engine would not say" are both real states, and reporting them
     as ``0`` would read like an empty graph (the honesty rule
-    :class:`~varagity.graph.records.GraphStats` sets).
+    ``varagity.graph.records.GraphStats`` sets).
 
     Attributes:
         enabled: The ``GRAPH_ENABLED`` kill switch.
@@ -1202,7 +1202,7 @@ class GraphExportOut(BaseModel):
 class GraphTranscriptRefOut(BaseModel):
     """One transcript day an entity was extracted from (the drill-down).
 
-    The evidence panel's :class:`GraphTranscriptOut` without the retrieved
+    The evidence panel's ``GraphTranscriptOut`` without the retrieved
     text: this is a *pointer* into the corpus ("Bob was talked about on
     these days"), not a retrieval hit, so there is no excerpt to show.
 
@@ -1243,7 +1243,7 @@ class GraphEntityDetailOut(BaseModel):
 class BundleManifestOut(BundleManifest):
     """A backup bundle's ``bundle.json``, as the backups list reports it (ADR-019).
 
-    The file format's own model (:class:`varagity.backup.bundle.BundleManifest`)
+    The file format's own model (``varagity.backup.bundle.BundleManifest``)
     on the wire unchanged — the panel shows what a bundle holds (``counts``)
     and what it was made under (the embedding model and dimension, a RAG
     bundle's ingest settings, a graph bundle's engine format, the stale
@@ -1446,9 +1446,9 @@ class BackupLogEvent(BaseModel):
 class EvalRunOut(BaseModel):
     """One saved eval run in ``GET /api/evals`` — a row of the ``/evals`` picker.
 
-    Mirrors :class:`varagity.eval.runs.RunSummary` field for field: the
+    Mirrors ``varagity.eval.runs.RunSummary`` field for field: the
     route reads each file in ``data/eval/results/`` through
-    :func:`varagity.eval.runs.list_runs` and returns what it found, so a run
+    ``varagity.eval.runs.list_runs`` and returns what it found, so a run
     the evals saved a moment ago lists at once, and one caught half-written
     lists too (as ``unreadable``) instead of going missing.
 

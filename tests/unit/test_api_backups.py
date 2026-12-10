@@ -2,8 +2,8 @@
 
 The runner executes injected export and restore flows (the
 ``test_api_ingest.py`` pattern), so no Prefect or postgres is touched — but
-the injected flows run the *real* :func:`~varagity.backup.rag.export_rag` and
-:func:`~varagity.backup.rag.restore_rag` over fake stores, so the bundles the
+the injected flows run the *real* ``varagity.backup.rag.export_rag`` and
+``varagity.backup.rag.restore_rag`` over fake stores, so the bundles the
 routes list, verify, serve and restore are real zips in a tmp
 ``DOCS_PATH``. What's under test: the gate as the one-run-at-a-time rule,
 replay-then-live subscription, the terminal frame's saved path and restore

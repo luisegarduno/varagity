@@ -10,7 +10,7 @@ flush, status can't change; spec_v2 plan decision #7).
 It is also where a corpus's write gate turns into HTTP (ADR-019): the one
 ``409 corpus_busy`` envelope every start and delete route answers with, and
 the ``503 corpus_restoring`` a reader gets while a backup restore replaces
-the corpus it reads — :func:`require_rag_readable` is that refusal as a
+the corpus it reads — ``require_rag_readable`` is that refusal as a
 dependency, for every route that queries ``documents``/``chunks``.
 """
 
@@ -66,7 +66,7 @@ def get_llm() -> LLMClient:
     Returns:
         The registry client for ``settings.CHAT_MODEL_TYPE`` (an LLM alias —
         the config validator guarantees it's never ``embedding``/``rerank``,
-        so this is always an :class:`LLMClient`).
+        so this is always an ``LLMClient``).
     """
     client = get_model(get_settings().CHAT_MODEL_TYPE)
     assert isinstance(client, LLMClient)  # CHAT_MODEL_TYPE is validated to the LLM aliases
@@ -77,7 +77,7 @@ def get_retriever_resolver() -> Callable[[str], Retriever]:
     """Provide the retrieval-method resolver (override seam for tests).
 
     Returns:
-        :func:`varagity.retrieval.get_retriever`.
+        ``varagity.retrieval.get_retriever``.
     """
     return get_retriever
 
@@ -86,7 +86,7 @@ def get_chat_engine_resolver() -> Callable[[str], ChatEngine]:
     """Provide the chat-engine resolver (override seam for tests).
 
     Returns:
-        :func:`varagity.chat.get_chat_engine`.
+        ``varagity.chat.get_chat_engine``.
     """
     return get_chat_engine
 
@@ -187,7 +187,7 @@ def get_conversation_store_factory() -> Callable[[], ConversationStore]:
     stream's whole lifetime instead of the write's.
 
     Returns:
-        A zero-argument :class:`ConversationStore` constructor.
+        A zero-argument ``ConversationStore`` constructor.
     """
     return ConversationStore
 
@@ -201,7 +201,7 @@ def get_results_dir() -> Path:
     started at the repo root.
 
     Returns:
-        :data:`varagity.eval.evaluate.RESULTS_DIR`.
+        ``varagity.eval.evaluate.RESULTS_DIR``.
     """
     return RESULTS_DIR
 
@@ -328,7 +328,7 @@ def get_services_preflight() -> Callable[[], Awaitable[None]]:
     """Provide the chat reachability preflight (override seam for tests).
 
     Returns:
-        :func:`require_chat_services`.
+        ``require_chat_services``.
     """
     return require_chat_services
 
@@ -338,7 +338,7 @@ async def require_graph_chat_services() -> None:
 
     Raises:
         HTTPException: ``503`` naming the first unreachable service among
-            :data:`GRAPH_CHAT_REQUIRED_SERVICES`.
+            ``GRAPH_CHAT_REQUIRED_SERVICES``.
     """
     statuses = await check_services(GRAPH_CHAT_REQUIRED_SERVICES)
     for name in GRAPH_CHAT_REQUIRED_SERVICES:
@@ -351,7 +351,7 @@ def get_graph_chat_preflight() -> Callable[[], Awaitable[None]]:
     """Provide the graph-chat reachability preflight (override seam for tests).
 
     Returns:
-        :func:`require_graph_chat_services`.
+        ``require_graph_chat_services``.
     """
     return require_graph_chat_services
 
@@ -381,7 +381,7 @@ def get_ingest_preflight() -> Callable[[], Awaitable[None]]:
     """Provide the ingest reachability preflight (override seam for tests).
 
     Returns:
-        :func:`require_ingest_services`.
+        ``require_ingest_services``.
     """
     return require_ingest_services
 
@@ -410,7 +410,7 @@ def get_graph_build_preflight() -> Callable[[], Awaitable[None]]:
     """Provide the graph-build reachability preflight (override seam for tests).
 
     Returns:
-        :func:`require_graph_build_services`.
+        ``require_graph_build_services``.
     """
     return require_graph_build_services
 
@@ -460,7 +460,7 @@ def get_backup_preflight() -> Callable[[str, str], Awaitable[None]]:
     """Provide the backup reachability preflight (override seam for tests).
 
     Returns:
-        :func:`require_backup_services`, called with ``(corpus, operation)``.
+        ``require_backup_services``, called with ``(corpus, operation)``.
     """
     return require_backup_services
 
