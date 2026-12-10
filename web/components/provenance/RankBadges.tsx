@@ -17,7 +17,7 @@ const TONE_VARIANTS: Record<
 /**
  * The "why it ranked here" badge row: `sem #1 · bm25 #3 · fused 0.94 ·
  * rerank +2`, or `semantic-only` / `bm25-only` when an arm missed the
- * chunk (spec_v2 §4.6). Hover for the underlying scores.
+ * chunk. Hover for the underlying scores.
  */
 export function RankBadges({ trace }: { trace: RetrievalTrace }) {
   const badges = buildTraceBadges(trace);

@@ -1,5 +1,5 @@
 /**
- * Trace-badge building: why one chunk ranked where it did (spec_v2 §4.6).
+ * Trace-badge building: why one chunk ranked where it did.
  *
  * The pure logic behind `RankBadges` — the browser counterpart of the
  * CLI's `trace_badges` (`varagity/debug/show.py`), kept format-compatible

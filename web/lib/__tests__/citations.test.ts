@@ -202,7 +202,7 @@ describe("annotateCitations with spaces in filenames", () => {
   });
 });
 
-describe("annotateCitations over graph day labels (spec_graphrag §4.3)", () => {
+describe("annotateCitations over graph day labels", () => {
   // A graph answer's sources are transcript *days*, labelled
   // "{thread} ({span})" — no slash, no dot, and a closing bracket the
   // generic punctuation strip would otherwise eat.

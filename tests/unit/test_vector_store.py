@@ -337,7 +337,7 @@ class TestReads:
 
 
 class TestCorpusSnapshot:
-    """The backup export's read (ADR-019): one REPEATABLE READ snapshot."""
+    """The backup export's read: one REPEATABLE READ snapshot."""
 
     def test_one_read_only_repeatable_read_transaction_documents_then_chunks(self) -> None:
         conn = FakeConnection([FakeCursor(), FakeCursor(row=(2, 3))])
@@ -397,7 +397,7 @@ class TestCorpusSnapshot:
 
 
 class TestCorpusLock:
-    """The RAG corpus's advisory lock (ADR-019): try-only, paired with its unlock."""
+    """The RAG corpus's advisory lock: try-only, paired with its unlock."""
 
     def test_an_ingest_takes_it_shared_and_gives_it_back(self) -> None:
         conn = FakeConnection([FakeCursor(row=(True,))])
@@ -486,10 +486,10 @@ _HNSW_DEF = (
 
 
 class TestReplaceCorpus:
-    """The restore's write, in one transaction (ADR-019)."""
+    """The restore's write, in one transaction."""
 
     def test_statement_order(self) -> None:
-        """★ Empty → drop the index → COPY both → rebuild from the saved definition → ANALYZE."""
+        """Empty → drop the index → COPY both → rebuild from the saved definition → ANALYZE."""
         conn = FakeConnection([FakeCursor(), FakeCursor(), FakeCursor(row=(_HNSW_DEF,))])
         indexing: list[str] = []
         written = store_with(conn).replace_corpus(

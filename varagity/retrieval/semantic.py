@@ -1,4 +1,4 @@
-"""Dense (semantic) retrieval over pgvector (spec §10.1 step 3, §11.2).
+"""Dense (semantic) retrieval over pgvector.
 
 Embeds the query in e5 **query mode** — the asymmetric counterpart of the
 passage-mode embedding used at ingest time — and runs the cosine top-k
@@ -16,13 +16,7 @@ from varagity.stores.vector_store import ContextualVectorDB
 
 @register("semantic")
 class SemanticRetriever:
-    """Retriever backed by the pgvector cosine index.
-
-    The registry instantiates it without arguments (no I/O at import time);
-    dependencies then resolve from settings per call — a fresh store
-    connection per query keeps a long-lived chat session robust. Tests and
-    the eval harness inject their own store/client instead.
-    """
+    """Retriever backed by the pgvector cosine index."""
 
     def __init__(
         self,
@@ -30,30 +24,14 @@ class SemanticRetriever:
         store: ContextualVectorDB | None = None,
         embeddings: EmbeddingsClient | None = None,
     ) -> None:
-        """Create the retriever.
-
-        Args:
-            store: Vector store to search; opened from settings per call
-                when omitted.
-            embeddings: Embeddings client for query encoding; resolved via
-                the model registry when omitted.
-        """
+        """Create the retriever; omitted dependencies resolve from settings per call."""
         self._store = store
         self._embeddings = embeddings
 
     def encode_query(self, query: str, verbose: int | None = None) -> list[float]:
-        """Embed a query in e5 query mode (spec §9.5).
-
-        Args:
-            query: The user's query, unformatted.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The query embedding.
+        """Embed a query in e5 query mode.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             openai.APIError: If query embedding still fails after retries.
         """
         verbose = check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)
@@ -70,19 +48,7 @@ class SemanticRetriever:
     ) -> list[RetrievedChunk]:
         """Retrieve the top-k chunks by cosine similarity.
 
-        Args:
-            query: The user's query; embedded in e5 query mode.
-            k: Number of chunks to return.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed ``encode_query`` output; encoded
-                here when omitted.
-
-        Returns:
-            The top-k chunks, best first, with cosine-similarity scores.
-
         Raises:
-            ValueError: If ``verbose`` is invalid.
             openai.APIError: If query embedding still fails after retries.
             psycopg.OperationalError: If the vector store is unreachable.
         """
@@ -94,7 +60,7 @@ class SemanticRetriever:
         else:
             with ContextualVectorDB() as store:
                 chunks = store.search(query_vector, k, verbose=verbose)
-        # Single-arm trace (spec_v2 §9.2): the cosine ranking is the ranking.
+        # One arm: the cosine ranking is the fused ranking.
         chunks = [
             chunk.model_copy(
                 update={

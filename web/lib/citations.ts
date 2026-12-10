@@ -1,5 +1,5 @@
 /**
- * Inline `[SOURCE]` citation parsing (spec_v2 §4.6).
+ * Inline `[SOURCE]` citation parsing.
  *
  * The answer prompt formats every context block as `[SOURCE]:  <path>`
  * and instructs the model to cite the `[SOURCE]` of facts it uses, so
@@ -23,13 +23,13 @@
  * spaced path that matches no evidence stays truncated and surfaces as
  * the grounding warning below.
  *
- * The **evidence also decides where a token ends and prose begins**, in
- * both marker forms. A graph turn's sources are transcript *days*, cited
- * as `Thread Name (2026-08-06)` (spec_graphrag §4.3): no slash, no dot,
- * and a closing bracket the trailing-punctuation strip would otherwise
- * eat. So a captured token that names an evidence row is taken whole,
- * before any cleanup — and the "is this really a path?" guard against
- * prose false-positives applies only to tokens no evidence claims.
+ * The **evidence also decides where a token ends and prose begins**, in both
+ * marker forms. A graph turn's sources are transcript *days*, cited as
+ * `Thread Name (2026-08-06)`: no slash, no dot, and a closing bracket the
+ * trailing-punctuation strip would otherwise eat. So a captured token that
+ * names an evidence row is taken whole, before any cleanup — and the "is
+ * this really a path?" guard against prose false-positives applies only to
+ * tokens no evidence claims.
  *
  * A citation whose path matches no evidence row keeps `chunkIndex: null`
  * — the "cited but not in the retrieved evidence" grounding warning.

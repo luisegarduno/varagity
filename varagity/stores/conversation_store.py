@@ -1,4 +1,4 @@
-"""Conversation persistence over PostgreSQL (spec_v2 §4.4, §9.1).
+"""Conversation persistence over PostgreSQL.
 
 Single-user chat history lives in the same Postgres as the chunks (one
 datastore to operate) but in independent tables: an assistant turn's
@@ -7,7 +7,7 @@ context, source provenance, and the
 ``varagity.stores.records.RetrievalTrace`` — with ``chunk_id`` kept
 only as a soft reference, so a historical conversation still explains
 itself after a reingest replaces the chunk rows. A graph-targeted turn
-(spec_graphrag §4.2) rides the same table under a ``kind`` discriminator:
+rides the same table under a ``kind`` discriminator:
 its cited transcript days are snapshotted with ``chunk_id`` holding the
 transcript ``doc_key``, and the same reasoning applies — a graph rebuild
 re-derives keys, and the answer must still explain itself afterwards.
@@ -36,7 +36,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_TITLE = "New conversation"
 """Title given at creation; ``ConversationStore.auto_title`` replaces it."""
 
-# Auto-titling prompt (spec_v2 §4.2: "LLM one-liner, cheap").
 _TITLE_PROMPT = (
     "Write a title of at most six words for a conversation that starts with "
     "this question. Reply with the title only — no quotes, no punctuation at "
@@ -90,7 +89,7 @@ LIMIT %s
 
 
 class ConversationSummary(BaseModel):
-    """One conversation as listed in the sidebar (spec_v2 §4.2).
+    """One conversation as listed in the sidebar.
 
     Attributes:
         conversation_id: The app-generated id.
@@ -125,7 +124,7 @@ class ConversationGroup(BaseModel):
 
 
 class StoredSource(BaseModel):
-    """One snapshotted evidence row of an assistant turn (spec_v2 §9.1).
+    """One snapshotted evidence row of an assistant turn.
 
     Attributes:
         rank: Final rank in the answer's evidence (1-based).
@@ -160,14 +159,14 @@ class MessageRecord(BaseModel):
             user turns).
         reasoning: Captured ``<think>`` stream, if any.
         condensed_query: The standalone search query that drove an
-            assistant turn's retrieval (spec_v3 §8; ``None`` = the search
-            used the user's words verbatim).
+            assistant turn's retrieval (``None`` = the search used the
+            user's words verbatim).
         chat_engine: Registry name of the chat engine that produced an
             assistant turn (``None`` for user turns and pre-v3 rows).
         target_corpus: Which corpus the turn *asked* for (``"rag"`` |
             ``"graph"``); ``None`` for user turns and pre-stage-2 history,
             which read as chunk RAG. Recorded even when a graph turn
-            degraded, so the request stays attributable (ADR-017).
+            degraded, so the request stays attributable.
         graph_evidence: The graph retrieval's entities/relations and the
             engine query mode, or ``None`` — which on a ``"graph"`` turn is
             the honest record of a degrade.
@@ -211,15 +210,9 @@ class ConversationDetail(BaseModel):
 def _source_snapshot(chunk: RetrievedChunk) -> dict[str, Any]:
     """Build the ``message_sources.trace`` snapshot for one chunk.
 
-    Carries everything the provenance panel renders (spec_v2 §4.6) so the
-    stored history is self-contained: score, texts, source provenance, and
-    the retrieval trace.
-
-    Args:
-        chunk: The retrieved chunk backing one evidence row.
-
-    Returns:
-        The JSONB-ready snapshot dict.
+    Carries everything the provenance panel renders so the stored history
+    is self-contained: score, texts, source provenance, and the retrieval
+    trace.
     """
     return {
         "score": chunk.score,
@@ -240,15 +233,9 @@ def _graph_source_snapshot(source: GraphSourceSnapshot) -> dict[str, Any]:
     """Build the ``message_sources.trace`` snapshot for one cited transcript day.
 
     Carries a ``kind`` discriminator because the column now holds two
-    shapes: chunk snapshots (no ``kind``, the v2 shape every historical row
-    has) and graph transcript days. Readers branch on it; nothing was
-    migrated.
-
-    Args:
-        source: The cited transcript day.
-
-    Returns:
-        The JSONB-ready snapshot dict.
+    shapes: chunk snapshots (no ``kind``, the original shape every
+    historical row has) and graph transcript days. Readers branch on it;
+    nothing was migrated.
     """
     return {
         "kind": "graph_transcript",
@@ -272,8 +259,7 @@ class ConversationStore(ClosingContextMixin):
         """Connect to the configured PostgreSQL instance.
 
         Args:
-            conninfo: libpq connection string; defaults to the
-                ``POSTGRES_*`` settings.
+            conninfo: Defaults to the ``POSTGRES_*`` settings.
 
         Raises:
             psycopg.OperationalError: If the database is unreachable.
@@ -286,15 +272,7 @@ class ConversationStore(ClosingContextMixin):
             self._conn.close()
 
     def create_conversation(self, title: str | None = None) -> ConversationSummary:
-        """Insert a new conversation.
-
-        Args:
-            title: Initial title; defaults to ``DEFAULT_TITLE`` (the
-                first chat turn replaces it via ``auto_title``).
-
-        Returns:
-            The created conversation's summary (``message_count = 0``).
-        """
+        """Insert a new conversation, titled ``DEFAULT_TITLE`` unless ``title`` is given."""
         conversation_id = uuid.uuid4().hex
         row = self._conn.execute(
             "INSERT INTO conversations (conversation_id, title) VALUES (%s, %s) "
@@ -311,25 +289,14 @@ class ConversationStore(ClosingContextMixin):
         )
 
     def conversation_exists(self, conversation_id: str) -> bool:
-        """Check whether a conversation id is known.
-
-        Args:
-            conversation_id: The id to look up.
-
-        Returns:
-            ``True`` if a matching row exists.
-        """
+        """Check whether a conversation id is known."""
         row = self._conn.execute(
             "SELECT 1 FROM conversations WHERE conversation_id = %s", (conversation_id,)
         ).fetchone()
         return row is not None
 
     def list_conversations(self) -> list[ConversationSummary]:
-        """List every conversation, most recently updated first.
-
-        Returns:
-            Summaries with message counts (spec_v2 §4.2).
-        """
+        """List every conversation with its message count, most recently updated first."""
         rows = self._conn.execute(_LIST_CONVERSATIONS_SQL).fetchall()
         return [
             ConversationSummary(
@@ -344,14 +311,7 @@ class ConversationStore(ClosingContextMixin):
         ]
 
     def get_conversation(self, conversation_id: str) -> ConversationDetail | None:
-        """Fetch a full transcript: messages plus snapshotted sources.
-
-        Args:
-            conversation_id: The conversation to fetch.
-
-        Returns:
-            The transcript, or ``None`` for an unknown id.
-        """
+        """Fetch a full transcript (messages plus snapshotted sources), or ``None``."""
         conversation_row = self._conn.execute(
             "SELECT title, created_at, updated_at FROM conversations WHERE conversation_id = %s",
             (conversation_id,),
@@ -393,7 +353,7 @@ class ConversationStore(ClosingContextMixin):
     def recent_turns(self, conversation_id: str, limit: int) -> list[tuple[str, str]]:
         """Fetch a conversation's newest turns, re-ordered oldest first.
 
-        The chat engine's history feed (spec_v3 §4.4) — deliberately not
+        The chat engine's history feed — deliberately not
         ``get_conversation``, which hydrates every message's snapshotted
         sources and traces: evidence the condenser must not see, on the
         pre-first-token hot path, growing with conversation length. Here the
@@ -402,14 +362,8 @@ class ConversationStore(ClosingContextMixin):
         ``varagity/stores/`` from importing ``varagity/chat/`` — callers map
         them to their own turn type.
 
-        Args:
-            conversation_id: The conversation to read (an unknown id yields
-                the empty list — existence is the caller's check).
-            limit: Maximum turns returned; non-positive yields the empty
-                list without touching the database.
-
-        Returns:
-            Up to ``limit`` newest ``(role, content)`` pairs, oldest first.
+        An unknown id yields ``[]`` (existence is the caller's check), and
+        so does a non-positive ``limit``, without touching the database.
         """
         if limit <= 0:
             return []
@@ -417,15 +371,7 @@ class ConversationStore(ClosingContextMixin):
         return [(row[0], row[1]) for row in reversed(rows)]
 
     def delete_conversation(self, conversation_id: str) -> int:
-        """Delete a conversation; messages and sources cascade (spec_v2 §9.1).
-
-        Args:
-            conversation_id: The conversation to delete (unknown id is a
-                no-op).
-
-        Returns:
-            The number of ``conversations`` rows deleted (0 or 1).
-        """
+        """Delete a conversation; messages and sources cascade. Returns rows deleted (0 or 1)."""
         cursor = self._conn.execute(
             "DELETE FROM conversations WHERE conversation_id = %s", (conversation_id,)
         )
@@ -434,23 +380,14 @@ class ConversationStore(ClosingContextMixin):
     def list_groups(self) -> list[ConversationGroup]:
         """List every conversation group, name order (case-folded).
 
-        Returns:
-            All groups, including empty ones — an empty folder is still a
-            drop target in the sidebar.
+        Empty groups included: an empty folder is still a drop target in the
+        sidebar.
         """
         rows = self._conn.execute(_LIST_GROUPS_SQL).fetchall()
         return [ConversationGroup(group_id=row[0], name=row[1], created_at=row[2]) for row in rows]
 
     def create_group(self, name: str) -> ConversationGroup:
-        """Insert a new conversation group.
-
-        Args:
-            name: Display name (uniqueness is not enforced — ids are the
-                identity).
-
-        Returns:
-            The created group.
-        """
+        """Insert a new conversation group (names need not be unique)."""
         group_id = uuid.uuid4().hex
         row = self._conn.execute(
             "INSERT INTO conversation_groups (group_id, name) VALUES (%s, %s) RETURNING created_at",
@@ -460,14 +397,7 @@ class ConversationStore(ClosingContextMixin):
         return ConversationGroup(group_id=group_id, name=name, created_at=row[0])
 
     def group_exists(self, group_id: str) -> bool:
-        """Check whether a group id is known.
-
-        Args:
-            group_id: The id to look up.
-
-        Returns:
-            ``True`` if a matching row exists.
-        """
+        """Check whether a group id is known."""
         row = self._conn.execute(
             "SELECT 1 FROM conversation_groups WHERE group_id = %s", (group_id,)
         ).fetchone()
@@ -476,11 +406,7 @@ class ConversationStore(ClosingContextMixin):
     def delete_group(self, group_id: str) -> int:
         """Delete a group; its conversations detach (``ON DELETE SET NULL``).
 
-        Args:
-            group_id: The group to delete (unknown id is a no-op).
-
-        Returns:
-            The number of ``conversation_groups`` rows deleted (0 or 1).
+        Returns the rows deleted (0 for an unknown id, or 1).
         """
         cursor = self._conn.execute(
             "DELETE FROM conversation_groups WHERE group_id = %s", (group_id,)
@@ -491,15 +417,8 @@ class ConversationStore(ClosingContextMixin):
         """File a conversation under a group, or ungroup it.
 
         Deliberately no ``updated_at`` bump: moving a conversation must not
-        re-order the recency-sorted sidebar list.
-
-        Args:
-            conversation_id: The conversation to move (unknown id is a
-                no-op).
-            group_id: Target group id, or ``None`` to ungroup.
-
-        Returns:
-            The number of ``conversations`` rows updated (0 or 1).
+        re-order the recency-sorted sidebar list. Returns the rows updated
+        (0 for an unknown conversation, or 1).
 
         Raises:
             psycopg.errors.ForeignKeyViolation: If ``group_id`` is unknown
@@ -527,42 +446,30 @@ class ConversationStore(ClosingContextMixin):
         graph_evidence: dict[str, Any] | None = None,
         graph_sources: Sequence[GraphSourceSnapshot] = (),
     ) -> str:
-        """Persist one turn, snapshotting an assistant turn's evidence.
+        """Persist one turn and return its id, snapshotting an assistant turn's evidence.
 
         One transaction covers the message, its ``message_sources`` rows,
         and the conversation's ``updated_at`` bump — a partial failure
         leaves no dangling turn.
 
         Args:
-            conversation_id: The conversation the turn belongs to.
-            role: ``"user"`` or ``"assistant"``.
-            content: The question or the generated answer.
-            retrieval_method: Retrieval method used (assistant turns) — the
-                registry name for a chunk turn, the engine query mode for a
-                graph one (``target_corpus`` says which vocabulary applies).
-            latency_ms: Per-stage timings (assistant turns).
-            reasoning: Captured ``<think>`` stream, if any.
-            condensed_query: The standalone search query that drove the
-                turn's retrieval (assistant turns; ``None`` = the user's
-                words were searched verbatim — spec_v3 §8).
-            chat_engine: Registry name of the chat engine that produced
-                the turn (assistant turns).
+            retrieval_method: The registry name for a chunk turn, the engine
+                query mode for a graph one (``target_corpus`` says which
+                vocabulary applies).
+            condensed_query: ``None`` = the user's words were searched
+                verbatim.
             sources: The answer's retrieved chunks, best first; each is
-                snapshotted via the spec_v2 §9.1 trace blob. Empty on a
-                graph turn, which cites transcript days instead.
+                snapshotted into ``message_sources.trace``. Empty on a graph
+                turn, which cites transcript days instead.
             target_corpus: Which corpus the turn asked for (``"rag"`` |
                 ``"graph"``), recorded even when a graph turn degraded to a
-                chunk answer (ADR-017's honest record).
-            graph_evidence: The graph retrieval's entities/relations and
-                mode; ``None`` for chunk turns *and* for degraded graph
-                turns — there was no graph retrieval to record.
+                chunk answer.
+            graph_evidence: ``None`` for chunk turns *and* for degraded
+                graph turns — there was no graph retrieval to record.
             graph_sources: The cited transcript days, best first; each
                 becomes a ``message_sources`` row keyed by its ``doc_key``,
                 continuing after ``sources`` in rank order (in practice one
                 list or the other is empty).
-
-        Returns:
-            The new message's id.
 
         Raises:
             psycopg.errors.ForeignKeyViolation: If ``conversation_id`` is
@@ -618,15 +525,10 @@ class ConversationStore(ClosingContextMixin):
     ) -> str | None:
         """Title a still-default-titled conversation from its first question.
 
-        A cheap LLM one-liner (spec_v2 §4.2); on any generation failure the
-        title falls back to the truncated question — titling must never
-        break a chat turn. Conversations already titled (auto or manually)
-        are left alone.
-
-        Args:
-            conversation_id: The conversation to title.
-            question: The first user question.
-            llm: Chat client; resolved via the model registry when omitted.
+        A cheap LLM one-liner; on any generation failure the title falls
+        back to the truncated question — titling must never break a chat
+        turn. Conversations already titled (auto or manually) are left
+        alone.
 
         Returns:
             The new title, or ``None`` when the conversation is unknown or
@@ -646,15 +548,7 @@ class ConversationStore(ClosingContextMixin):
 
 
 def _generate_title(question: str, *, llm: LLMClient | None = None) -> str:
-    """Generate a short conversation title, falling back to the question.
-
-    Args:
-        question: The first user question.
-        llm: Chat client; resolved via the model registry when omitted.
-
-    Returns:
-        A non-empty title of at most ``_TITLE_MAX_CHARS`` characters.
-    """
+    """Generate a short conversation title (at most ``_TITLE_MAX_CHARS``), else the question."""
     from varagity.models.registry import get_model  # deferred: avoids an import cycle
 
     fallback = question.strip()[:_TITLE_MAX_CHARS] or DEFAULT_TITLE

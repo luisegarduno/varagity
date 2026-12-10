@@ -1,7 +1,7 @@
 """Integration tests for ElasticsearchBM25 against a real Elasticsearch.
 
 Runs a throwaway single-node Elasticsearch (same image as compose, via the
-shared ``varagity.eval.containers`` helpers) and exercises the spec §8.3
+shared ``varagity.eval.containers`` helpers) and exercises the index's
 mapping shape, contextual ``multi_match`` ranking, idempotent indexing, and
 ``delete_by_query`` — including that term queries work against the
 ``index: false`` identity fields (doc-values scan).
@@ -86,7 +86,7 @@ class TestIndexShape:
     def test_mapping_matches_spec(
         self, store: ElasticsearchBM25, raw_client: Elasticsearch
     ) -> None:
-        """The live index carries the spec §8.3 mapping and settings."""
+        """The live index carries the mapping and settings."""
         mapping: dict[str, Any] = raw_client.indices.get_mapping(index=INDEX)[INDEX]
         properties = mapping["mappings"]["properties"]
         for field in ("content", "contextualized_content"):
@@ -137,7 +137,7 @@ class TestSearch:
         assert top.original_index == 1
         assert "Zephyrion" in top.content
         assert top.score > 0
-        # every hit carries the spec §11.3 fields
+        # every hit carries the indexed texts
         for hit in results:
             assert hit.contextualized_content
             assert hit.score > 0

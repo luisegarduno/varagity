@@ -1,11 +1,11 @@
 """Persistent stores: pgvector, Elasticsearch BM25, and the data model.
 
-Chunks live in **both** stores, joinable by ``(doc_id, original_index)``
-(spec §8). ``schema.sql`` in this directory is the database DDL, mounted
-into the postgres container's ``/docker-entrypoint-initdb.d/`` (first-boot
-only); the ``migrations/`` directory holds the v2 additive DDL applied by
-the idempotent runner (``varagity.stores.migrate``) on API startup.
-Conversation history (spec_v2 §9.1) shares the Postgres instance via
+Chunks live in **both** stores, joinable by ``(doc_id, original_index)``.
+``schema.sql`` in this directory is the database DDL, mounted into the
+postgres container's ``/docker-entrypoint-initdb.d/`` (first-boot only); the
+``migrations/`` directory holds the additive DDL applied by the idempotent
+runner (``varagity.stores.migrate``) on API startup. Conversation history
+shares the Postgres instance via
 ``varagity.stores.conversation_store.ConversationStore``.
 """
 

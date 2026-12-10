@@ -1,4 +1,4 @@
-"""Unit tests for the HyDE retriever (ADR-016)."""
+"""Unit tests for the HyDE retriever."""
 
 import logging
 from collections.abc import Callable
@@ -200,7 +200,7 @@ class TestEncodeQuery:
         retriever = HydeRetriever(base=base, llm=llm, embeddings=FakeEmbeddings())  # type: ignore[arg-type]
         with caplog.at_level(logging.INFO):
             vector = retriever.encode_query("q", verbose=0)
-        assert llm.calls == []  # the LLM was never called
+        assert llm.calls == []
         assert vector == QUERY_VECTOR
         assert base.encoded == ["q"]
         assert any("HYDE_ENABLED=false" in record.message for record in caplog.records)

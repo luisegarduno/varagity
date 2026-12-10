@@ -1,4 +1,4 @@
-"""Idempotent ordered-SQL migration runner (spec_v2 §9.3).
+"""Idempotent ordered-SQL migration runner.
 
 ``schema.sql`` runs only on the postgres container's **first boot**
 (``docker-entrypoint-initdb.d``), so schema added after a volume exists
@@ -9,8 +9,8 @@ repeatedly is a no-op; running it against a fresh volume and a v1 volume
 converges both to the same schema. It is invoked from the API's startup
 lifespan (``varagity.api.main``).
 
-Alembic is the noted heavier alternative if migrations ever get non-trivial
-(plan decision #8; recorded in the runbook and ADR-005).
+Alembic is the heavier alternative if migrations ever get non-trivial
+(ADR-005).
 """
 
 import logging
@@ -46,12 +46,9 @@ def run_migrations(conn: psycopg.Connection, migrations_path: Path | None = None
 
     Args:
         conn: An open (autocommit) connection to the target database.
-        migrations_path: Directory of ``NNN_*.sql`` files; defaults to
-            ``MIGRATIONS_PATH``.
 
     Returns:
-        The names of the migrations applied by this call, in order
-        (empty when the database was already current).
+        The names of the migrations applied by this call, in order.
 
     Raises:
         ValueError: If the directory contains a ``.sql`` file that does not

@@ -54,7 +54,7 @@ class TestIsTransient:
 
 
 class TestIndexDefinition:
-    """The spec §8.3 mapping, asserted structurally (live shape: integration)."""
+    """The index mapping, asserted structurally (live shape: integration)."""
 
     def test_text_fields_analyzed_with_english(self) -> None:
         properties = _INDEX_MAPPINGS["properties"]
@@ -279,12 +279,12 @@ class TestSearch:
 
 
 class TestRebuild:
-    """A restore's BM25 half (ADR-019): recreate, then stream every chunk in."""
+    """A restore's BM25 half: recreate, then stream every chunk in."""
 
     def test_the_index_is_recreated_before_anything_streams(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """★ Delete + create first, so no old document — or default mapping — survives."""
+        """Delete + create first, so no old document — or default mapping — survives."""
         events: list[str] = []
         streamed: list[dict[str, Any]] = []
         options: dict[str, Any] = {}

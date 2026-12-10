@@ -1,4 +1,4 @@
-"""Unit tests for the persisted-overrides store (spec_v2 §4.7).
+"""Unit tests for the persisted-overrides store.
 
 Real Postgres round-trips run in the integration suite; a scripted fake
 connection verifies each method's SQL, the reserved-key exclusion, and the
@@ -118,7 +118,7 @@ class TestGraphStaleFlag:
         assert conn.queries[0][1] == {"key": GRAPH_STALE_KEY, "value": encoded}
 
     def test_the_two_flags_are_separate_rows(self) -> None:
-        """★ A reingest must never clear the graph's flag, or vice versa."""
+        """A reingest must never clear the graph's flag, or vice versa."""
         assert CORPUS_STALE_KEY != GRAPH_STALE_KEY
 
     def test_neither_flag_surfaces_as_an_override(self) -> None:

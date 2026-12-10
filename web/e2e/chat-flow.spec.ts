@@ -27,7 +27,6 @@ test("full ask flow: stages, streamed answer, evidence, Esc stops", async ({
 
   await gotoFreshConversation(page);
 
-  // ── Ask ─────────────────────────────────────────────────────────────
   const composer = page.getByLabel("Question");
   await composer.fill(QUESTION);
   await composer.press("Enter");
@@ -44,7 +43,6 @@ test("full ask flow: stages, streamed answer, evidence, Esc stops", async ({
     page.getByRole("button", { name: "Stop generating" }),
   ).toBeVisible();
 
-  // ── The answer streams in ───────────────────────────────────────────
   // Evidence-before-prose: the per-answer sources affordance mounts once
   // the retrieval event landed AND answer tokens started rendering.
   const sourcesAffordance = page.getByTitle("Show how this answer was built");
@@ -72,7 +70,6 @@ test("full ask flow: stages, streamed answer, evidence, Esc stops", async ({
   await expect(page.locator(".shimmer")).toHaveCount(0);
   await expect(page.getByText("Retrieving")).toHaveCount(0);
 
-  // ── Evidence: “how this answer was built” ───────────────────────────
   if (!mobile) {
     // ≥lg: the right rail (pinned open by primeAppState) populates.
     const rail = page.getByRole("complementary", {
@@ -97,7 +94,7 @@ test("full ask flow: stages, streamed answer, evidence, Esc stops", async ({
     await expect(sheet).toBeHidden(); // unmounts after the exit transition
   }
 
-  // ── Citation pulse (model-dependent: tolerate absent chips) ──────────
+  // Citation chips are model-dependent: an answer may carry none.
   const matchedChips = page.locator('[data-citation="matched"]');
   if ((await matchedChips.count()) > 0) {
     await matchedChips.first().click();
@@ -122,7 +119,7 @@ test("full ask flow: stages, streamed answer, evidence, Esc stops", async ({
     });
   }
 
-  // ── Esc stops the second question’s stream ──────────────────────────
+  // Esc stops the second question's stream.
   await composer.fill(FOLLOW_UP);
   await composer.press("Enter");
   await expect(page.locator(".shimmer").first()).toBeVisible();

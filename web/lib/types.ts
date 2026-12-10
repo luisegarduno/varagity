@@ -2709,7 +2709,7 @@ export interface components {
         };
         /**
          * RetrievalTrace
-         * @description Why one retrieved chunk ranked where it did (spec_v2 §9.2).
+         * @description Why one retrieved chunk ranked where it did.
          *
          *     Query-time only — computed per answer by the retrievers, never persisted
          *     on the immutable chunk rows. Ranks are 1-based (display-ready); an arm's
@@ -2722,7 +2722,7 @@ export interface components {
          *         semantic_score: Cosine similarity in the semantic arm.
          *         bm25_rank: Rank in the BM25 (Elasticsearch) arm.
          *         bm25_score: BM25 relevance in that arm.
-         *         fused_score: Weighted reciprocal-rank fusion score (spec §11.4).
+         *         fused_score: Weighted reciprocal-rank fusion score.
          *         fused_rank: Rank after fusion.
          *         rerank_score: Cross-encoder relevance (``None`` when reranking is
          *             off the path).
@@ -2772,8 +2772,7 @@ export interface components {
          * RetrievedChunk
          * @description A chunk returned by a store search, with its relevance score.
          *
-         *     Field set mirrors the spec §11.2 ``SELECT`` list; ``metadata`` holds the
-         *     full ``ChunkRecord`` dump persisted at ingest time.
+         *     ``metadata`` holds the full ``ChunkRecord`` dump persisted at ingest time.
          *
          *     Attributes:
          *         chunk_id: The chunk's primary key.
@@ -2785,9 +2784,8 @@ export interface components {
          *         metadata: Full persisted metadata record.
          *         score: Similarity score — cosine similarity ``1 - distance`` for the
          *             vector store (higher is better).
-         *         trace: Rank provenance attached by the retrievers (spec_v2 §9.2);
-         *             ``None`` on raw store results, so pre-trace callers are
-         *             unaffected.
+         *         trace: Rank provenance attached by the retrievers; ``None`` on raw
+         *             store results.
          */
         RetrievedChunk: {
             /** Chunk Id */

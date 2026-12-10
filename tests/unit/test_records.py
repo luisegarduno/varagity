@@ -49,8 +49,8 @@ class TestDeriveDocId:
     def test_relative_path_stability(self) -> None:
         """Same relative path + content → same id, regardless of any absolute root.
 
-        This is plan decision #6: absolute paths differ between host and
-        container, so they must not participate in the identity.
+        Absolute paths differ between host and container, so they must not
+        participate in the identity.
         """
         file_hash = content_hash(b"same bytes")
         assert derive_doc_id("corpus/a.md", file_hash) == derive_doc_id("corpus/a.md", file_hash)
@@ -68,13 +68,13 @@ class TestChunkRecordCreate:
         assert record.chunk_id == f"{record.doc_id}::{record.chunk_index}"
 
     def test_identity_composition_without_context(self) -> None:
-        """The no-context identity invariant (plan decision #1)."""
+        """Without a blurb, the indexed text is the content itself."""
         record = _record(context=None)
         assert record.context is None
         assert record.contextualized_content == record.content
 
     def test_composition_with_context(self) -> None:
-        """Spec §9.4: contextualized_content = context + blank line + content."""
+        """contextualized_content = context + blank line + content."""
         record = _record(context="This chunk describes the station's power system.")
         assert record.contextualized_content == (
             "This chunk describes the station's power system.\n\n" + record.content
@@ -136,7 +136,7 @@ class TestRetrievedChunk:
         assert retrieved.metadata["file_name"] == "a.md"
 
     def test_trace_defaults_to_none(self) -> None:
-        """Backward compatible (spec_v2 §9.2): pre-trace payloads still validate."""
+        """Payloads without a trace still validate."""
         retrieved = RetrievedChunk(
             chunk_id="abc::0",
             doc_id="abc",

@@ -1,9 +1,8 @@
-"""Sparse (BM25) retrieval over Elasticsearch (spec §10.1 step 3, §11.3).
+"""Sparse (BM25) retrieval over Elasticsearch.
 
-A thin wrapper over ``varagity.stores.bm25_store.ElasticsearchBM25``:
-search the contextual BM25 index, then hydrate the full chunk records from
-pgvector by the ``(doc_id, original_index)`` identity — Elasticsearch only
-stores the identity and text fields, and grounded answers need the full
+Searches the contextual BM25 index, then hydrates the full chunk records
+from pgvector by the ``(doc_id, original_index)`` identity: Elasticsearch
+only stores the identity and text fields, and grounded answers need the full
 metadata (``source`` for citations, ``context`` for the prompt).
 """
 
@@ -24,21 +23,15 @@ def hydrate(
     store: ContextualVectorDB,
     traces: dict[tuple[str, int], RetrievalTrace] | None = None,
 ) -> list[RetrievedChunk]:
-    """Hydrate identity tuples into full chunk records (spec §11.4).
+    """Hydrate ``((doc_id, original_index), score)`` pairs into full chunk records, in order.
 
-    Shared by the bm25 and hybrid retrievers.
+    A key missing from pgvector (the stores disagree, say after a partially
+    failed ingest) is dropped with a warning rather than surfacing an
+    uncitable result.
 
     Args:
-        scored_keys: ``((doc_id, original_index), score)`` pairs, best first;
-            the score becomes the returned chunk's score.
-        store: The vector store holding the full rows.
-        traces: Per-identity rank provenance to attach (spec_v2 §9.2); when
-            omitted the chunks carry ``trace=None`` (the pre-v2 shape).
-
-    Returns:
-        The hydrated chunks in the given order. A key missing from pgvector
-        (the stores disagree — e.g. a partially failed ingest) is dropped
-        with a warning rather than surfacing an uncitable result.
+        traces: Per-identity rank provenance to attach; when omitted the
+            chunks carry ``trace=None``.
     """
     rows = store.fetch_by_identity([key for key, _ in scored_keys])
     chunks: list[RetrievedChunk] = []
@@ -60,13 +53,7 @@ def hydrate(
 
 @register("bm25")
 class BM25Retriever:
-    """Retriever backed by the contextual BM25 index.
-
-    The registry instantiates it without arguments (no I/O at import time);
-    dependencies then resolve from settings per call — fresh store
-    connections per query keep a long-lived chat session robust. Tests and
-    the eval harness inject their own stores instead.
-    """
+    """Retriever backed by the contextual BM25 index."""
 
     def __init__(
         self,
@@ -74,32 +61,12 @@ class BM25Retriever:
         bm25: ElasticsearchBM25 | None = None,
         store: ContextualVectorDB | None = None,
     ) -> None:
-        """Create the retriever.
-
-        Args:
-            bm25: BM25 store to search; opened from settings per call when
-                omitted.
-            store: Vector store for hydration; opened from settings per call
-                when omitted.
-        """
+        """Create the retriever; omitted dependencies resolve from settings per call."""
         self._bm25 = bm25
         self._store = store
 
     def encode_query(self, query: str, verbose: int | None = None) -> None:
-        """Return ``None``: BM25 searches raw text and never encodes queries.
-
-        Args:
-            query: The user's query (unused).
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            Always ``None`` (the ``query_vector`` of a bm25-only pipeline
-            state stays empty, spec §10.1).
-
-        Raises:
-            ValueError: If ``verbose`` is invalid.
-        """
+        """Return ``None``: BM25 searches raw text and never encodes queries."""
         check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)
         return None
 
@@ -111,22 +78,9 @@ class BM25Retriever:
         *,
         query_vector: list[float] | None = None,
     ) -> list[RetrievedChunk]:
-        """Retrieve the top-k chunks by BM25 relevance.
-
-        Args:
-            query: The user's query, passed to Elasticsearch unformatted.
-            k: Number of chunks to return.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-            query_vector: Accepted for protocol compatibility; unused (BM25
-                is purely lexical).
-
-        Returns:
-            The top-k chunks, best first, with BM25 scores and full hydrated
-            metadata.
+        """Retrieve the top-k chunks by BM25 relevance, hydrated from pgvector.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             elastic_transport.ConnectionError: If Elasticsearch is still
                 unreachable after retries.
             psycopg.OperationalError: If the vector store is unreachable.
@@ -134,7 +88,7 @@ class BM25Retriever:
         verbose = check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)
         hits = self._search_bm25(query, k, verbose)
         scored_keys = [((hit.doc_id, hit.original_index), hit.score) for hit in hits]
-        # Single-arm trace (spec_v2 §9.2): the BM25 ranking is the ranking.
+        # One arm: the BM25 ranking is the fused ranking.
         traces = {
             key: RetrievalTrace(
                 bm25_rank=rank,
@@ -154,16 +108,7 @@ class BM25Retriever:
         return chunks
 
     def _search_bm25(self, query: str, k: int, verbose: int) -> list[BM25Hit]:
-        """Run the BM25 search on the injected or a per-call store.
-
-        Args:
-            query: The user's query.
-            k: Number of hits to request.
-            verbose: Validated console verbosity.
-
-        Returns:
-            The BM25 hits, best first.
-        """
+        """Run the BM25 search on the injected or a per-call store."""
         if self._bm25 is not None:
             return self._bm25.search(query, k, verbose=verbose)
         with ElasticsearchBM25() as bm25:

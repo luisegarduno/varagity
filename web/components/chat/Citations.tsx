@@ -10,9 +10,9 @@ import { cn } from "@/lib/utils";
  * One inline `[SOURCE]` citation chip. A matched chip carries its
  * evidence rank and clicks through to the panel's chunk card; a citation
  * whose source is *not* in the retrieved evidence renders as a warning —
- * the model may have strayed from its grounding (spec_v2 §4.6). While
- * the answer is still streaming, an unmatched chip stays neutral: the
- * path may simply not have finished arriving.
+ * the model may have strayed from its grounding. While the answer is still
+ * streaming, an unmatched chip stays neutral: the path may simply not have
+ * finished arriving.
  */
 export function CitationChip({
   citation,

@@ -1,8 +1,8 @@
-"""Unit tests for the infinity rerank client (spec_v2 §5.4).
+"""Unit tests for the infinity rerank client.
 
 The infinity ``/rerank`` HTTP surface is mocked with respx; the Cohere-
-protocol request/response schema, the tenacity retry posture (a read
-timeout is the one transport error that is not retried), and the
+protocol request/response schema, the retry policy (a read timeout is the
+one transport error that is not retried), and the
 cross-encoder-only rejection are asserted against actual request payloads.
 
 The module's token cap is tested here too. No test loads the reranker's

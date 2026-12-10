@@ -1,4 +1,4 @@
-"""``AppSettingsStore`` — persisted runtime setting overrides (spec_v2 §4.7).
+"""``AppSettingsStore`` — persisted runtime setting overrides.
 
 A thin psycopg wrapper over the ``app_settings`` table (migration ``002``):
 one row per overridden ``varagity.config.Settings`` field, keyed by
@@ -11,9 +11,8 @@ as overrides. Two are in use, both "the stores no longer match what would
 be produced today" flags behind a persistent GUI affordance:
 ``CORPUS_STALE_KEY`` (an ingest-affecting setting changed since the
 last reingest) and ``GRAPH_STALE_KEY`` (a graph source file was
-deleted, so the graph still holds messages whose source is gone —
-stage-2 decision #16). Each is cleared **only** by a completed API-driven
-rebuild of its own corpus.
+deleted, so the graph still holds messages whose source is gone). Each is
+cleared **only** by a completed API-driven rebuild of its own corpus.
 """
 
 import logging
@@ -46,11 +45,7 @@ class AppSettingsStore(ClosingContextMixin):
     """
 
     def __init__(self, conninfo: str | None = None) -> None:
-        """Connect to the settings database.
-
-        Args:
-            conninfo: libpq connection string; defaults to the
-                ``POSTGRES_*`` settings.
+        """Connect to the settings database (``conninfo`` defaults to the ``POSTGRES_*`` settings).
 
         Raises:
             psycopg.OperationalError: If the database is unreachable.
@@ -63,79 +58,42 @@ class AppSettingsStore(ClosingContextMixin):
             self._conn.close()
 
     def load_overrides(self) -> dict[str, str]:
-        """Read every persisted setting override.
-
-        Returns:
-            Setting name → env-string value, excluding reserved (``_``-
-            prefixed) metadata rows.
-        """
+        """Read every persisted setting override (name → env string), metadata rows excluded."""
         rows = self._conn.execute(
             "SELECT key, value FROM app_settings WHERE key NOT LIKE '\\_%'"
         ).fetchall()
         return {key: value for key, value in rows}
 
     def set_override(self, name: str, value: str) -> None:
-        """Insert or update one override row.
-
-        Args:
-            name: The Settings field name (e.g. ``"RETRIEVAL_METHOD"``).
-            value: The value in env-string form (e.g. ``"reranked"``,
-                ``"true"``, ``"0.7"``).
-        """
+        """Insert or update one override row, its value in env-string form (``"0.7"``)."""
         self._conn.execute(_UPSERT_SQL, {"key": name, "value": value})
 
     def delete_override(self, name: str) -> None:
-        """Remove one override row (reverting the setting to its env value).
-
-        Args:
-            name: The Settings field name (deleting an absent row is a
-                no-op).
-        """
+        """Remove one override row, reverting the setting to its env value (absent: no-op)."""
         self._conn.execute("DELETE FROM app_settings WHERE key = %s", (name,))
 
     def is_corpus_stale(self) -> bool:
-        """Read the corpus-stale metadata flag.
-
-        Returns:
-            ``True`` when a reingest-affecting override changed after the
-            last reingest (set by ``PATCH /api/settings``, cleared by a
-            completed ``POST /api/ingest`` with ``reingest=true``).
-        """
+        """Read the corpus-stale flag (set by ``PATCH /api/settings``; see the module docstring)."""
         row = self._conn.execute(
             "SELECT value FROM app_settings WHERE key = %s", (CORPUS_STALE_KEY,)
         ).fetchone()
         return row is not None and row[0] == "true"
 
     def set_corpus_stale(self, stale: bool) -> None:
-        """Write the corpus-stale metadata flag.
-
-        Args:
-            stale: The new flag value (stored as ``"true"``/``"false"``).
-        """
+        """Write the corpus-stale metadata flag."""
         self._conn.execute(
             _UPSERT_SQL, {"key": CORPUS_STALE_KEY, "value": "true" if stale else "false"}
         )
 
     def is_graph_stale(self) -> bool:
-        """Read the graph-stale metadata flag.
-
-        Returns:
-            ``True`` when the graph no longer matches its source corpus —
-            set by deleting a graph source file (the graph keeps that
-            file's messages until it is rebuilt), cleared **only** by a
-            completed ``POST /api/graph/build`` with ``reingest=true``.
-        """
+        """Read the graph-stale flag (set by deleting a graph source; see the module docstring)."""
         row = self._conn.execute(
             "SELECT value FROM app_settings WHERE key = %s", (GRAPH_STALE_KEY,)
         ).fetchone()
         return row is not None and row[0] == "true"
 
     def set_graph_stale(self, stale: bool) -> None:
-        """Write the graph-stale metadata flag.
-
-        Args:
-            stale: The new flag value (stored as ``"true"``/``"false"``).
-        """
+        """Write the graph-stale metadata flag."""
         self._conn.execute(
             _UPSERT_SQL, {"key": GRAPH_STALE_KEY, "value": "true" if stale else "false"}
         )

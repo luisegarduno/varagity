@@ -1,7 +1,7 @@
-"""Unit tests for the embeddings client (spec §15.2 "models/embeddings" row).
+"""Unit tests for the embeddings client.
 
 The infinity HTTP surface is mocked with respx; e5 formatting, batching, and
-tenacity retry behavior are asserted against the actual request payloads.
+retry behavior are asserted against the actual request payloads.
 """
 
 import json

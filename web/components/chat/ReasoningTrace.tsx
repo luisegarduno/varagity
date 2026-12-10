@@ -17,10 +17,10 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * The model's `<think>` stream, collapsible (spec_v2 §4.6): auto-open
- * while the reasoning is streaming in, collapsed once the turn finishes
- * — unless the user toggled it (which wins) or the display
- * setting keeps finished traces expanded by default.
+ * The model's `<think>` stream, collapsible: auto-open while the reasoning
+ * is streaming in, collapsed once the turn finishes — unless the user
+ * toggled it (which wins) or the display setting keeps finished traces
+ * expanded by default.
  */
 export function ReasoningTrace({
   reasoning,

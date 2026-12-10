@@ -1,4 +1,4 @@
-"""Unit tests for context formatting and answer generation (spec §15.2)."""
+"""Unit tests for context formatting and answer generation."""
 
 from collections.abc import Callable, Sequence
 
@@ -79,7 +79,7 @@ class TestGenerateAnswer:
         (message,) = llm.calls[0]
         assert message["role"] == "user"
         prompt = message["content"]
-        # spec §10.2 scaffold, verbatim
+        # the prompt scaffold, verbatim
         assert "You are Varagity, a retrieval-augmented assistant." in prompt
         assert "Answer the user's QUESTION using ONLY the CONTEXT below." in prompt
         assert "If the answer is not contained in the context, say you don't know" in prompt
@@ -96,7 +96,7 @@ class TestGenerateAnswer:
         assert answer == "The reactor is Lantern."
 
     def test_dont_know_response_passes_through_unaltered(self) -> None:
-        """The don't-know contract lives in the prompt (spec §15.2).
+        """The don't-know contract lives in the prompt.
 
         The stub's admission must reach the caller verbatim.
         """

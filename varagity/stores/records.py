@@ -1,14 +1,13 @@
-"""Chunk-level data model — the canonical metadata record (spec §8.1).
+"""Chunk-level data model — the canonical metadata record.
 
 Every chunk carries a complete, validated metadata record. Chunks live in
 both stores (pgvector and Elasticsearch) and are joinable by the shared
 identity ``(doc_id, original_index)``.
 
-Identity derivation (plan decision #6): ``doc_id`` hashes the path
-**relative to** ``DOCS_PATH`` — not the absolute path spec §8.1 sketched —
-because absolute paths differ between host and container and across machines,
-which would break idempotency and make golden eval sets non-portable. The
-absolute path is still recorded in ``source``.
+``doc_id`` hashes the path **relative to** ``DOCS_PATH``, not the absolute
+path, because absolute paths differ between host and container and across
+machines, which would break idempotency and make golden eval sets
+non-portable. The absolute path is still recorded in ``source``.
 """
 
 import hashlib
@@ -21,57 +20,48 @@ from varagity.tokens import count_tokens
 
 
 def content_hash(data: bytes) -> str:
-    """Hash raw file bytes for idempotency / dedup (spec §8.2).
+    """Hash raw file bytes (sha256 hex) for idempotency and dedup.
 
     Hashing the bytes (rather than parsed text) lets re-runs skip unchanged
     files *before* paying the parse cost.
-
-    Args:
-        data: The file's raw bytes.
-
-    Returns:
-        The sha256 hex digest.
     """
     return hashlib.sha256(data).hexdigest()
 
 
 def derive_doc_id(relative_path: str, file_hash: str) -> str:
-    """Derive the stable per-document id (plan decision #6).
+    """Derive the stable per-document id from its relative path and content hash.
 
     Args:
         relative_path: POSIX-style path of the document **relative to**
-            ``DOCS_PATH`` (portable across host/container/machines).
-        file_hash: The document's ``content_hash``.
-
-    Returns:
-        ``sha256(relative_path + ":" + file_hash)`` truncated to 16 hex chars.
+            ``DOCS_PATH`` (see the module docstring).
     """
     return hashlib.sha256(f"{relative_path}:{file_hash}".encode()).hexdigest()[:16]
 
 
 class ChunkRecord(BaseModel):
-    """One chunk's full metadata record (every spec §8.1 field).
+    """One chunk's full metadata record.
 
     Attributes:
         doc_id: Stable id per source document (see ``derive_doc_id``).
         chunk_id: ``f"{doc_id}::{chunk_index}"`` — the pgvector primary key.
         original_index: Global monotonic chunk index across the corpus (the
-            hybrid-fusion identity key, spec §8).
+            hybrid-fusion identity key).
         chunk_index: Chunk position within its document.
         source: Absolute file path (host- or container-local; provenance only).
         file_name: Basename of the source file.
-        file_type: ``pdf`` / ``txt`` / ``md``.
+        file_type: File extension without the dot (``pdf``, ``md``, ``docx``, …).
         page: Page number (PDF; ``None`` otherwise).
         content: Original chunk text.
         context: LLM-generated situating blurb (``None`` when
             ``CONTEXTUALIZE`` is off — the non-contextual baseline).
         contextualized_content: The text actually embedded and BM25-indexed;
             identical to ``content`` while ``context`` is ``None``.
-        chunk_size: Chunk size parameter used, in characters (provenance).
-        chunk_overlap: Chunk overlap parameter used, in characters.
+        chunk_size: Chunk size parameter used, in its strategy's unit (see
+            ``CHUNK_SIZE``; provenance).
+        chunk_overlap: Chunk overlap parameter used, in the same unit.
         chunking_strategy: Registry name of the chunker used.
         embedding_model: Served embedding model name.
-        n_tokens: Approximate token count of ``content`` (plan decision #8).
+        n_tokens: Approximate (cl100k) token count of ``content``.
         content_hash: The parent document's ``content_hash``.
         created_at: Ingestion timestamp (UTC) — when the chunk was made,
             not a property of the source file (see ``file_modified_at``).
@@ -85,10 +75,10 @@ class ChunkRecord(BaseModel):
         extraction: How text was extracted: ``"text"`` (default),
             ``"ocr_fallback"`` (set by the PDF OCR fallback pass), or
             ``"ocr"`` (image parser — OCR is that format's only path) —
-            retrieval-quality provenance beyond spec §8.1.
+            retrieval-quality provenance.
         heading_path: The chunk's markdown heading breadcrumb (e.g.
-            ``"Operations > Dredging"``), set by the heading-aware chunkers
-            (spec_v2 §7); ``None`` for strategies without structure.
+            ``"Operations > Dredging"``), set by the heading-aware chunkers;
+            ``None`` for strategies without structure.
     """
 
     doc_id: str
@@ -140,37 +130,9 @@ class ChunkRecord(BaseModel):
         r"""Build a record, deriving the dependent fields.
 
         Derives ``chunk_id``, ``n_tokens``, ``created_at``, and the
-        ``contextualized_content`` composition rule (spec §9.4): with a
-        ``context`` blurb it is ``context + "\n\n" + content``; without one
-        (``CONTEXTUALIZE`` off, plan decision #2) it is ``content``
-        unchanged.
-
-        Args:
-            doc_id: Stable id of the parent document.
-            original_index: Global monotonic chunk index across the corpus.
-            chunk_index: Chunk position within its document.
-            source: Absolute file path.
-            file_name: Basename of the source file.
-            file_type: ``pdf`` / ``txt`` / ``md``.
-            page: Page number (PDF; ``None`` otherwise).
-            content: Original chunk text.
-            context: LLM situating blurb, or ``None`` (``CONTEXTUALIZE`` off).
-            chunk_size: Chunk size parameter used (characters).
-            chunk_overlap: Chunk overlap parameter used (characters).
-            chunking_strategy: Registry name of the chunker used.
-            embedding_model: Served embedding model name.
-            content_hash: The parent document's content hash.
-            file_created_at: Filesystem birth time of the source file, or
-                ``None`` when the platform/filesystem doesn't expose one.
-            file_modified_at: Filesystem mtime of the source file, or
-                ``None`` when it couldn't be read.
-            extraction: Extraction provenance (``"text"``, ``"ocr"``, or
-                ``"ocr_fallback"``).
-            heading_path: Markdown heading breadcrumb, or ``None`` for
-                strategies without structure.
-
-        Returns:
-            The fully-populated record.
+        ``contextualized_content`` composition rule: with a ``context``
+        blurb it is ``context + "\n\n" + content``; without one
+        (``CONTEXTUALIZE`` off) it is ``content`` unchanged.
         """
         contextualized = f"{context}\n\n{content}" if context else content
         return cls(
@@ -200,7 +162,7 @@ class ChunkRecord(BaseModel):
 
 
 class RetrievalTrace(BaseModel):
-    """Why one retrieved chunk ranked where it did (spec_v2 §9.2).
+    """Why one retrieved chunk ranked where it did.
 
     Query-time only — computed per answer by the retrievers, never persisted
     on the immutable chunk rows. Ranks are 1-based (display-ready); an arm's
@@ -213,7 +175,7 @@ class RetrievalTrace(BaseModel):
         semantic_score: Cosine similarity in the semantic arm.
         bm25_rank: Rank in the BM25 (Elasticsearch) arm.
         bm25_score: BM25 relevance in that arm.
-        fused_score: Weighted reciprocal-rank fusion score (spec §11.4).
+        fused_score: Weighted reciprocal-rank fusion score.
         fused_rank: Rank after fusion.
         rerank_score: Cross-encoder relevance (``None`` when reranking is
             off the path).
@@ -236,8 +198,7 @@ class RetrievalTrace(BaseModel):
 class RetrievedChunk(BaseModel):
     """A chunk returned by a store search, with its relevance score.
 
-    Field set mirrors the spec §11.2 ``SELECT`` list; ``metadata`` holds the
-    full ``ChunkRecord`` dump persisted at ingest time.
+    ``metadata`` holds the full ``ChunkRecord`` dump persisted at ingest time.
 
     Attributes:
         chunk_id: The chunk's primary key.
@@ -249,9 +210,8 @@ class RetrievedChunk(BaseModel):
         metadata: Full persisted metadata record.
         score: Similarity score — cosine similarity ``1 - distance`` for the
             vector store (higher is better).
-        trace: Rank provenance attached by the retrievers (spec_v2 §9.2);
-            ``None`` on raw store results, so pre-trace callers are
-            unaffected.
+        trace: Rank provenance attached by the retrievers; ``None`` on raw
+            store results.
     """
 
     chunk_id: str
@@ -265,11 +225,11 @@ class RetrievedChunk(BaseModel):
 
 
 class GraphSourceSnapshot(BaseModel):
-    """One cited transcript day of a graph-targeted turn (spec_graphrag §4.2).
+    """One cited transcript day of a graph-targeted turn.
 
     The graph twin of ``RetrievedChunk`` *for persistence only*: a graph
-    answer's evidence is document-grain (ADR-017's priced regret — the
-    engines cannot honestly attribute a single message), so what gets
+    answer's evidence is document-grain (the engines cannot honestly
+    attribute a single message), so what gets
     snapshotted into ``message_sources`` is the transcript day the answer
     cited, keyed by its ``doc_key``.
 
@@ -298,7 +258,7 @@ class GraphSourceSnapshot(BaseModel):
 
 
 class DocumentInfo(BaseModel):
-    """One ingested document, as listed by ``GET /api/documents`` (spec_v2 §4.2).
+    """One ingested document, as listed by ``GET /api/documents``.
 
     A ``documents``-table row joined with its chunks' extraction mix — the
     corpus-management view (file, type, chunk count, ingested-at, how much

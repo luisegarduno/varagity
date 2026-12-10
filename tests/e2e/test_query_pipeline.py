@@ -4,7 +4,7 @@ The pipelines run through the Prefect flows
 (``varagity.pipeline``) under ``prefect_test_harness`` — every stage below
 is a tracked task run against an ephemeral API, exactly the production
 composition. Real pgvector Postgres **and** Elasticsearch via
-testcontainers (spec §15.1 "e2e" row: real stores); deterministic fake
+testcontainers; deterministic fake
 embeddings (hashed bag-of-words, so lexically similar texts land near each
 other) and a scripted fake LLM stand in for the GPU services. PDF parsing
 runs for real (Docling + OCR on CPU — the corpus includes the fixture
@@ -133,7 +133,7 @@ def pinned_settings(settings_env: Callable[..., None]) -> None:
     """Pin every pipeline setting so the machine's .env cannot leak in.
 
     ``CONTEXTUALIZE`` is off here: the walking-skeleton tests exercise the
-    vanilla-RAG baseline (plan decision #2); the contextual variant flips it.
+    vanilla-RAG baseline; the contextual variant flips it.
     """
     settings_env(
         ALLOWED_EXTENSIONS=".pdf,.txt,.md",
@@ -152,7 +152,7 @@ def pinned_settings(settings_env: Callable[..., None]) -> None:
 def test_walking_skeleton_ingest_to_grounded_answer(
     pinned_settings: None, pg_conninfo: str, bm25_store: ElasticsearchBM25, es_url: str
 ) -> None:
-    """★ The walking-skeleton milestone, automated: fixtures → both stores → Q&A state."""
+    """The walking skeleton, automated: fixtures → both stores → Q&A state."""
     embeddings = FakeEmbeddings()
     llm = ScriptedLLM(f"<think>scanning the context…</think>{SCRIPTED_ANSWER}")
 
@@ -169,8 +169,7 @@ def test_walking_skeleton_ingest_to_grounded_answer(
         assert summary.failed == 0
         assert summary.chunks > 0
 
-        # Dual-write parity: both stores hold exactly this run's chunks
-        # (the live-stack success criterion, in-container).
+        # Dual-write parity: both stores hold exactly this run's chunks.
         with Elasticsearch(es_url) as raw:
             assert int(raw.count(index=BM25_INDEX)["count"]) == summary.chunks
 
@@ -187,14 +186,14 @@ def test_walking_skeleton_ingest_to_grounded_answer(
     )
     assert "kelp corridor" in state["retrieved"][0].content
 
-    # The answer prompt contains the planted evidence (spec §10.2 grounding).
+    # The answer prompt contains the planted evidence.
     assert len(llm.prompts) == 1
     prompt = llm.prompts[0]
     assert "using ONLY the CONTEXT" in prompt
     assert PLANTED_FACT in prompt
     assert f"QUESTION: {QUESTION}" in prompt
 
-    # The §10.1 state threads through, answer think-stripped.
+    # The query state threads through, answer think-stripped.
     assert state["query"] == QUESTION
     assert state["retrieved"] and state["formatted_context"] == format_context(state["retrieved"])
     assert state["formatted_context"] in prompt
@@ -204,7 +203,7 @@ def test_walking_skeleton_ingest_to_grounded_answer(
 class ContextualizingLLM:
     """Fake LLM for ingest-time contextualization.
 
-    Extracts the chunk from the spec §11.1 prompt and returns a blurb built
+    Extracts the chunk from the contextualizer prompt and returns a blurb built
     from it, wrapped in a ``<think>`` stage to prove stripping end-to-end.
     """
 
@@ -236,10 +235,10 @@ def test_contextualized_ingest_stores_blurbs_and_still_answers(
 ) -> None:
     """Contextualized-ingest e2e variant: CONTEXTUALIZE on with a fake LLM.
 
-    Asserts the plan's psql criteria in-container — every chunk's ``context``
-    is non-null and ``contextualized_content`` starts with the blurb — and
-    that the *same* contextualized text is what BM25 indexed (the spec §19.1
-    "used for embedding **and** BM25" DoD row).
+    Asserts in-container that every chunk's ``context`` is non-null and
+    ``contextualized_content`` starts with the blurb, and that the *same*
+    contextualized text is what BM25 indexed: it is used for embedding
+    **and** BM25.
     """
     settings_env(CONTEXTUALIZE="true")
     embeddings = FakeEmbeddings()
@@ -259,7 +258,7 @@ def test_contextualized_ingest_stores_blurbs_and_still_answers(
         )
         assert summary.ingested == 6
         assert summary.chunks > 0
-        assert len(context_llm.prompts) == summary.chunks  # one LLM call per chunk
+        assert len(context_llm.prompts) == summary.chunks
 
         # The blurb-prefixed text is what the BM25 index searches.
         blurb_hits = bm25_store.search("coastal infrastructure notes", k=summary.chunks, verbose=0)
@@ -279,7 +278,7 @@ def test_contextualized_ingest_stores_blurbs_and_still_answers(
         for context, contextualized, content in chunk_rows:
             assert context.startswith("From the coastal infrastructure notes")
             assert "<think>" not in context
-            assert contextualized == f"{context}\n\n{content}"  # spec §9.4 composition
+            assert contextualized == f"{context}\n\n{content}"
 
         # The Q&A path still grounds and answers over contextualized chunks.
         retriever = SemanticRetriever(store=store, embeddings=embeddings)
@@ -331,7 +330,7 @@ def test_second_run_is_idempotent_and_still_answers(
 def test_rare_keyword_retrieved_via_bm25_and_hybrid(
     pinned_settings: None, pg_conninfo: str, bm25_store: ElasticsearchBM25
 ) -> None:
-    """★ An exact rare term reaches the top via BM25.
+    """An exact rare term reaches the top via BM25.
 
     "Pelican-9" appears in exactly one fixture chunk; the keyword arm must
     surface it through both the ``bm25`` and ``hybrid`` retrievers, with the
@@ -365,7 +364,7 @@ def test_rare_keyword_retrieved_via_bm25_and_hybrid(
 def test_pdf_facts_are_retrievable_and_answerable(
     pinned_settings: None, pg_conninfo: str, bm25_store: ElasticsearchBM25
 ) -> None:
-    """★ PDF-only facts reach grounded answers.
+    """PDF-only facts reach grounded answers.
 
     A digital-PDF-only fact and a scanned-PDF-only fact both flow through
     ingest → hybrid retrieval → grounded answer, with ``extraction``
@@ -423,7 +422,7 @@ def test_office_web_facts_are_retrievable_and_answerable(
     pg_conninfo: str,
     bm25_store: ElasticsearchBM25,
 ) -> None:
-    """★ Office/web-only facts reach grounded answers.
+    """Office/web-only facts reach grounded answers.
 
     With the widened whitelist, a fact answerable **only** from each new
     format (``.docx``/``.pptx``/``.xlsx``/``.html``) flows through ingest →
@@ -459,7 +458,7 @@ def test_office_web_facts_are_retrievable_and_answerable(
                 "3.4 megawatts",
                 "petrel_turbine_briefing.pptx",
                 "pptx",
-                1,  # slide → page (the plan's non-null .pptx criterion)
+                1,  # slide → page: a .pptx chunk's page is never null
             ),
             (
                 "How many mooring bollards are stored at the East Quay?",
@@ -497,7 +496,7 @@ def test_every_chunking_strategy_answers_a_planted_fact(
     bm25_store: ElasticsearchBM25,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """★ Every registered chunking strategy answers end-to-end.
+    """Every registered chunking strategy answers end-to-end.
 
     A corpus ingested under each new chunking strategy flows through ingest →
     hybrid retrieval → grounded answer on the planted kelp-corridor fact, with
@@ -523,7 +522,7 @@ def test_every_chunking_strategy_answers_a_planted_fact(
                 store=store,
                 bm25=bm25_store,
                 embeddings=embeddings,
-                reingest=True,  # boundaries change but content hashes don't (the v1 gotcha)
+                reingest=True,  # boundaries change but content hashes don't
                 verbose=0,
             )
             assert summary.discovered == 3, strategy  # aurora.md, glossary.md, tidal_grid.txt
@@ -592,7 +591,7 @@ def test_pronoun_follow_up_discriminates_condense_from_simple(
     pg_conninfo: str,
     bm25_store: ElasticsearchBM25,
 ) -> None:
-    """★ The chat remembers (spec_v3 §4).
+    """The chat remembers.
 
     Turn 2 is a pronoun follow-up whose words alone name nothing: under
     ``simple`` it retrieves the wrong chunks, under ``condense_context``

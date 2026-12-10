@@ -1,4 +1,4 @@
--- Varagity database schema (spec §8.2).
+-- Varagity database schema.
 --
 -- Mounted into the postgres container at /docker-entrypoint-initdb.d/, so it
 -- runs ONLY on first boot (empty data directory). To re-run after a change:
