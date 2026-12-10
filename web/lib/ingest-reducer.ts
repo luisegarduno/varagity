@@ -1,10 +1,10 @@
 /**
  * Fold the ingest-status SSE events into one renderable view.
  *
- * The stream replays a run from its first frame (spec_v2 §4.2), so the
- * reducer rebuilds identical state whether the client watched live,
- * connected mid-run, or connected after completion — the progress panel
- * has no other state source.
+ * The stream replays a run from its first frame, so the reducer rebuilds
+ * identical state whether the client watched live, connected mid-run, or
+ * connected after completion — the progress panel has no other state
+ * source.
  */
 import type { IngestEvent, IngestRun } from "@/lib/api";
 

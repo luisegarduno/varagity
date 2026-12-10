@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The shared upload machinery (spec_v3 §5.3) behind both upload surfaces:
+ * The shared upload machinery behind both upload surfaces:
  *
  * - `useUpload` — the corpus dropzone's validate → upload → report flow.
  *   Per-file outcome rows, no ingest. Dropped folders are walked
@@ -14,9 +14,9 @@
  *   `409 ingest_already_running`: files are already safely on disk at that
  *   point (upload and ingest are decoupled server-side), so the attach
  *   holds and re-issues when the in-flight run's stream reaches terminal.
- *   `409 corpus_busy` is the same wait behind a backup export or restore
- *   (ADR-019): the attach follows the *backup* stream to its terminal frame,
- *   once per refusal, then re-issues — never a tight retry loop.
+ *   `409 corpus_busy` is the same wait behind a backup export or restore:
+ *   the attach follows the *backup* stream to its terminal frame, once per
+ *   refusal, then re-issues — never a tight retry loop.
  *
  * The driver (`createAttachController`) takes its effects injected so the
  * state machine is unit-testable without a DOM or a network.
@@ -70,8 +70,8 @@ export const REJECTION_LABELS: Record<string, string> = {
   invalid_filename: "invalid file name",
   invalid_path: "invalid path",
   path_too_deep: "folder nesting too deep",
-  // The corpus root's varagity-exports/ folder holds backups (ADR-019) —
-  // no upload may land there, nor take its name.
+  // The corpus root's varagity-exports/ folder holds backups — no upload
+  // may land there, nor take its name.
   reserved_path: "reserved for backups (varagity-exports)",
   // The graph corpus decides format by sniffing the stored bytes (a copied
   // chat.db is routinely renamed), so this is its own rejection reason.
@@ -129,8 +129,8 @@ function folderSummary(stored: number, skipped: SkipCounts): string {
  *
  * Folders report differently from files, not incidentally: a picked folder
  * ignores `accept` and arrives with `.DS_Store`, `.git/` and every image in
- * it, so it's filtered and summarized (spec_v3 §5.3) rather than turned
- * into one rejection row per file.
+ * it, so it's filtered and summarized rather than turned into one
+ * rejection row per file.
  */
 export function useUpload(
   config: ConfigResponse | null,
@@ -232,8 +232,6 @@ export function useUpload(
     },
   };
 }
-
-// ── The composer attach flow ────────────────────────────────────────────
 
 export type AttachPhase =
   | "idle"

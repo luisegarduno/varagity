@@ -1,4 +1,4 @@
-"""Background backup runs with a replayable live event feed (ADR-019).
+"""Background backup runs with a replayable live event feed.
 
 ``POST /api/backups/{corpus}/export`` must answer at once while the bundle
 is written, and ``GET /api/backups/{corpus}/status`` must stream where the
@@ -6,20 +6,16 @@ run is — the same contract ingest and the graph build already keep, so the
 ``/corpus`` panels fold all three with the same kind of pure reducer:
 
 * **One writer per corpus.** ``BackupRunner.start`` claims the corpus's
-  ``varagity.api.corpus_gate.CorpusGate`` and holds it for the whole
-  run; a second export or restore — or an ingest, which claims the same
-  gate — is refused with ``varagity.api.corpus_gate.CorpusBusy``, the
-  route's ``409 corpus_busy``. There is no separate single-flight flag: the
-  gate *is* the one-run-at-a-time rule.
+  ``CorpusGate`` and holds it for the whole run; a second export or
+  restore — or an ingest, which claims the same gate — is refused with
+  ``CorpusBusy``, the route's ``409 corpus_busy``. There is no separate
+  single-flight flag: the gate *is* the one-run-at-a-time rule.
 * **A tracked flow.** The run executes the ``rag-export``, ``rag-restore``,
   ``graph-export`` or ``graph-restore`` Prefect flow on a daemon thread,
   in-process, exactly as the CLI and the ingest runner run theirs; stage
   progress rides an ``on_progress`` callback and the ``varagity.backup`` log
   records are relayed as ``log`` events. Each corpus has its own runner (and
   gate), so a graph export and a RAG restore run side by side.
-* **Replay + live fan-out.** Events accumulate per run; a subscriber gets
-  the full backlog first, then live events until the terminal ``status``
-  frame — connecting mid-run or after completion renders the same picture.
 * **Each run relays its own lines.** Both corpora's runs log to the one
   ``varagity.backup`` namespace and can run side by side, so a run's relay
   forwards only the records its own worker logs (a context variable marks
@@ -29,12 +25,6 @@ run is — the same contract ingest and the graph build already keep, so the
   it loads it; when that finds the bundle unsound or damaged, the run
   records it in ``DamagedBundles``, so the list shows it as such and
   the next restore of it is refused up front.
-
-The terminal transition is one critical section: the run turns terminal,
-its last frame joins the backlog, live subscribers are detached, and the
-gate is released together — so a subscriber can never see a finished run
-without its final frame, and a client reacting to that frame can always
-start the next run.
 """
 
 import asyncio
@@ -88,8 +78,8 @@ EVENT_STATUS = "status"
 EVENT_PROGRESS = "progress"
 EVENT_LOG = "log"
 
-# The logger namespace whose records are relayed into the event feed — the
-# backup package's own lines (what was exported, a swept partial, drift).
+# The backup package's own lines (what was exported, a swept partial, drift)
+# all log under it.
 _RELAY_LOGGER = "varagity.backup"
 
 # The backup run the current worker is doing: what a relay matches records
@@ -136,9 +126,6 @@ def current_ingest_settings() -> dict[str, str]:
     as ``app_settings`` stores an override — so a restore compares like with
     like. Read here, in the API layer, so the backup package never imports
     it.
-
-    Returns:
-        Setting name → env-string value, sorted by name.
     """
     settings = get_settings()
     return {name: to_env_value(getattr(settings, name)) for name in sorted(REINGEST_AFFECTING)}
@@ -166,14 +153,7 @@ class DamagedBundles:
         self._reasons: dict[tuple[str, str, int, int], str] = {}
 
     def remember(self, corpus: str, name: str, path: Path, reason: str) -> None:
-        """Remember that a restore refused this bundle.
-
-        Args:
-            corpus: The bundle's corpus.
-            name: Its file name in the exports folder.
-            path: The file (stat'ed for its size and mtime).
-            reason: What the restore found.
-        """
+        """Remember that a restore refused this bundle, and what it found."""
         try:
             info = path.stat()
         except OSError:
@@ -182,31 +162,12 @@ class DamagedBundles:
             self._reasons[(corpus, name, info.st_size, info.st_mtime_ns)] = reason
 
     def reason(self, corpus: str, listing: BundleListing) -> str | None:
-        """Report why a listed bundle was refused, if it was.
-
-        Args:
-            corpus: The listing's corpus.
-            listing: The bundle as the folder lists it now.
-
-        Returns:
-            The remembered reason, or ``None`` when this exact file (name,
-            size, mtime) was never refused.
-        """
+        """Report why a listed bundle was refused, ``None`` if this exact file never was."""
         with self._lock:
             return self._reasons.get((corpus, listing.name, listing.size_bytes, listing.mtime_ns))
 
     def reason_for(self, corpus: str, name: str, path: Path) -> str | None:
-        """Report why a bundle file was refused, if it was (the restore route's check).
-
-        Args:
-            corpus: The bundle's corpus.
-            name: Its file name in the exports folder.
-            path: The file (stat'ed for its size and mtime).
-
-        Returns:
-            The remembered reason, or ``None`` when this exact file was never
-            refused (or can't be stat'ed).
-        """
+        """Report why a bundle file was refused, if it was (the restore route's check)."""
         try:
             info = path.stat()
         except OSError:
@@ -221,9 +182,7 @@ _damaged_bundles = DamagedBundles()
 def get_damaged_bundles() -> DamagedBundles:
     """Provide the process's refused-bundle memory (FastAPI dependency, override seam).
 
-    Returns:
-        The one ``DamagedBundles`` for the life of the process — the
-        runners record into it, the backup routes read it.
+    The runners record into it; the backup routes read it.
     """
     return _damaged_bundles
 
@@ -237,9 +196,6 @@ class _LevelPin:
     INFO lines then stop reaching its feed whenever ``LOG_LEVEL`` is above
     INFO — and leave INFO pinned once the last one ends. Here the first pin
     saves the level and the last unpin restores it.
-
-    Args:
-        name: The logger to pin.
     """
 
     def __init__(self, name: str) -> None:
@@ -269,23 +225,15 @@ _relay_level = _LevelPin(_RELAY_LOGGER)
 
 @dataclasses.dataclass
 class _RunState:
-    """Mutable state of one backup run (guarded by the runner's lock).
+    """Mutable state of one backup run, guarded by the runner's lock.
 
     Attributes:
-        run_id: The run handle.
-        corpus: The corpus being backed up.
-        operation: What the run does.
         ingest_settings: The reingest-affecting settings captured at start
             (what a RAG export's bundle records); ``None`` for the graph,
             which has none.
-        state: ``running`` | ``completed`` | ``failed``.
-        started_at: Start timestamp.
-        finished_at: Terminal timestamp (``None`` while running).
         bundle: An export's published bundle (``completed`` only), or the
             bundle a restore restores (from the start).
         saved_to: An export's checkout-relative path (``completed`` only).
-        error: The run-level failure (``failed`` only).
-        summary: The final counters (``completed`` only).
     """
 
     run_id: str
@@ -301,11 +249,6 @@ class _RunState:
     summary: BackupSummaryOut | None = None
 
     def to_out(self) -> BackupRunOut:
-        """Render the wire form of this run.
-
-        Returns:
-            The ``varagity.api.schemas.BackupRunOut`` snapshot.
-        """
         return BackupRunOut(
             run_id=self.run_id,
             corpus=self.corpus,
@@ -323,11 +266,8 @@ class _RunState:
 class _RelayHandler(logging.Handler):
     """Forward one run's ``varagity.backup`` log records into its event feed.
 
-    Args:
-        emit: The runner's emit function.
-        run_id: The run whose records to relay — a record logged while
-            ``_CURRENT_RUN`` names another run (the other corpus's,
-            running beside it) or none is not this run's line.
+    A record logged while ``_CURRENT_RUN`` names another run (the other
+    corpus's, running beside it) or none is not this run's line.
     """
 
     def __init__(self, emit: Callable[[str, BaseModel], None], run_id: str) -> None:
@@ -336,12 +276,7 @@ class _RelayHandler(logging.Handler):
         self._run_id = run_id
 
     def emit(self, record: logging.LogRecord) -> None:
-        """Relay one record as a ``log`` event, if this run logged it.
-
-        Args:
-            record: The log record (its formatted message only — tracebacks
-                stay in the server log).
-        """
+        """Relay this run's record as a ``log`` event; tracebacks stay in the server log."""
         if _CURRENT_RUN.get() != self._run_id:
             return
         try:
@@ -356,12 +291,7 @@ def _deliver(
     subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[Feed | None]]],
     item: Feed | None,
 ) -> None:
-    """Hand one feed item to every live subscriber's loop (any thread).
-
-    Args:
-        subscribers: ``(loop, queue)`` pairs.
-        item: The item, or ``None`` (the end-of-stream sentinel).
-    """
+    """Hand one feed item, or the ``None`` end-of-stream sentinel, to every subscriber."""
     for loop, queue in subscribers:
         # RuntimeError: that subscriber's loop already closed — it is gone.
         with contextlib.suppress(RuntimeError):
@@ -369,11 +299,7 @@ def _deliver(
 
 
 class BackupRunner:
-    """Owner of one corpus's (single) background backup run and its event feed.
-
-    Attributes:
-        corpus: The corpus this runner backs up.
-    """
+    """Owner of one corpus's (single) background backup run and its event feed."""
 
     def __init__(
         self,
@@ -385,25 +311,16 @@ class BackupRunner:
         ingest_settings: Callable[[], dict[str, str]] | None = None,
         damaged: DamagedBundles | None = None,
     ) -> None:
-        """Wire the runner's collaborators (all injectable for tests).
+        """Wire the runner's collaborators, each defaulting to the corpus's real one.
+
+        All are injectable so tests run without stores, an engine or Prefect.
 
         Args:
             corpus: The corpus to back up.
-            gate: The corpus's write gate; the process-wide one when omitted.
-            export_flow: The export callable — ``rag_export_flow``-compatible
-                for ``rag``, ``graph_export_flow``-compatible for ``graph``;
-                the corpus's own when omitted (injectable so tests run
-                without stores, an engine, or Prefect).
-            restore_flow: The restore callable — ``rag_restore_flow``-
-                compatible for ``rag``, ``graph_restore_flow``-compatible for
-                ``graph``; the corpus's own when omitted.
             ingest_settings: Provider of the reingest-affecting settings —
                 what a RAG export's bundle records and what a RAG restore's
-                stale flag is judged against; ``current_ingest_settings``
-                by default (never called for the graph, which has none).
-            damaged: Where a restore records a bundle it refused for its
-                contents; the process-wide memory the backup routes read
-                when omitted.
+                stale flag is judged against; never called for the graph,
+                which has none.
 
         Raises:
             KeyError: If no export or restore flow exists for ``corpus`` and
@@ -422,19 +339,13 @@ class BackupRunner:
         self._events: list[Feed] = []
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[Feed | None]]] = []
 
-    # ── run control ────────────────────────────────────────────────────
-
     def start(self, operation: BackupOperation, bundle: str | None = None) -> BackupRunOut:
         """Start a background backup run.
 
         Args:
-            operation: What to run (``export`` | ``restore``).
             bundle: The bundle a restore restores — a file name in the
                 corpus's exports folder (the route has already resolved and
                 verified it). Not taken by an export.
-
-        Returns:
-            The new run's handle/state snapshot (state ``running``).
 
         Raises:
             CorpusBusy: If any operation already holds the corpus — a second
@@ -473,21 +384,13 @@ class BackupRunner:
         return started
 
     def snapshot(self) -> BackupRunOut | None:
-        """Report the current (or last) run without subscribing.
-
-        Returns:
-            The run snapshot, or ``None`` when nothing ever ran.
-        """
+        """Report the current or last run, ``None`` when nothing ever ran."""
         with self._lock:
             return self._run.to_out() if self._run is not None else None
 
     @property
     def running(self) -> bool:
-        """Whether a run is in flight.
-
-        Returns:
-            ``True`` between a start and its terminal frame.
-        """
+        """Whether a run is in flight, between a start and its terminal frame."""
         with self._lock:
             return self._run is not None and self._run.state == "running"
 
@@ -502,18 +405,8 @@ class BackupRunner:
         """
         self._gate.ensure_free()
 
-    # ── the event feed ─────────────────────────────────────────────────
-
     async def subscribe(self) -> AsyncIterator[Feed]:
-        """Stream this runner's events: full backlog first, then live.
-
-        The stream ends after the terminal ``status`` frame (or immediately
-        after an idle/terminal snapshot when nothing is running), so a
-        client connecting at any point renders the same picture.
-
-        Yields:
-            ``(event_name, payload)`` feed items in emission order.
-        """
+        """Yield the run's backlog, then its live events until the terminal frame."""
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Feed | None] = asyncio.Queue()
         with self._lock:
@@ -522,7 +415,6 @@ class BackupRunner:
             if live:
                 self._subscribers.append((loop, queue))
         if not backlog:
-            # Nothing ever ran for this corpus in this API process: say so.
             yield (EVENT_STATUS, BackupStatusEvent(run=None))
             return
         try:
@@ -537,12 +429,7 @@ class BackupRunner:
                 self._subscribers = [entry for entry in self._subscribers if entry[1] is not queue]
 
     def _emit(self, event: str, payload: BaseModel) -> None:
-        """Append one event and fan it out to live subscribers (any thread).
-
-        Args:
-            event: The SSE event name.
-            payload: Its typed payload.
-        """
+        """Append one event and fan it out to live subscribers (any thread)."""
         item: Feed = (event, payload)
         with self._lock:
             self._events.append(item)
@@ -552,22 +439,13 @@ class BackupRunner:
     def _report_progress(self, stage: BackupStage, current: int | None, total: int | None) -> None:
         """Turn the flow's progress callback into ``progress`` frames.
 
-        Args:
-            stage: The export or restore stage.
-            current: Rows (a graph export's ``pack``: bytes) done so far in a
-                counted stage.
-            total: The stage's row (byte) count.
+        ``current`` and ``total`` count rows, or bytes in a graph export's
+        ``pack`` stage.
         """
         self._emit(EVENT_PROGRESS, BackupProgressEvent(stage=stage, current=current, total=total))
 
-    # ── the worker thread ──────────────────────────────────────────────
-
     def _execute(self, run: _RunState) -> None:
-        """Run the export or restore flow; publish the terminal state.
-
-        Args:
-            run: The run this thread owns.
-        """
+        """Run the export or restore flow, then publish the terminal state."""
         relay = _RelayHandler(self._emit, run.run_id)
         backup_logger = logging.getLogger(_RELAY_LOGGER)
         # This worker's records are this run's (the relay matches on it).
@@ -601,10 +479,6 @@ class BackupRunner:
         and the route refuses it before loading it again. Nothing was
         restored: the RAG transaction rolled back, the graph's staged copy
         was never swapped in.
-
-        Args:
-            run: The failed restore run.
-            error: What the restore found wrong with the bundle.
         """
         assert run.bundle is not None  # start() requires one for a restore
         self._damaged.remember(
@@ -619,12 +493,6 @@ class BackupRunner:
         imports it. A graph export needs nothing from this layer: its flow
         reads the graph-stale flag and finds the process's graph service
         itself.
-
-        Args:
-            run: The export run this thread owns.
-
-        Returns:
-            The flow's published bundle and its timing.
         """
         dest = exports_dir(self.corpus)
         if self.corpus == "rag":
@@ -641,12 +509,6 @@ class BackupRunner:
         not a snapshot: its stale flag is judged against the settings current
         when it is written. A graph restore gets the run's id instead, which
         names the folders it parks beside the workdir while it swaps.
-
-        Args:
-            run: The restore run this thread owns.
-
-        Returns:
-            What the flow restored, with the stale flag it left.
         """
         assert run.bundle is not None  # start() requires one for a restore
         bundle = exports_dir(self.corpus) / run.bundle
@@ -665,13 +527,9 @@ class BackupRunner:
     ) -> None:
         """Make the run terminal, publish its last frame, and free the corpus.
 
-        One critical section (see the module docstring): terminal state,
-        terminal frame, subscriber detach, and gate release land together.
-
-        Args:
-            run: The run ending.
-            result: The flow's outcome, when it completed.
-            error: The failure, when it did not.
+        Terminal state, terminal frame, subscriber detach and gate release
+        land in one critical section, so a subscriber can never see a
+        finished run without its final frame.
         """
         with self._lock:
             run.finished_at = datetime.now(UTC)
@@ -714,12 +572,10 @@ _default_runners_lock = threading.Lock()
 def get_backup_runners() -> dict[str, BackupRunner]:
     """Provide the process-wide backup runners, keyed by corpus (dependency, override seam).
 
-    Returns:
-        The lazily created runners, one per corpus (``rag``, ``graph``) —
-        each on its corpus's process-wide gate, so a backup and that
-        corpus's ingest or build always exclude each other. Constructing one
-        resolves nothing: the graph's flow finds the graph service only when
-        an export runs.
+    Each sits on its corpus's process-wide gate, so a backup and that
+    corpus's ingest or build always exclude each other. Constructing one
+    resolves nothing: the graph's flow finds the graph service only when an
+    export runs.
     """
     global _default_runners
     with _default_runners_lock:

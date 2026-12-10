@@ -1,4 +1,4 @@
-"""SSE event framing and the flow→stream bridge (spec_v2 §4.3).
+"""SSE event framing and the flow→stream bridge.
 
 Two concerns live here:
 
@@ -8,11 +8,11 @@ Two concerns live here:
   ``varagity.api.schemas`` payload, so routes can't emit a misnamed or
   mistyped frame.
 * **The bridge** — the query pipeline is synchronous and runs in a worker
-  thread (spec_v2 §4.1: async at the edge, sync flows underneath), while
-  the SSE response is an async generator on the event loop.
-  ``EventBridge`` carries frames from the flow's callbacks to the
-  generator (thread-safe, order-preserving) and carries the client's
-  disconnect back to the flow as an abort flag polled between tokens.
+  thread (async at the edge, sync flows underneath), while the SSE response
+  is an async generator on the event loop. ``EventBridge`` carries frames
+  from the flow's callbacks to the generator (thread-safe, order-preserving)
+  and carries the client's disconnect back to the flow as an abort flag
+  polled between tokens.
 """
 
 import asyncio
@@ -42,66 +42,28 @@ EVENT_ERROR = "error"
 
 
 def retrieval_event(payload: RetrievalEvent) -> ServerSentEvent:
-    """Frame the provenance payload as the ``retrieval`` event.
-
-    Args:
-        payload: The retrieved chunks and method metadata.
-
-    Returns:
-        The framed event.
-    """
+    """Frame the provenance payload as the ``retrieval`` event."""
     return ServerSentEvent(event=EVENT_RETRIEVAL, data=payload)
 
 
 def delta_event(kind: str, text: str) -> ServerSentEvent:
-    """Frame one classified text fragment as ``reasoning`` or ``token``.
-
-    Args:
-        kind: The splitter's classification — ``"reasoning"`` maps to the
-            ``reasoning`` event, ``"answer"`` to ``token``.
-        text: The fragment.
-
-    Returns:
-        The framed event.
-    """
+    """Frame one splitter fragment: ``"reasoning"`` as ``reasoning``, ``"answer"`` as ``token``."""
     event = EVENT_REASONING if kind == "reasoning" else EVENT_TOKEN
     return ServerSentEvent(event=event, data=DeltaEvent(delta=text))
 
 
 def stats_event(payload: StatsEvent) -> ServerSentEvent:
-    """Frame one live-throughput reading as the ``stats`` event.
-
-    Args:
-        payload: The decode throughput so far and its token count.
-
-    Returns:
-        The framed event.
-    """
+    """Frame one live-throughput reading as the ``stats`` event."""
     return ServerSentEvent(event=EVENT_STATS, data=payload)
 
 
 def done_event(payload: DoneEvent) -> ServerSentEvent:
-    """Frame the terminal ``done`` event.
-
-    Args:
-        payload: Message/conversation ids, the full answer, and usage.
-
-    Returns:
-        The framed event.
-    """
+    """Frame the terminal ``done`` event."""
     return ServerSentEvent(event=EVENT_DONE, data=payload)
 
 
 def error_event(code: str, message: str) -> ServerSentEvent:
-    """Frame an in-band ``error`` event (mid-stream failure).
-
-    Args:
-        code: Stable, machine-readable code.
-        message: Human-readable detail.
-
-    Returns:
-        The framed event.
-    """
+    """Frame an in-band ``error`` event (mid-stream failure)."""
     return ServerSentEvent(event=EVENT_ERROR, data=ErrorEvent(code=code, message=message))
 
 
@@ -111,8 +73,8 @@ class EventBridge:
     Built on the running event loop; the flow's callbacks call ``emit``
     from their thread (marshalled with ``call_soon_threadsafe``), the async
     generator drains ``events``, and the stream side signals the flow to
-    stop with ``abort`` (polled via ``should_abort`` between
-    tokens — how a closed tab frees the GPU, spec_v2 §4.3 cancellation).
+    stop with ``abort`` (polled via ``should_abort`` between tokens — how a
+    closed tab frees the GPU).
 
     Must be constructed on the event loop thread.
     """
@@ -124,20 +86,11 @@ class EventBridge:
         self._abort = threading.Event()
 
     def emit(self, event: str, payload: BaseModel) -> None:
-        """Enqueue one frame from any thread.
-
-        Args:
-            event: The SSE event name.
-            payload: The event's typed payload.
-        """
+        """Enqueue one frame from any thread."""
         self._send(ServerSentEvent(event=event, data=payload))
 
     def emit_frame(self, frame: ServerSentEvent) -> None:
-        """Enqueue an already-framed event from any thread.
-
-        Args:
-            frame: The framed event.
-        """
+        """Enqueue an already-framed event from any thread."""
         self._send(frame)
 
     def close(self) -> None:
@@ -149,28 +102,16 @@ class EventBridge:
         self._abort.set()
 
     def should_abort(self) -> bool:
-        """Whether ``abort`` was called (the flow's poll seam).
-
-        Returns:
-            ``True`` once the stream side requested a stop.
-        """
+        """Whether ``abort`` was called (the flow's poll seam)."""
         return self._abort.is_set()
 
     async def events(self) -> AsyncIterator[ServerSentEvent]:
-        """Drain frames in emission order until ``close``.
-
-        Yields:
-            Each enqueued frame.
-        """
+        """Drain frames in emission order until ``close``."""
         while (frame := await self._queue.get()) is not None:
             yield frame
 
     def _send(self, item: ServerSentEvent | None) -> None:
-        """Marshal one queue item onto the loop, tolerating shutdown races.
-
-        Args:
-            item: The frame, or ``None`` as the end-of-stream sentinel.
-        """
+        """Marshal one frame, or the ``None`` sentinel, onto the loop; tolerate shutdown races."""
         try:
             self._loop.call_soon_threadsafe(self._queue.put_nowait, item)
         except RuntimeError:  # loop already closed (shutdown) — nothing to deliver to

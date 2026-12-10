@@ -1,4 +1,4 @@
-"""Unit tests for the per-corpus write gate (ADR-019)."""
+"""Unit tests for the per-corpus write gate."""
 
 import threading
 
@@ -27,7 +27,7 @@ class TestCorpusGate:
             gate.claim("export")  # the same kind is refused too
         assert caught.value.holder == "export"
         assert caught.value.corpus == "rag"
-        assert gate.holder == "export"  # the refusal changed nothing
+        assert gate.holder == "export"
 
     @pytest.mark.parametrize(
         ("holder", "phrase"),
@@ -46,7 +46,7 @@ class TestCorpusGate:
 
     def test_ensure_free_refuses_without_claiming(self) -> None:
         gate = CorpusGate("rag")
-        gate.ensure_free()  # free: no error, and still free
+        gate.ensure_free()
         assert gate.holder is None
         gate.claim("restore")
         with pytest.raises(CorpusBusy, match="a restore is running") as caught:
@@ -89,12 +89,12 @@ class TestCorpusGate:
 class TestEnsureNotHeldBy:
     def test_refuses_only_the_named_holders_without_claiming(self) -> None:
         gate = CorpusGate("rag")
-        gate.ensure_not_held_by(("export", "restore"))  # free: nothing to refuse
+        gate.ensure_not_held_by(("export", "restore"))
         gate.claim("restore")
         with pytest.raises(CorpusBusy, match="a restore is running") as caught:
             gate.ensure_not_held_by(("export", "restore"))
         assert caught.value.holder == "restore"
-        assert gate.holder == "restore"  # untouched by the refusal
+        assert gate.holder == "restore"
 
     def test_another_holder_passes(self) -> None:
         gate = CorpusGate("rag")
@@ -108,4 +108,4 @@ def test_the_process_has_one_gate_per_corpus() -> None:
     assert set(gates) == {"rag", "graph"}
     assert gates["rag"].corpus == "rag"
     assert gates["graph"].corpus == "graph"
-    assert get_corpus_gates()["rag"] is gates["rag"]  # shared, not re-created
+    assert get_corpus_gates()["rag"] is gates["rag"]

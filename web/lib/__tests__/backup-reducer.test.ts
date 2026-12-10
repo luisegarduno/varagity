@@ -267,8 +267,6 @@ describe("formatting", () => {
   });
 });
 
-// ── restore (phase 2) ──────────────────────────────────────────────────
-
 const RESTORING = "varagity-rag-20261019-0904.zip";
 
 function restoreRun(state: BackupRun["state"], overrides?: Partial<BackupRun>): BackupRun {
@@ -456,8 +454,6 @@ describe("restore presentation", () => {
   });
 });
 
-// ── the graph export (phase 3) ─────────────────────────────────────────
-
 const GRAPH_NAME = "varagity-graph-20261108-1315.zip";
 const MB = 1024 * 1024;
 
@@ -634,8 +630,6 @@ describe("the graph's holding", () => {
     expect(graphIsEmpty(silent)).toBe(false);
   });
 });
-
-// ── the graph restore (phase 4) ────────────────────────────────────────
 
 const GRAPH_RESTORING = "varagity-graph-20261108-1315.zip";
 

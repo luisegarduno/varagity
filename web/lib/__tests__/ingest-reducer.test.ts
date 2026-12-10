@@ -166,7 +166,7 @@ describe("reduceIngestEvent", () => {
     }));
     const view = reduceAll(lines);
     expect(view.logs).toHaveLength(MAX_LOG_LINES);
-    expect(view.logs[0].message).toBe("line 25"); // oldest dropped
+    expect(view.logs[0].message).toBe("line 25");
   });
 
   it("ignores unknown progress stages (forward compatibility)", () => {

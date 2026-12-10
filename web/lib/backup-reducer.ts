@@ -1,11 +1,7 @@
 /**
- * Fold the backup-status SSE events into one renderable view (ADR-019).
- *
- * The `lib/ingest-reducer.ts` twin, and pure for the same reason: the stream
- * replays a run from its first frame, so the reducer must rebuild identical
- * state whether the panel watched the export live, connected mid-run, or
- * connected after it finished — the backup panel has no other state source.
- * Both corpora's panels fold their own stream with it.
+ * Fold the backup-status SSE events into one renderable view, the way
+ * `lib/ingest-reducer.ts` folds an ingest's. Both corpora's panels fold
+ * their own stream with it.
  *
  * Also home to the panel's small presentation helpers (stage labels, bundle
  * summaries, byte sizes), which are pure and so live here, under the
@@ -63,8 +59,6 @@ export function reduceBackupEvent(view: BackupView, event: BackupEvent): BackupV
   switch (event.type) {
     case "status": {
       const run = event.data.run ?? null;
-      // A fresh "running" snapshot begins a new run: drop the previous
-      // run's residue (the feed replays each run from scratch).
       const isNewRun =
         run !== null && run.state === "running" && run.run_id !== view.run?.run_id;
       const base = isNewRun ? initialBackupView : view;

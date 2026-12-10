@@ -1025,16 +1025,7 @@ export interface components {
     schemas: {
         /**
          * BackupLogEvent
-         * @description Payload of the backup-status SSE ``log`` event.
-         *
-         *     Relayed ``varagity.backup`` log records (what was exported or restored,
-         *     a swept partial, an embedding-model drift warning, a graph workdir entry
-         *     the export had to skip, a graph restore undone because the restored
-         *     graph would not open), so the panel shows what the server log would.
-         *
-         *     Attributes:
-         *         level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).
-         *         message: The formatted log message.
+         * @description Payload of the backup-status SSE ``log`` event: a relayed ``varagity.backup`` record.
          */
         BackupLogEvent: {
             /** Level */
@@ -1061,11 +1052,6 @@ export interface components {
          *     folders renamed) → ``open`` (the restored graph opened and checked).
          *
          *     Attributes:
-         *         stage: ``snapshot`` | ``documents`` | ``chunks`` | ``finalize`` (a
-         *             RAG export), ``snapshot`` | ``pack`` | ``finalize`` (a graph
-         *             export), ``validate`` | ``load`` | ``index`` | ``bm25`` (a RAG
-         *             restore), or ``validate`` | ``extract`` | ``swap`` | ``open`` (a
-         *             graph restore).
          *         current: Rows (``pack``, ``extract``: bytes) done so far in a counted
          *             stage.
          *         total: The stage's row (``pack``, ``extract``: byte) count.
@@ -1089,7 +1075,7 @@ export interface components {
         };
         /**
          * BackupRestoreRequest
-         * @description Body of ``POST /api/backups/{corpus}/restore`` (ADR-019).
+         * @description Body of ``POST /api/backups/{corpus}/restore``.
          *
          *     Attributes:
          *         name: The bundle to restore — a file name in the corpus's
@@ -1104,11 +1090,8 @@ export interface components {
          * @description One backup run's state (``POST /api/backups/{corpus}/export`` or ``/restore``).
          *
          *     Attributes:
-         *         run_id: The run handle.
-         *         corpus: The corpus being backed up or restored.
          *         operation: What the run does — ``export`` writes a new bundle,
          *             ``restore`` replaces the corpus with one.
-         *         state: ``running`` | ``completed`` | ``failed``.
          *         bundle: An export's: the file it wrote (set once it is published —
          *             an export names nothing until its bundle is whole). A restore's:
          *             the bundle it restores, from the start.
@@ -1117,9 +1100,6 @@ export interface components {
          *             ``graph-docs/varagity-exports/<name>`` for the graph) — the path
          *             "Copy path" copies, right in both host and compose mode.
          *             ``None`` for a restore.
-         *         started_at: When the run started.
-         *         finished_at: When it reached a terminal state (``None`` while
-         *             running).
          *         error: The run-level failure (``failed`` only).
          *         summary: The final counters (``completed`` only).
          */
@@ -1158,14 +1138,7 @@ export interface components {
         };
         /**
          * BackupStatusEvent
-         * @description Payload of the backup-status SSE ``status`` event.
-         *
-         *     The stream's first frame (a snapshot on connect) and its last (the
-         *     terminal state). ``run=None`` means no backup run has run for this
-         *     corpus in this API process — the stream closes immediately after.
-         *
-         *     Attributes:
-         *         run: The current (or last) run, if any.
+         * @description Payload of the backup-status SSE ``status`` event: the current or last run, if any.
          */
         BackupStatusEvent: {
             /** @default null */
@@ -1183,7 +1156,6 @@ export interface components {
          *             ``documents``, ``chunks``, and ``bm25`` (the chunks the rebuilt
          *             index holds). A graph restore's: what the restored graph holds,
          *             by its bundle's counts.
-         *         size_bytes: The bundle's size on disk.
          *         wall_clock_s: Seconds from the snapshot to the published bundle (an
          *             export), from validation to a searchable index (a RAG restore),
          *             or from validation to an open graph (a graph restore).
@@ -1220,7 +1192,7 @@ export interface components {
         };
         /**
          * BundleManifestOut
-         * @description A backup bundle's ``bundle.json``, as the backups list reports it (ADR-019).
+         * @description A backup bundle's ``bundle.json``, as the backups list reports it.
          *
          *     The file format's own model (``varagity.backup.bundle.BundleManifest``)
          *     on the wire unchanged — the panel shows what a bundle holds (``counts``)
@@ -1284,7 +1256,7 @@ export interface components {
         };
         /**
          * BundleOut
-         * @description One bundle file in ``GET /api/backups/{corpus}`` (ADR-019).
+         * @description One bundle file in ``GET /api/backups/{corpus}``.
          *
          *     The verdict fields are the *cheap* check — the zip's directory and its
          *     manifest, never a hash (a restore hashes every member as it loads it,
@@ -1296,7 +1268,6 @@ export interface components {
          *     Attributes:
          *         name: The bundle's file name in the corpus's ``varagity-exports/``
          *             folder — the key the download and restore routes take.
-         *         size_bytes: Its size on disk.
          *         modified_at: Its mtime (UTC).
          *         manifest: Its ``bundle.json``, or ``None`` when the file has none or
          *             it is unreadable — a zip copied into the folder by hand is
@@ -1332,7 +1303,7 @@ export interface components {
         };
         /**
          * ChatOverrides
-         * @description Per-request overrides of query-time settings (spec_v2 §4.2).
+         * @description Per-request overrides of query-time settings.
          *
          *     Unknown fields are rejected so a typo'd override fails loudly instead
          *     of silently running with defaults.
@@ -1341,9 +1312,8 @@ export interface components {
          *         retrieval_method: Registry name of the retrieval method for this
          *             question only (``semantic`` | ``bm25`` | ``hybrid`` |
          *             ``reranked`` | ``hyde``).
-         *         top_k: Number of chunks retrieved for this question only.
          *         chat_engine: Registry name of the chat engine for this question
-         *             only (``simple`` | ``condense_context`` — spec_v3 §4.2).
+         *             only (``simple`` | ``condense_context``).
          */
         ChatOverrides: {
             /** Chat Engine */
@@ -1355,18 +1325,16 @@ export interface components {
         };
         /**
          * ChatRequest
-         * @description Body of ``POST /api/chat`` (spec_v2 §4.2, spec_graphrag §4.2).
+         * @description Body of ``POST /api/chat``.
          *
          *     Attributes:
-         *         query: The user's question.
          *         conversation_id: Existing conversation to append the turn to; a new
          *             conversation is created when omitted.
-         *         overrides: Optional per-request setting overrides.
          *         corpus: Which corpus to answer from — ``"rag"`` (the chunk corpus,
          *             the default when omitted) or ``"graph"`` (the message archive).
-         *             The **router-fillable** field: automatic routing is out of scope
-         *             (spec_graphrag §6), so today the composer sets it and later a
-         *             router fills the same field, changing no contract.
+         *             The **router-fillable** field: automatic routing is out of
+         *             scope, so today the composer sets it and later a router fills
+         *             the same field, changing no contract.
          */
         ChatRequest: {
             /** Conversation Id */
@@ -1379,16 +1347,12 @@ export interface components {
         };
         /**
          * ConfigResponse
-         * @description Response of ``GET /api/config`` — static capabilities (spec_v2 §4.2).
+         * @description Response of ``GET /api/config`` — static capabilities.
          *
          *     The GUI builds its settings controls from this, so a newly registered
          *     implementation (one file + one import) appears in the UI automatically.
          *
          *     Attributes:
-         *         retrievers: Registered retrieval method names.
-         *         chunkers: Registered chunking strategy names.
-         *         ocr_engines: Available OCR engine names.
-         *         model_types: Valid ``get_model`` types.
          *         llm_model_types: The chat-capable subset of ``model_types`` — the
          *             ``CHAT_MODEL_TYPE`` vocabulary the composer quick-toggle offers.
          *         ranges: Valid ranges for the numeric query-time knobs, keyed by
@@ -1440,10 +1404,6 @@ export interface components {
          * @description Response of ``GET /api/conversations/{id}`` — the full transcript.
          *
          *     Attributes:
-         *         conversation_id: The app-generated id.
-         *         title: Current title.
-         *         created_at: Creation timestamp.
-         *         updated_at: Last-turn timestamp.
          *         messages: All messages, oldest first, each with its sources.
          */
         ConversationDetailOut: {
@@ -1469,11 +1429,7 @@ export interface components {
          * @description One conversation in the ``GET /api/conversations`` list.
          *
          *     Attributes:
-         *         conversation_id: The app-generated id.
-         *         title: Current title.
-         *         created_at: Creation timestamp.
          *         updated_at: Last-turn timestamp (list ordering key).
-         *         message_count: Number of persisted messages.
          *         group_id: Sidebar group the conversation is filed under (``None``
          *             = ungrouped).
          */
@@ -1515,10 +1471,7 @@ export interface components {
         };
         /**
          * DeltaEvent
-         * @description Payload of the SSE ``reasoning`` and ``token`` events.
-         *
-         *     Attributes:
-         *         delta: The next text fragment, in stream order.
+         * @description Payload of the SSE ``reasoning`` and ``token`` events: the next text fragment.
          */
         DeltaEvent: {
             /** Delta */
@@ -1526,7 +1479,7 @@ export interface components {
         };
         /**
          * DocumentBulkDeleteRequest
-         * @description Body of ``POST /api/documents/delete`` (spec_v2 §4.2).
+         * @description Body of ``POST /api/documents/delete``.
          *
          *     Attributes:
          *         doc_ids: The documents to remove, at least one. Duplicates collapse
@@ -1539,7 +1492,7 @@ export interface components {
         };
         /**
          * DocumentBulkDeleteResponse
-         * @description Response of ``POST /api/documents/delete`` (spec_v2 §4.2).
+         * @description Response of ``POST /api/documents/delete``.
          *
          *     Attributes:
          *         deleted: Per-document outcomes, in requested order (duplicates
@@ -1556,12 +1509,11 @@ export interface components {
         };
         /**
          * DocumentDeleteResponse
-         * @description Response of ``DELETE /api/documents/{doc_id}`` (spec_v2 §4.2).
+         * @description Response of ``DELETE /api/documents/{doc_id}``.
          *
          *     Also one entry of a bulk delete's ``deleted`` list.
          *
          *     Attributes:
-         *         doc_id: The deleted document.
          *         chunks_deleted: Chunks removed (the pgvector count; the
          *             Elasticsearch ``delete_by_query`` removes the same identity-
          *             addressed set).
@@ -1579,18 +1531,16 @@ export interface components {
         };
         /**
          * DocumentOut
-         * @description One corpus document in the ``GET /api/documents`` list (spec_v2 §4.2).
+         * @description One corpus document in the ``GET /api/documents`` list.
          *
          *     Attributes:
-         *         doc_id: The document's stable id.
-         *         file_name: Base name of the source file.
          *         source: Absolute file path recorded at ingest time.
          *         relative_path: The source's path relative to the corpus directory
-         *             (``DOCS_PATH``), POSIX-separated — folder uploads (spec_v3
-         *             §5.2) keep their structure, and this is the GUI's grouping key
-         *             for folding the corpus table back into those folders. ``None``
-         *             when the source doesn't resolve inside ``DOCS_PATH`` (a
-         *             document ingested from elsewhere lists flat).
+         *             (``DOCS_PATH``), POSIX-separated — folder uploads keep their
+         *             structure, and this is the GUI's grouping key for folding the
+         *             corpus table back into those folders. ``None`` when the source
+         *             doesn't resolve inside ``DOCS_PATH`` (a document ingested from
+         *             elsewhere lists flat).
          *         file_type: File extension without the dot (``pdf``, ``docx``, …).
          *         content_hash: sha256 of the source file's bytes at ingest time.
          *         n_chunks: Chunks ingested (``0`` = no extractable text).
@@ -1625,15 +1575,13 @@ export interface components {
         };
         /**
          * DoneEvent
-         * @description Payload of the terminal SSE ``done`` event (spec_v2 §4.3).
+         * @description Payload of the terminal SSE ``done`` event.
          *
          *     Attributes:
-         *         message_id: Persisted assistant message id.
          *         conversation_id: The conversation the turn was persisted into (the
          *             one just created, when the request named none).
          *         answer: The full, ``<think>``-stripped answer (authoritative — the
          *             streamed deltas are best-effort display).
-         *         usage: Token usage and per-stage latency.
          */
         DoneEvent: {
             /** Answer */
@@ -1672,12 +1620,11 @@ export interface components {
         };
         /**
          * ErrorBody
-         * @description The machine-readable error inside the envelope (spec_v2 §4.1).
+         * @description The machine-readable error inside the envelope.
          *
          *     Attributes:
          *         code: Stable, machine-readable code (e.g. ``"es_unreachable"``) the
          *             GUI maps to an actionable banner.
-         *         message: Human-readable detail.
          */
         ErrorBody: {
             /** Code */
@@ -1689,12 +1636,8 @@ export interface components {
          * ErrorEvent
          * @description Payload of the in-band SSE ``error`` event.
          *
-         *     Emitted when the pipeline fails after the stream already opened (the
-         *     200 headers are gone — status can't change; spec_v2 plan decision #7).
-         *
-         *     Attributes:
-         *         code: Stable, machine-readable code.
-         *         message: Human-readable detail.
+         *     Emitted when the pipeline fails after the stream already opened: the
+         *     200 headers are gone, so the status can't change.
          */
         ErrorEvent: {
             /** Code */
@@ -1705,9 +1648,6 @@ export interface components {
         /**
          * ErrorResponse
          * @description The structured error envelope every non-2xx response carries.
-         *
-         *     Attributes:
-         *         error: The error body.
          */
         ErrorResponse: {
             error: components["schemas"]["ErrorBody"];
@@ -1741,7 +1681,6 @@ export interface components {
          *         chartable: Whether the page can chart it — a matrix or cookbook run
          *             whose every config carries its label and index group, and whose
          *             ``k_values`` hold a k the page reads: a finite number.
-         *         size_bytes: The file's size.
          */
         EvalRunOut: {
             /** Chartable */
@@ -1787,15 +1726,7 @@ export interface components {
         };
         /**
          * GraphBuildLogEvent
-         * @description Payload of the graph-build SSE ``log`` event.
-         *
-         *     Relayed ``varagity.graph`` log records (the parse summaries, the build
-         *     diff's new/changed/unchanged counts, per-document failures), so the
-         *     browser sees what the server log would show.
-         *
-         *     Attributes:
-         *         level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).
-         *         message: The formatted log message.
+         * @description Payload of the graph-build SSE ``log`` event: a relayed ``varagity.graph`` record.
          */
         GraphBuildLogEvent: {
             /** Level */
@@ -1810,8 +1741,7 @@ export interface components {
          *     Two phases, because a graph build has two very different clocks:
          *     ``scan``/``parse`` walk the corpus directory in seconds, then
          *     ``index``/``process`` hand the merged messages to the engine and sample
-         *     its own document statuses for hours (the extraction pass — ADR-017's
-         *     7.17 s/message).
+         *     its own document statuses for hours (the extraction pass).
          *
          *     Attributes:
          *         stage: ``scan`` | ``parse`` | ``bound`` | ``reset`` | ``index`` |
@@ -1854,13 +1784,12 @@ export interface components {
         };
         /**
          * GraphBuildRequest
-         * @description Body of ``POST /api/graph/build`` (spec_graphrag §5.2).
+         * @description Body of ``POST /api/graph/build``.
          *
          *     Attributes:
          *         reingest: Wipe the engine's working directory and index from
-         *             scratch. The **only** thing that clears the graph-stale flag
-         *             (stage-2 decision #16) — and the only reason to pay a full
-         *             backfill twice.
+         *             scratch. The **only** thing that clears the graph-stale flag —
+         *             and the only reason to pay a full backfill twice.
          *         message_limit: Index at most this many messages, newest first — the
          *             bounded escape hatch that makes a minutes-long spot check
          *             possible on an archive whose full build runs for days. A bounded
@@ -1885,16 +1814,10 @@ export interface components {
          * @description One graph build run's state (``POST /api/graph/build`` + its stream).
          *
          *     Attributes:
-         *         run_id: The run handle.
          *         state: ``running`` | ``completed`` | ``failed``.
          *         reingest: Whether the run wiped the working directory first.
          *         bounded: Whether ``message_limit``/``since`` narrowed the render (a
          *             bounded run deliberately skips the removal pass).
-         *         message_limit: The requested message cap, if any.
-         *         since: The requested date floor, if any.
-         *         started_at: When the run started.
-         *         finished_at: When it reached a terminal state (``None`` while
-         *             running).
          *         summary: The final counters (terminal states only; a run that died
          *             before the engine returned carries ``None``).
          *         error: The run-level failure (``failed`` only; per-document failures
@@ -1926,14 +1849,7 @@ export interface components {
         };
         /**
          * GraphBuildStatusEvent
-         * @description Payload of the graph-build SSE ``status`` event.
-         *
-         *     The stream's first frame (a snapshot on connect) and its last (the
-         *     terminal state). ``run=None`` means no build has run in this API
-         *     process — the stream closes immediately after.
-         *
-         *     Attributes:
-         *         run: The current (or last) run, if any.
+         * @description Payload of the graph-build SSE ``status`` event: the current or last run, if any.
          */
         GraphBuildStatusEvent: {
             /** @default null */
@@ -1996,11 +1912,10 @@ export interface components {
          * @description Response of ``DELETE /api/graph/documents/{name}``.
          *
          *     Attributes:
-         *         relative_path: The removed file's path under ``GRAPH_DOCS_PATH``.
          *         graph_stale: Whether the graph is now flagged stale — it keeps the
          *             deleted file's messages until the next rebuild, and saying so is
-         *             the honest alternative to silently diverging (stage-2 decision
-         *             #16). ``False`` only when the flag could not be persisted.
+         *             the honest alternative to silently diverging. ``False`` only
+         *             when the flag could not be persisted.
          */
         GraphDocumentDeleteResponse: {
             /** Graph Stale */
@@ -2010,7 +1925,7 @@ export interface components {
         };
         /**
          * GraphDocumentOut
-         * @description One file in the ``GET /api/graph/documents`` list (spec_graphrag §10.2).
+         * @description One file in the ``GET /api/graph/documents`` list.
          *
          *     Unlike the chunk-RAG corpus list — which reports the ``documents``
          *     *table* — this is a directory listing: the graph's own record of what it
@@ -2020,11 +1935,8 @@ export interface components {
          *     ``doc_id``: they are on disk and the user put them there.
          *
          *     Attributes:
-         *         name: Base name of the file.
          *         relative_path: Its POSIX path relative to ``GRAPH_DOCS_PATH`` (the
          *             delete route's key).
-         *         size_bytes: Size on disk.
-         *         modified_at: The file's mtime.
          *         doc_id: The stable id a build derives for it (path relative to
          *             ``GRAPH_DOCS_PATH`` + byte hash), or ``None`` when no build has
          *             scanned this file yet — or when no registered message source
@@ -2077,14 +1989,13 @@ export interface components {
         };
         /**
          * GraphEntityOut
-         * @description One entity the graph retrieval surfaced (spec_graphrag §10.2).
+         * @description One entity the graph retrieval surfaced.
          *
          *     Attributes:
          *         name: The entity's canonical name, as the engine resolved it.
          *         type: The engine's entity type/category (``None`` when untyped) —
          *             what the evidence chips and the graph view color by, LightRAG
-         *             having no community tier (ADR-017).
-         *         summary: The engine's description of the entity.
+         *             having no community tier.
          */
         GraphEntityOut: {
             /** Name */
@@ -2102,14 +2013,10 @@ export interface components {
         };
         /**
          * GraphExportEdgeOut
-         * @description One relation in the drawable graph slice (spec_graphrag §4.4).
+         * @description One relation in the drawable graph slice.
          *
          *     Attributes:
          *         id: Stable edge identity within the slice (``source-target``).
-         *         source: Name of the edge's source entity.
-         *         target: Name of the edge's target entity.
-         *         label: Short relation label/keywords (``None`` when unlabelled).
-         *         description: The engine's longer description of the relation.
          */
         GraphExportEdgeOut: {
             /** Description */
@@ -2125,16 +2032,15 @@ export interface components {
         };
         /**
          * GraphExportNodeOut
-         * @description One entity in the drawable graph slice (spec_graphrag §4.4).
+         * @description One entity in the drawable graph slice.
          *
          *     Attributes:
          *         id: The entity's canonical name — also the node's identity in the
          *             view and the key the entity-detail route takes.
          *         entity_type: The engine's type/category. **This is what the view
          *             colors and groups by**: LightRAG builds no community tier, so
-         *             type is the honest clustering rather than a faked one (ADR-017).
+         *             type is the honest clustering rather than a faked one.
          *             ``None`` for an untyped node.
-         *         description: The engine's merged description of the entity.
          *         degree: How many of *this slice's* edges touch the node — the size
          *             channel in the view. A subgraph degree, not a whole-graph one:
          *             the export is capped, so the number describes the picture drawn.
@@ -2162,7 +2068,7 @@ export interface components {
          *         edges: Every edge between exported nodes.
          *         truncated: Whether the cap hid nodes the graph actually holds. The
          *             view **must** surface this rather than implying it drew
-         *             everything — an honest partial picture, per §4.4's scale ceiling.
+         *             everything — an honest partial picture.
          */
         GraphExportOut: {
             /**
@@ -2188,8 +2094,6 @@ export interface components {
          *     Attributes:
          *         messages: Recoverable messages parsed from the file.
          *         threads: Distinct conversations they belong to.
-         *         first: Oldest message timestamp (``None`` for an empty parse).
-         *         last: Newest message timestamp (``None`` for an empty parse).
          */
         GraphParseSummary: {
             /** First */
@@ -2203,12 +2107,9 @@ export interface components {
         };
         /**
          * GraphRelationOut
-         * @description One relation the graph retrieval surfaced (spec_graphrag §10.2).
+         * @description One relation the graph retrieval surfaced.
          *
          *     Attributes:
-         *         source: Name of the edge's source entity.
-         *         target: Name of the edge's target entity.
-         *         label: Short relation label/keywords (``None`` when unlabelled).
          *         description: The engine's longer description — the *fact* the answer
          *             grounds on.
          */
@@ -2230,13 +2131,11 @@ export interface components {
         };
         /**
          * GraphRetrievalPayload
-         * @description The graph half of the SSE ``retrieval`` event (spec_graphrag §4.3).
+         * @description The graph half of the SSE ``retrieval`` event.
          *
          *     Attributes:
          *         mode: The engine query mode the turn retrieved with
          *             (``GRAPH_QUERY_MODE``).
-         *         entities: Entities the retrieval surfaced.
-         *         relations: Relations the retrieval surfaced.
          *         transcripts: The cited transcript days, best first — the cards a
          *             citation chip resolves to, labelled ``"{thread} ({span})"``.
          */
@@ -2279,7 +2178,7 @@ export interface components {
          *         relations: Relation count from the same.
          *         message_guids: Messages the workdir's manifest accounts for.
          *         workdir_files: Files in the engine's working directory that a
-         *             backup would copy (ADR-019) — ``0`` when nothing has been built.
+         *             backup would copy — ``0`` when nothing has been built.
          *             The backup panel's "nothing built yet": the export route's own
          *             ``nothing_to_export`` rule, so the two can never disagree (an
          *             unopenable graph, or a first build killed before its summary,
@@ -2315,15 +2214,14 @@ export interface components {
         };
         /**
          * GraphTranscriptOut
-         * @description One cited transcript day of a graph answer (spec_graphrag §4.3).
+         * @description One cited transcript day of a graph answer.
          *
          *     Evidence is **day-grain, not message-grain**: that is what the engines
-         *     can honestly attribute (ADR-017's priced regret), so this is the card
-         *     the evidence panel draws and the label the answer cites.
+         *     can honestly attribute, so this is the card the evidence panel draws and
+         *     the label the answer cites.
          *
          *     Attributes:
          *         doc_key: The transcript document key — the join back to the corpus.
-         *         thread_name: Human-facing thread label.
          *         span: The document's day span (``YYYY-MM-DD`` or ``first..last``).
          *         excerpt: The retrieved passage, capped for the wire.
          *         message_count: Messages the graph's manifest accounts for in that
@@ -2389,9 +2287,6 @@ export interface components {
         /**
          * GroupCreateRequest
          * @description Body of ``POST /api/groups``.
-         *
-         *     Attributes:
-         *         name: Display name of the new group.
          */
         GroupCreateRequest: {
             /** Name */
@@ -2400,11 +2295,6 @@ export interface components {
         /**
          * GroupOut
          * @description One sidebar conversation group (a user-created folder).
-         *
-         *     Attributes:
-         *         group_id: The app-generated id.
-         *         name: Display name.
-         *         created_at: Creation timestamp.
          */
         GroupOut: {
             /**
@@ -2445,15 +2335,7 @@ export interface components {
         };
         /**
          * IngestLogEvent
-         * @description Payload of the ingest-status SSE ``log`` event.
-         *
-         *     Relayed ``varagity.ingest`` log records (the per-file outcome lines the
-         *     terminal shows: skipped-unchanged, no-text, failure tracebacks' heads),
-         *     so the browser progress view mirrors the CLI run.
-         *
-         *     Attributes:
-         *         level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).
-         *         message: The formatted log message.
+         * @description Payload of the ingest-status SSE ``log`` event: a relayed ``varagity.ingest`` record.
          */
         IngestLogEvent: {
             /** Level */
@@ -2472,8 +2354,6 @@ export interface components {
          *     file's outcome plus the run-level progress counters.
          *
          *     Attributes:
-         *         stage: ``discover`` | ``parse`` | ``chunk`` | ``contextualize`` |
-         *             ``embed`` | ``store`` | ``file_done``.
          *         file: The file being processed (``None`` for ``discover``).
          *         outcome: ``file_done`` only — ``ingested`` | ``skipped`` |
          *             ``no_text`` | ``failed``.
@@ -2522,12 +2402,8 @@ export interface components {
          * @description One ingest run's state (``POST /api/ingest`` + the status stream).
          *
          *     Attributes:
-         *         run_id: The run handle.
          *         state: ``running`` | ``completed`` | ``failed``.
          *         reingest: Whether the run re-processes unchanged files.
-         *         started_at: When the run started.
-         *         finished_at: When it reached a terminal state (``None`` while
-         *             running).
          *         summary: The final counters (terminal states only; ``failed`` runs
          *             may carry ``None`` when the flow died before summarizing).
          *         error: The flow-level failure (``failed`` only; per-file failures
@@ -2570,14 +2446,7 @@ export interface components {
         };
         /**
          * IngestStatusEvent
-         * @description Payload of the ingest-status SSE ``status`` event.
-         *
-         *     The stream's first frame (a snapshot on connect) and its last (the
-         *     terminal state). ``run=None`` means no ingest has run in this API
-         *     process — the stream closes immediately after.
-         *
-         *     Attributes:
-         *         run: The current (or last) run, if any.
+         * @description Payload of the ingest-status SSE ``status`` event: the current or last run, if any.
          */
         IngestStatusEvent: {
             /** @default null */
@@ -2617,23 +2486,20 @@ export interface components {
          * @description One persisted message in a transcript.
          *
          *     Attributes:
-         *         message_id: The app-generated id.
          *         role: ``"user"`` or ``"assistant"``.
-         *         content: The question or the generated answer.
-         *         created_at: Persistence timestamp.
          *         retrieval_method: Retrieval method of an assistant turn.
          *         latency_ms: Per-stage timings of an assistant turn.
          *         reasoning: Captured ``<think>`` stream, if any.
          *         condensed_query: The standalone search query that drove an
-         *             assistant turn's retrieval (spec_v3 §8 — snapshot semantics,
-         *             like the sources: it explains a historical answer). ``None``
-         *             when the search used the user's words verbatim.
+         *             assistant turn's retrieval, snapshotted like the sources so it
+         *             explains a historical answer. ``None`` when the search used the
+         *             user's words verbatim.
          *         chat_engine: Registry name of the chat engine that produced an
          *             assistant turn (``None`` for user turns and pre-v3 history).
          *         target_corpus: The corpus the turn asked for (``"rag"`` |
          *             ``"graph"``); ``None`` for user turns and pre-stage-2 history,
          *             which clients read as chunk RAG. Recorded even when the graph
-         *             turn degraded — the request is part of the record (ADR-017).
+         *             turn degraded — the request is part of the record.
          *         graph_evidence: The graph retrieval's ``mode``/``entities``/
          *             ``relations`` snapshot; ``None`` for chunk turns and for a
          *             degraded graph turn, whose evidence is chunk-shaped in
@@ -2684,9 +2550,9 @@ export interface components {
          *         rank: Final rank in the answer's evidence (1-based).
          *         chunk_id: Soft reference to the producing chunk — or, on a graph
          *             turn, the cited transcript day's ``doc_key``.
-         *         trace: The spec_v2 §9.1 snapshot: score, content, context, source
-         *             provenance, and the serialized retrieval trace. A graph turn's
-         *             rows carry the other shape (``kind="graph_transcript"`` plus
+         *         trace: A snapshot of score, content, context, source provenance,
+         *             and the serialized retrieval trace. A graph turn's rows carry
+         *             the other shape (``kind="graph_transcript"`` plus
          *             thread/span/excerpt/guids), so clients branch on ``kind``.
          */
         MessageSourceOut: {
@@ -2715,7 +2581,7 @@ export interface components {
         };
         /**
          * PreviewLocateRequest
-         * @description Body of ``POST /api/documents/{doc_id}/preview/locate`` (ADR-010).
+         * @description Body of ``POST /api/documents/{doc_id}/preview/locate``.
          *
          *     Attributes:
          *         text: The chunk content to locate — both wire shapes (the live
@@ -2729,7 +2595,7 @@ export interface components {
         };
         /**
          * PreviewLocateResponse
-         * @description Where a chunk's text lives in its source document (ADR-010).
+         * @description Where a chunk's text lives in its source document.
          *
          *     ``available=False`` + ``reason`` covers every degradable condition
          *     (``preview_disabled`` | ``unsupported_type`` | ``file_missing`` |
@@ -2739,10 +2605,8 @@ export interface components {
          *
          *     Attributes:
          *         available: Whether a page was located (the fields below are set).
-         *         reason: The degradable condition when ``available`` is false.
          *         page: Best-matching page, 1-based.
          *         page_count: Total pages in the document (also set on ``no_match``).
-         *         rects: Highlight rectangles for the chunk's text on that page.
          *         coverage: The winning page's containment score in ``[0, 1]`` (also
          *             set on ``no_match`` — the score that stayed below the floor).
          */
@@ -2771,8 +2635,6 @@ export interface components {
          *     overlay divs with bare percentages and no coordinate math.
          *
          *     Attributes:
-         *         x0: Left edge.
-         *         y0: Top edge.
          *         x1: Right edge (``> x0``).
          *         y1: Bottom edge (``> y0``).
          */
@@ -2790,12 +2652,11 @@ export interface components {
          * RetrievalEvent
          * @description Payload of the SSE ``retrieval`` event — the provenance panel's data.
          *
-         *     Emitted once retrieval (+rerank) completes, **before** any answer token
-         *     (spec_v2 §4.3): the browser gets the evidence before the prose. One
-         *     event name covers both corpora (spec_graphrag §4.3): a graph turn fills
-         *     ``graph`` and leaves ``chunks`` empty, and a graph turn that *degraded*
-         *     to a chunk answer is visibly exactly that — ``corpus="graph"`` with
-         *     ``graph=null`` and chunks present (ADR-017's degrade semantics).
+         *     Emitted once retrieval (+rerank) completes, **before** any answer token:
+         *     the browser gets the evidence before the prose. One event name covers
+         *     both corpora: a graph turn fills ``graph`` and leaves ``chunks`` empty,
+         *     and a graph turn that *degraded* to a chunk answer is visibly exactly
+         *     that — ``corpus="graph"`` with ``graph=null`` and chunks present.
          *
          *     Attributes:
          *         chunks: The retrieved chunks, best first, each carrying its full
@@ -2811,12 +2672,12 @@ export interface components {
          *         reranked_to: ``RERANK_TOP_N`` when the ``reranked`` method narrowed
          *             the list; ``None`` otherwise.
          *         condensed_query: The standalone search query the chat engine
-         *             rewrote this turn into (spec_v3 §4.7) — retrieval metadata,
-         *             like ``method``: it names what was actually searched.
-         *             ``None`` whenever the search used the user's words verbatim
-         *             (the ``simple`` engine, a first turn, the kill switch, or the
-         *             condense fallback). Applies to both corpora: the condensed
-         *             words are what the graph engine searched too.
+         *             rewrote this turn into — retrieval metadata, like ``method``: it
+         *             names what was actually searched. ``None`` whenever the search
+         *             used the user's words verbatim (the ``simple`` engine, a first
+         *             turn, the kill switch, or the condense fallback). Applies to both
+         *             corpora: the condensed words are what the graph engine searched
+         *             too.
          *         corpus: The corpus the turn asked for (``"rag"`` | ``"graph"``).
          *         graph: The graph evidence, present only on a graph turn that the
          *             engine actually answered.
@@ -2950,11 +2811,10 @@ export interface components {
         };
         /**
          * ServiceHealth
-         * @description Reachability of one backing service (spec_v2 §4.2).
+         * @description Reachability of one backing service.
          *
          *     Attributes:
          *         ok: Whether the service answered its probe.
-         *         detail: Failure detail when it didn't (``None`` when healthy).
          */
         ServiceHealth: {
             /** Detail */
@@ -2964,12 +2824,13 @@ export interface components {
         };
         /**
          * SettingOut
-         * @description One effective setting in the ``GET /api/settings`` catalog (spec_v2 §4.7).
+         * @description One effective setting in the ``GET /api/settings`` catalog.
          *
          *     Attributes:
          *         name: The ``Settings`` field name (e.g. ``"RETRIEVAL_METHOD"``).
          *         value: The effective value (env defaults merged with any override).
-         *         group: Drawer group — ``retrieval`` | ``generation`` | ``ingestion``.
+         *         group: Drawer group — ``retrieval`` | ``generation`` | ``ingestion`` |
+         *             ``graph``.
          *         overridden: Whether a persisted runtime override is in effect (the
          *             drawer shows a reset affordance).
          *         reingest_affecting: Whether changing it marks the corpus stale (it
@@ -3013,12 +2874,11 @@ export interface components {
          * @description Response of ``GET /api/settings`` and ``PATCH /api/settings``.
          *
          *     Attributes:
-         *         settings: The full overridable catalog with effective values.
          *         corpus_stale: Whether a reingest-affecting setting changed since the
          *             corpus was last (re)ingested — the "Re-ingest to apply" banner.
          *         graph_stale: Whether the graph corpus changed since the graph was
-         *             last (re)built — the graph tab's "Re-build to apply" banner
-         *             (stage-2 decision #16).
+         *             last (re)built — the graph tab's "Re-build to apply" banner,
+         *             which only a completed rebuild clears.
          */
         SettingsResponse: {
             /** Corpus Stale */
@@ -3085,12 +2945,12 @@ export interface components {
          *             to a structured ``500`` when no file in the batch landed).
          *             Graph corpus uploads add ``unsupported_graph_source``: the file
          *             landed, no registered message source claimed it, and it was
-         *             removed again (spec_graphrag §10.2). Both corpora refuse
-         *             ``reserved_path``: a path under — or a flat file named — the
-         *             reserved ``varagity-exports`` backup folder (ADR-019).
+         *             removed again. Both corpora refuse ``reserved_path``: a path
+         *             under — or a flat file named — the reserved ``varagity-exports``
+         *             backup folder.
          *         relative_path: The stored path relative to ``DOCS_PATH`` when the
-         *             upload declared one (folder uploads, spec_v3 §5.2); ``None``
-         *             for flat uploads and rejections.
+         *             upload declared one (folder uploads); ``None`` for flat uploads
+         *             and rejections.
          */
         UploadedFileOut: {
             /** File Name */

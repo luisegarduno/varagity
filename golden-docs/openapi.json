@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "BackupLogEvent": {
-        "description": "Payload of the backup-status SSE ``log`` event.\n\nRelayed ``varagity.backup`` log records (what was exported or restored,\na swept partial, an embedding-model drift warning, a graph workdir entry\nthe export had to skip, a graph restore undone because the restored\ngraph would not open), so the panel shows what the server log would.\n\nAttributes:\n    level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).\n    message: The formatted log message.",
+        "description": "Payload of the backup-status SSE ``log`` event: a relayed ``varagity.backup`` record.",
         "properties": {
           "level": {
             "title": "Level",
@@ -21,7 +21,7 @@
         "type": "object"
       },
       "BackupProgressEvent": {
-        "description": "Payload of the backup-status SSE ``progress`` event.\n\nA RAG export walks ``snapshot`` (open one consistent read of the corpus)\n\u2192 ``documents`` \u2192 ``chunks`` (rows written, with ``current``/``total``) \u2192\n``finalize`` (the vector matrix, the manifest, the atomic rename). A\ngraph export walks ``snapshot`` (take the graph's write lock, list its\nworkdir) \u2192 ``pack`` (the workdir's files copied in, counted in **bytes**)\n\u2192 ``finalize``. A RAG restore walks ``validate`` (the bundle's verdict\nagain) \u2192 ``load`` (the replacing transaction's binary COPY, chunks\nloaded so far) \u2192 ``index`` (the vector index rebuild and the commit \u2014\nthe restore takes effect) \u2192 ``bm25`` (the BM25 index refilled from the\nrestored rows, chunks so far). A graph restore walks ``validate`` \u2192\n``extract`` (the bundle's files into a staging folder beside the\nworkdir, counted in **bytes**) \u2192 ``swap`` (the session closed, the\nfolders renamed) \u2192 ``open`` (the restored graph opened and checked).\n\nAttributes:\n    stage: ``snapshot`` | ``documents`` | ``chunks`` | ``finalize`` (a\n        RAG export), ``snapshot`` | ``pack`` | ``finalize`` (a graph\n        export), ``validate`` | ``load`` | ``index`` | ``bm25`` (a RAG\n        restore), or ``validate`` | ``extract`` | ``swap`` | ``open`` (a\n        graph restore).\n    current: Rows (``pack``, ``extract``: bytes) done so far in a counted\n        stage.\n    total: The stage's row (``pack``, ``extract``: byte) count.",
+        "description": "Payload of the backup-status SSE ``progress`` event.\n\nA RAG export walks ``snapshot`` (open one consistent read of the corpus)\n\u2192 ``documents`` \u2192 ``chunks`` (rows written, with ``current``/``total``) \u2192\n``finalize`` (the vector matrix, the manifest, the atomic rename). A\ngraph export walks ``snapshot`` (take the graph's write lock, list its\nworkdir) \u2192 ``pack`` (the workdir's files copied in, counted in **bytes**)\n\u2192 ``finalize``. A RAG restore walks ``validate`` (the bundle's verdict\nagain) \u2192 ``load`` (the replacing transaction's binary COPY, chunks\nloaded so far) \u2192 ``index`` (the vector index rebuild and the commit \u2014\nthe restore takes effect) \u2192 ``bm25`` (the BM25 index refilled from the\nrestored rows, chunks so far). A graph restore walks ``validate`` \u2192\n``extract`` (the bundle's files into a staging folder beside the\nworkdir, counted in **bytes**) \u2192 ``swap`` (the session closed, the\nfolders renamed) \u2192 ``open`` (the restored graph opened and checked).\n\nAttributes:\n    current: Rows (``pack``, ``extract``: bytes) done so far in a counted\n        stage.\n    total: The stage's row (``pack``, ``extract``: byte) count.",
         "properties": {
           "current": {
             "anyOf": [
@@ -74,7 +74,7 @@
       },
       "BackupRestoreRequest": {
         "additionalProperties": false,
-        "description": "Body of ``POST /api/backups/{corpus}/restore`` (ADR-019).\n\nAttributes:\n    name: The bundle to restore \u2014 a file name in the corpus's\n        ``varagity-exports/`` folder, as the backups list reports it.",
+        "description": "Body of ``POST /api/backups/{corpus}/restore``.\n\nAttributes:\n    name: The bundle to restore \u2014 a file name in the corpus's\n        ``varagity-exports/`` folder, as the backups list reports it.",
         "properties": {
           "name": {
             "minLength": 1,
@@ -89,7 +89,7 @@
         "type": "object"
       },
       "BackupRunOut": {
-        "description": "One backup run's state (``POST /api/backups/{corpus}/export`` or ``/restore``).\n\nAttributes:\n    run_id: The run handle.\n    corpus: The corpus being backed up or restored.\n    operation: What the run does \u2014 ``export`` writes a new bundle,\n        ``restore`` replaces the corpus with one.\n    state: ``running`` | ``completed`` | ``failed``.\n    bundle: An export's: the file it wrote (set once it is published \u2014\n        an export names nothing until its bundle is whole). A restore's:\n        the bundle it restores, from the start.\n    saved_to: Where an export's bundle landed, relative to the checkout\n        (``docs/varagity-exports/<name>``, or\n        ``graph-docs/varagity-exports/<name>`` for the graph) \u2014 the path\n        \"Copy path\" copies, right in both host and compose mode.\n        ``None`` for a restore.\n    started_at: When the run started.\n    finished_at: When it reached a terminal state (``None`` while\n        running).\n    error: The run-level failure (``failed`` only).\n    summary: The final counters (``completed`` only).",
+        "description": "One backup run's state (``POST /api/backups/{corpus}/export`` or ``/restore``).\n\nAttributes:\n    operation: What the run does \u2014 ``export`` writes a new bundle,\n        ``restore`` replaces the corpus with one.\n    bundle: An export's: the file it wrote (set once it is published \u2014\n        an export names nothing until its bundle is whole). A restore's:\n        the bundle it restores, from the start.\n    saved_to: Where an export's bundle landed, relative to the checkout\n        (``docs/varagity-exports/<name>``, or\n        ``graph-docs/varagity-exports/<name>`` for the graph) \u2014 the path\n        \"Copy path\" copies, right in both host and compose mode.\n        ``None`` for a restore.\n    error: The run-level failure (``failed`` only).\n    summary: The final counters (``completed`` only).",
         "properties": {
           "bundle": {
             "anyOf": [
@@ -192,7 +192,7 @@
         "type": "object"
       },
       "BackupStatusEvent": {
-        "description": "Payload of the backup-status SSE ``status`` event.\n\nThe stream's first frame (a snapshot on connect) and its last (the\nterminal state). ``run=None`` means no backup run has run for this\ncorpus in this API process \u2014 the stream closes immediately after.\n\nAttributes:\n    run: The current (or last) run, if any.",
+        "description": "Payload of the backup-status SSE ``status`` event: the current or last run, if any.",
         "properties": {
           "run": {
             "anyOf": [
@@ -210,7 +210,7 @@
         "type": "object"
       },
       "BackupSummaryOut": {
-        "description": "What a completed backup run did (terminal runs only).\n\nAttributes:\n    counts: An export's: what the bundle holds \u2014 ``documents`` and\n        ``chunks`` for a RAG bundle; ``thread_days``, ``messages`` and\n        (when the graph reported them) ``entities`` and ``relations``\n        for a graph bundle. A RAG restore's: what it wrote \u2014\n        ``documents``, ``chunks``, and ``bm25`` (the chunks the rebuilt\n        index holds). A graph restore's: what the restored graph holds,\n        by its bundle's counts.\n    size_bytes: The bundle's size on disk.\n    wall_clock_s: Seconds from the snapshot to the published bundle (an\n        export), from validation to a searchable index (a RAG restore),\n        or from validation to an open graph (a graph restore).\n    stale: A restore's: whether it left the corpus flagged stale \u2014 for\n        RAG, the bundle was stale at export or its rows were made under\n        other ingest settings; for the graph, the bundle was stale at\n        export. ``None`` for an export.",
+        "description": "What a completed backup run did (terminal runs only).\n\nAttributes:\n    counts: An export's: what the bundle holds \u2014 ``documents`` and\n        ``chunks`` for a RAG bundle; ``thread_days``, ``messages`` and\n        (when the graph reported them) ``entities`` and ``relations``\n        for a graph bundle. A RAG restore's: what it wrote \u2014\n        ``documents``, ``chunks``, and ``bm25`` (the chunks the rebuilt\n        index holds). A graph restore's: what the restored graph holds,\n        by its bundle's counts.\n    wall_clock_s: Seconds from the snapshot to the published bundle (an\n        export), from validation to a searchable index (a RAG restore),\n        or from validation to an open graph (a graph restore).\n    stale: A restore's: whether it left the corpus flagged stale \u2014 for\n        RAG, the bundle was stale at export or its rows were made under\n        other ingest settings; for the graph, the bundle was stale at\n        export. ``None`` for an export.",
         "properties": {
           "counts": {
             "additionalProperties": {
@@ -310,7 +310,7 @@
         "type": "object"
       },
       "BundleManifestOut": {
-        "description": "A backup bundle's ``bundle.json``, as the backups list reports it (ADR-019).\n\nThe file format's own model (``varagity.backup.bundle.BundleManifest``)\non the wire unchanged \u2014 the panel shows what a bundle holds (``counts``)\nand what it was made under (the embedding model and dimension, a RAG\nbundle's ingest settings, a graph bundle's engine format, the stale\nflag) straight from the manifest.",
+        "description": "A backup bundle's ``bundle.json``, as the backups list reports it.\n\nThe file format's own model (``varagity.backup.bundle.BundleManifest``)\non the wire unchanged \u2014 the panel shows what a bundle holds (``counts``)\nand what it was made under (the embedding model and dimension, a RAG\nbundle's ingest settings, a graph bundle's engine format, the stale\nflag) straight from the manifest.",
         "properties": {
           "corpus": {
             "enum": [
@@ -424,7 +424,7 @@
         "type": "object"
       },
       "BundleOut": {
-        "description": "One bundle file in ``GET /api/backups/{corpus}`` (ADR-019).\n\nThe verdict fields are the *cheap* check \u2014 the zip's directory and its\nmanifest, never a hash (a restore hashes every member as it loads it,\nbefore anything takes effect). A bundle damaged inside an intact zip\ntherefore lists as restorable until a restore fails on it; from then\non, until its size or mtime changes, it lists as damaged (and a\nrestore of it is refused up front).\n\nAttributes:\n    name: The bundle's file name in the corpus's ``varagity-exports/``\n        folder \u2014 the key the download and restore routes take.\n    size_bytes: Its size on disk.\n    modified_at: Its mtime (UTC).\n    manifest: Its ``bundle.json``, or ``None`` when the file has none or\n        it is unreadable \u2014 a zip copied into the folder by hand is\n        listed, never hidden.\n    restorable: Whether nothing the cheap check sees refuses a restore.\n    reason: Why the bundle can't be restored (``None`` when it can): an\n        unreadable manifest, another format version or corpus, another\n        embedding model or dimension, a graph bundle another engine (or\n        another major.minor version of this one) wrote, an unsafe or\n        unexpected member, a member whose recorded size differs from the\n        zip's, or a damage a restore already found.\n    drift: The reingest-affecting settings the bundle's rows were made\n        under that differ from this stack's \u2014 restoring it flags the\n        corpus stale. Empty when they match (or there is no manifest).",
+        "description": "One bundle file in ``GET /api/backups/{corpus}``.\n\nThe verdict fields are the *cheap* check \u2014 the zip's directory and its\nmanifest, never a hash (a restore hashes every member as it loads it,\nbefore anything takes effect). A bundle damaged inside an intact zip\ntherefore lists as restorable until a restore fails on it; from then\non, until its size or mtime changes, it lists as damaged (and a\nrestore of it is refused up front).\n\nAttributes:\n    name: The bundle's file name in the corpus's ``varagity-exports/``\n        folder \u2014 the key the download and restore routes take.\n    modified_at: Its mtime (UTC).\n    manifest: Its ``bundle.json``, or ``None`` when the file has none or\n        it is unreadable \u2014 a zip copied into the folder by hand is\n        listed, never hidden.\n    restorable: Whether nothing the cheap check sees refuses a restore.\n    reason: Why the bundle can't be restored (``None`` when it can): an\n        unreadable manifest, another format version or corpus, another\n        embedding model or dimension, a graph bundle another engine (or\n        another major.minor version of this one) wrote, an unsafe or\n        unexpected member, a member whose recorded size differs from the\n        zip's, or a damage a restore already found.\n    drift: The reingest-affecting settings the bundle's rows were made\n        under that differ from this stack's \u2014 restoring it flags the\n        corpus stale. Empty when they match (or there is no manifest).",
         "properties": {
           "drift": {
             "items": {
@@ -485,7 +485,7 @@
       },
       "ChatOverrides": {
         "additionalProperties": false,
-        "description": "Per-request overrides of query-time settings (spec_v2 \u00a74.2).\n\nUnknown fields are rejected so a typo'd override fails loudly instead\nof silently running with defaults.\n\nAttributes:\n    retrieval_method: Registry name of the retrieval method for this\n        question only (``semantic`` | ``bm25`` | ``hybrid`` |\n        ``reranked`` | ``hyde``).\n    top_k: Number of chunks retrieved for this question only.\n    chat_engine: Registry name of the chat engine for this question\n        only (``simple`` | ``condense_context`` \u2014 spec_v3 \u00a74.2).",
+        "description": "Per-request overrides of query-time settings.\n\nUnknown fields are rejected so a typo'd override fails loudly instead\nof silently running with defaults.\n\nAttributes:\n    retrieval_method: Registry name of the retrieval method for this\n        question only (``semantic`` | ``bm25`` | ``hybrid`` |\n        ``reranked`` | ``hyde``).\n    chat_engine: Registry name of the chat engine for this question\n        only (``simple`` | ``condense_context``).",
         "properties": {
           "chat_engine": {
             "anyOf": [
@@ -526,7 +526,7 @@
         "type": "object"
       },
       "ChatRequest": {
-        "description": "Body of ``POST /api/chat`` (spec_v2 \u00a74.2, spec_graphrag \u00a74.2).\n\nAttributes:\n    query: The user's question.\n    conversation_id: Existing conversation to append the turn to; a new\n        conversation is created when omitted.\n    overrides: Optional per-request setting overrides.\n    corpus: Which corpus to answer from \u2014 ``\"rag\"`` (the chunk corpus,\n        the default when omitted) or ``\"graph\"`` (the message archive).\n        The **router-fillable** field: automatic routing is out of scope\n        (spec_graphrag \u00a76), so today the composer sets it and later a\n        router fills the same field, changing no contract.",
+        "description": "Body of ``POST /api/chat``.\n\nAttributes:\n    conversation_id: Existing conversation to append the turn to; a new\n        conversation is created when omitted.\n    corpus: Which corpus to answer from \u2014 ``\"rag\"`` (the chunk corpus,\n        the default when omitted) or ``\"graph\"`` (the message archive).\n        The **router-fillable** field: automatic routing is out of\n        scope, so today the composer sets it and later a router fills\n        the same field, changing no contract.",
         "properties": {
           "conversation_id": {
             "anyOf": [
@@ -577,7 +577,7 @@
         "type": "object"
       },
       "ConfigResponse": {
-        "description": "Response of ``GET /api/config`` \u2014 static capabilities (spec_v2 \u00a74.2).\n\nThe GUI builds its settings controls from this, so a newly registered\nimplementation (one file + one import) appears in the UI automatically.\n\nAttributes:\n    retrievers: Registered retrieval method names.\n    chunkers: Registered chunking strategy names.\n    ocr_engines: Available OCR engine names.\n    model_types: Valid ``get_model`` types.\n    llm_model_types: The chat-capable subset of ``model_types`` \u2014 the\n        ``CHAT_MODEL_TYPE`` vocabulary the composer quick-toggle offers.\n    ranges: Valid ranges for the numeric query-time knobs, keyed by\n        setting name (lowercase).\n    upload_max_mb: Effective per-file upload cap (``UPLOAD_MAX_MB``) \u2014\n        the dropzone validates against it client-side.\n    allowed_extensions: Effective ingestable extensions\n        (``ALLOWED_EXTENSIONS``, normalized with leading dots), sorted.\n    preview_enabled: Whether the page-preview endpoints are on\n        (``PREVIEW_ENABLED``, read-only here \u2014 the knob is env-only) \u2014\n        off, the GUI skips preview eligibility entirely.",
+        "description": "Response of ``GET /api/config`` \u2014 static capabilities.\n\nThe GUI builds its settings controls from this, so a newly registered\nimplementation (one file + one import) appears in the UI automatically.\n\nAttributes:\n    llm_model_types: The chat-capable subset of ``model_types`` \u2014 the\n        ``CHAT_MODEL_TYPE`` vocabulary the composer quick-toggle offers.\n    ranges: Valid ranges for the numeric query-time knobs, keyed by\n        setting name (lowercase).\n    upload_max_mb: Effective per-file upload cap (``UPLOAD_MAX_MB``) \u2014\n        the dropzone validates against it client-side.\n    allowed_extensions: Effective ingestable extensions\n        (``ALLOWED_EXTENSIONS``, normalized with leading dots), sorted.\n    preview_enabled: Whether the page-preview endpoints are on\n        (``PREVIEW_ENABLED``, read-only here \u2014 the knob is env-only) \u2014\n        off, the GUI skips preview eligibility entirely.",
         "properties": {
           "allowed_extensions": {
             "items": {
@@ -672,7 +672,7 @@
         "type": "object"
       },
       "ConversationDetailOut": {
-        "description": "Response of ``GET /api/conversations/{id}`` \u2014 the full transcript.\n\nAttributes:\n    conversation_id: The app-generated id.\n    title: Current title.\n    created_at: Creation timestamp.\n    updated_at: Last-turn timestamp.\n    messages: All messages, oldest first, each with its sources.",
+        "description": "Response of ``GET /api/conversations/{id}`` \u2014 the full transcript.\n\nAttributes:\n    messages: All messages, oldest first, each with its sources.",
         "properties": {
           "conversation_id": {
             "title": "Conversation Id",
@@ -711,7 +711,7 @@
         "type": "object"
       },
       "ConversationSummaryOut": {
-        "description": "One conversation in the ``GET /api/conversations`` list.\n\nAttributes:\n    conversation_id: The app-generated id.\n    title: Current title.\n    created_at: Creation timestamp.\n    updated_at: Last-turn timestamp (list ordering key).\n    message_count: Number of persisted messages.\n    group_id: Sidebar group the conversation is filed under (``None``\n        = ungrouped).",
+        "description": "One conversation in the ``GET /api/conversations`` list.\n\nAttributes:\n    updated_at: Last-turn timestamp (list ordering key).\n    group_id: Sidebar group the conversation is filed under (``None``\n        = ungrouped).",
         "properties": {
           "conversation_id": {
             "title": "Conversation Id",
@@ -780,7 +780,7 @@
         "type": "object"
       },
       "DeltaEvent": {
-        "description": "Payload of the SSE ``reasoning`` and ``token`` events.\n\nAttributes:\n    delta: The next text fragment, in stream order.",
+        "description": "Payload of the SSE ``reasoning`` and ``token`` events: the next text fragment.",
         "properties": {
           "delta": {
             "title": "Delta",
@@ -795,7 +795,7 @@
       },
       "DocumentBulkDeleteRequest": {
         "additionalProperties": false,
-        "description": "Body of ``POST /api/documents/delete`` (spec_v2 \u00a74.2).\n\nAttributes:\n    doc_ids: The documents to remove, at least one. Duplicates collapse\n        and unknown ids are reported rather than fatal, so the corpus\n        table's selection can be posted as-is.",
+        "description": "Body of ``POST /api/documents/delete``.\n\nAttributes:\n    doc_ids: The documents to remove, at least one. Duplicates collapse\n        and unknown ids are reported rather than fatal, so the corpus\n        table's selection can be posted as-is.",
         "properties": {
           "doc_ids": {
             "items": {
@@ -813,7 +813,7 @@
         "type": "object"
       },
       "DocumentBulkDeleteResponse": {
-        "description": "Response of ``POST /api/documents/delete`` (spec_v2 \u00a74.2).\n\nAttributes:\n    deleted: Per-document outcomes, in requested order (duplicates\n        collapsed) \u2014 the same shape a single delete returns.\n    not_found: Requested ids that no longer had a ``documents`` row.\n        Reported, never fatal: a concurrent delete (another tab, a\n        reingest) must not fail the rest of the batch.",
+        "description": "Response of ``POST /api/documents/delete``.\n\nAttributes:\n    deleted: Per-document outcomes, in requested order (duplicates\n        collapsed) \u2014 the same shape a single delete returns.\n    not_found: Requested ids that no longer had a ``documents`` row.\n        Reported, never fatal: a concurrent delete (another tab, a\n        reingest) must not fail the rest of the batch.",
         "properties": {
           "deleted": {
             "items": {
@@ -838,7 +838,7 @@
         "type": "object"
       },
       "DocumentDeleteResponse": {
-        "description": "Response of ``DELETE /api/documents/{doc_id}`` (spec_v2 \u00a74.2).\n\nAlso one entry of a bulk delete's ``deleted`` list.\n\nAttributes:\n    doc_id: The deleted document.\n    chunks_deleted: Chunks removed (the pgvector count; the\n        Elasticsearch ``delete_by_query`` removes the same identity-\n        addressed set).\n    file_removed: Whether the source file was also deleted from\n        ``DOCS_PATH`` (requested via ``?remove_file=true`` and only\n        honored inside the corpus directory).",
+        "description": "Response of ``DELETE /api/documents/{doc_id}``.\n\nAlso one entry of a bulk delete's ``deleted`` list.\n\nAttributes:\n    chunks_deleted: Chunks removed (the pgvector count; the\n        Elasticsearch ``delete_by_query`` removes the same identity-\n        addressed set).\n    file_removed: Whether the source file was also deleted from\n        ``DOCS_PATH`` (requested via ``?remove_file=true`` and only\n        honored inside the corpus directory).",
         "properties": {
           "chunks_deleted": {
             "title": "Chunks Deleted",
@@ -862,7 +862,7 @@
         "type": "object"
       },
       "DocumentOut": {
-        "description": "One corpus document in the ``GET /api/documents`` list (spec_v2 \u00a74.2).\n\nAttributes:\n    doc_id: The document's stable id.\n    file_name: Base name of the source file.\n    source: Absolute file path recorded at ingest time.\n    relative_path: The source's path relative to the corpus directory\n        (``DOCS_PATH``), POSIX-separated \u2014 folder uploads (spec_v3\n        \u00a75.2) keep their structure, and this is the GUI's grouping key\n        for folding the corpus table back into those folders. ``None``\n        when the source doesn't resolve inside ``DOCS_PATH`` (a\n        document ingested from elsewhere lists flat).\n    file_type: File extension without the dot (``pdf``, ``docx``, \u2026).\n    content_hash: sha256 of the source file's bytes at ingest time.\n    n_chunks: Chunks ingested (``0`` = no extractable text).\n    ingested_at: When the document (last) landed in the stores.\n    extraction_mix: Chunk count per extraction method (``text`` /\n        ``ocr`` / ``ocr_fallback``).",
+        "description": "One corpus document in the ``GET /api/documents`` list.\n\nAttributes:\n    source: Absolute file path recorded at ingest time.\n    relative_path: The source's path relative to the corpus directory\n        (``DOCS_PATH``), POSIX-separated \u2014 folder uploads keep their\n        structure, and this is the GUI's grouping key for folding the\n        corpus table back into those folders. ``None`` when the source\n        doesn't resolve inside ``DOCS_PATH`` (a document ingested from\n        elsewhere lists flat).\n    file_type: File extension without the dot (``pdf``, ``docx``, \u2026).\n    content_hash: sha256 of the source file's bytes at ingest time.\n    n_chunks: Chunks ingested (``0`` = no extractable text).\n    ingested_at: When the document (last) landed in the stores.\n    extraction_mix: Chunk count per extraction method (``text`` /\n        ``ocr`` / ``ocr_fallback``).",
         "properties": {
           "content_hash": {
             "title": "Content Hash",
@@ -926,7 +926,7 @@
         "type": "object"
       },
       "DoneEvent": {
-        "description": "Payload of the terminal SSE ``done`` event (spec_v2 \u00a74.3).\n\nAttributes:\n    message_id: Persisted assistant message id.\n    conversation_id: The conversation the turn was persisted into (the\n        one just created, when the request named none).\n    answer: The full, ``<think>``-stripped answer (authoritative \u2014 the\n        streamed deltas are best-effort display).\n    usage: Token usage and per-stage latency.",
+        "description": "Payload of the terminal SSE ``done`` event.\n\nAttributes:\n    conversation_id: The conversation the turn was persisted into (the\n        one just created, when the request named none).\n    answer: The full, ``<think>``-stripped answer (authoritative \u2014 the\n        streamed deltas are best-effort display).",
         "properties": {
           "answer": {
             "title": "Answer",
@@ -978,7 +978,7 @@
         "type": "object"
       },
       "ErrorBody": {
-        "description": "The machine-readable error inside the envelope (spec_v2 \u00a74.1).\n\nAttributes:\n    code: Stable, machine-readable code (e.g. ``\"es_unreachable\"``) the\n        GUI maps to an actionable banner.\n    message: Human-readable detail.",
+        "description": "The machine-readable error inside the envelope.\n\nAttributes:\n    code: Stable, machine-readable code (e.g. ``\"es_unreachable\"``) the\n        GUI maps to an actionable banner.",
         "properties": {
           "code": {
             "title": "Code",
@@ -997,7 +997,7 @@
         "type": "object"
       },
       "ErrorEvent": {
-        "description": "Payload of the in-band SSE ``error`` event.\n\nEmitted when the pipeline fails after the stream already opened (the\n200 headers are gone \u2014 status can't change; spec_v2 plan decision #7).\n\nAttributes:\n    code: Stable, machine-readable code.\n    message: Human-readable detail.",
+        "description": "Payload of the in-band SSE ``error`` event.\n\nEmitted when the pipeline fails after the stream already opened: the\n200 headers are gone, so the status can't change.",
         "properties": {
           "code": {
             "title": "Code",
@@ -1016,7 +1016,7 @@
         "type": "object"
       },
       "ErrorResponse": {
-        "description": "The structured error envelope every non-2xx response carries.\n\nAttributes:\n    error: The error body.",
+        "description": "The structured error envelope every non-2xx response carries.",
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ErrorBody"
@@ -1029,7 +1029,7 @@
         "type": "object"
       },
       "EvalRunOut": {
-        "description": "One saved eval run in ``GET /api/evals`` \u2014 a row of the ``/evals`` picker.\n\nMirrors ``varagity.eval.runs.RunSummary`` field for field: the\nroute reads each file in ``data/eval/results/`` through\n``varagity.eval.runs.list_runs`` and returns what it found, so a run\nthe evals saved a moment ago lists at once, and one caught half-written\nlists too (as ``unreadable``) instead of going missing.\n\nAttributes:\n    name: The file's stem (``20261203T224004Z-cookbook``) \u2014 the run's id\n        in the page's URL.\n    kind: The document's own ``kind`` (``retrieval_matrix``,\n        ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,\n        ``graph_eval``); ``unreadable`` when the file is not a JSON\n        object the API can send (opening it answers\n        ``422 eval_run_unreadable``), ``unknown`` when it is one that\n        names no kind.\n    timestamp: When the run was saved (UTC): the document's\n        ``timestamp``, else the stamp in its name.\n    corpus: What the run measured, when the file says: a cookbook run's\n        dataset as ``repo@commit``, else the corpus path, else the\n        conversation fixtures folder, else a graph run's corpus stem.\n    n_queries: How many questions it asked: ``n_queries``, else a chat\n        run's ``n_turns``, else an OCR run's ``n_scanned_queries``.\n    chartable: Whether the page can chart it \u2014 a matrix or cookbook run\n        whose every config carries its label and index group, and whose\n        ``k_values`` hold a k the page reads: a finite number.\n    size_bytes: The file's size.",
+        "description": "One saved eval run in ``GET /api/evals`` \u2014 a row of the ``/evals`` picker.\n\nMirrors ``varagity.eval.runs.RunSummary`` field for field: the\nroute reads each file in ``data/eval/results/`` through\n``varagity.eval.runs.list_runs`` and returns what it found, so a run\nthe evals saved a moment ago lists at once, and one caught half-written\nlists too (as ``unreadable``) instead of going missing.\n\nAttributes:\n    name: The file's stem (``20261203T224004Z-cookbook``) \u2014 the run's id\n        in the page's URL.\n    kind: The document's own ``kind`` (``retrieval_matrix``,\n        ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,\n        ``graph_eval``); ``unreadable`` when the file is not a JSON\n        object the API can send (opening it answers\n        ``422 eval_run_unreadable``), ``unknown`` when it is one that\n        names no kind.\n    timestamp: When the run was saved (UTC): the document's\n        ``timestamp``, else the stamp in its name.\n    corpus: What the run measured, when the file says: a cookbook run's\n        dataset as ``repo@commit``, else the corpus path, else the\n        conversation fixtures folder, else a graph run's corpus stem.\n    n_queries: How many questions it asked: ``n_queries``, else a chat\n        run's ``n_turns``, else an OCR run's ``n_scanned_queries``.\n    chartable: Whether the page can chart it \u2014 a matrix or cookbook run\n        whose every config carries its label and index group, and whose\n        ``k_values`` hold a k the page reads: a finite number.",
         "properties": {
           "chartable": {
             "title": "Chartable",
@@ -1107,7 +1107,7 @@
         "type": "object"
       },
       "GraphBuildLogEvent": {
-        "description": "Payload of the graph-build SSE ``log`` event.\n\nRelayed ``varagity.graph`` log records (the parse summaries, the build\ndiff's new/changed/unchanged counts, per-document failures), so the\nbrowser sees what the server log would show.\n\nAttributes:\n    level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).\n    message: The formatted log message.",
+        "description": "Payload of the graph-build SSE ``log`` event: a relayed ``varagity.graph`` record.",
         "properties": {
           "level": {
             "title": "Level",
@@ -1126,7 +1126,7 @@
         "type": "object"
       },
       "GraphBuildProgressEvent": {
-        "description": "Payload of the graph-build SSE ``progress`` event.\n\nTwo phases, because a graph build has two very different clocks:\n``scan``/``parse`` walk the corpus directory in seconds, then\n``index``/``process`` hand the merged messages to the engine and sample\nits own document statuses for hours (the extraction pass \u2014 ADR-017's\n7.17 s/message).\n\nAttributes:\n    stage: ``scan`` | ``parse`` | ``bound`` | ``reset`` | ``index`` |\n        ``process``.\n    file: The file being parsed (``None`` outside ``parse``).\n    current: Intra-stage progress (files parsed so far; messages kept by\n        ``bound``).\n    total: Stage denominator (files found, messages parsed).\n    docs_done: Documents the engine reports as processed (``process``).\n    docs_total: Documents the engine holds in any status (``process``).",
+        "description": "Payload of the graph-build SSE ``progress`` event.\n\nTwo phases, because a graph build has two very different clocks:\n``scan``/``parse`` walk the corpus directory in seconds, then\n``index``/``process`` hand the merged messages to the engine and sample\nits own document statuses for hours (the extraction pass).\n\nAttributes:\n    stage: ``scan`` | ``parse`` | ``bound`` | ``reset`` | ``index`` |\n        ``process``.\n    file: The file being parsed (``None`` outside ``parse``).\n    current: Intra-stage progress (files parsed so far; messages kept by\n        ``bound``).\n    total: Stage denominator (files found, messages parsed).\n    docs_done: Documents the engine reports as processed (``process``).\n    docs_total: Documents the engine holds in any status (``process``).",
         "properties": {
           "current": {
             "anyOf": [
@@ -1201,7 +1201,7 @@
       },
       "GraphBuildRequest": {
         "additionalProperties": false,
-        "description": "Body of ``POST /api/graph/build`` (spec_graphrag \u00a75.2).\n\nAttributes:\n    reingest: Wipe the engine's working directory and index from\n        scratch. The **only** thing that clears the graph-stale flag\n        (stage-2 decision #16) \u2014 and the only reason to pay a full\n        backfill twice.\n    message_limit: Index at most this many messages, newest first \u2014 the\n        bounded escape hatch that makes a minutes-long spot check\n        possible on an archive whose full build runs for days. A bounded\n        build never prunes: its render is partial by construction, so\n        documents it does not mention are kept, not deleted.\n    since: Ignore messages older than this date (the other half of the\n        bound; same no-prune rule).",
+        "description": "Body of ``POST /api/graph/build``.\n\nAttributes:\n    reingest: Wipe the engine's working directory and index from\n        scratch. The **only** thing that clears the graph-stale flag \u2014\n        and the only reason to pay a full backfill twice.\n    message_limit: Index at most this many messages, newest first \u2014 the\n        bounded escape hatch that makes a minutes-long spot check\n        possible on an archive whose full build runs for days. A bounded\n        build never prunes: its render is partial by construction, so\n        documents it does not mention are kept, not deleted.\n    since: Ignore messages older than this date (the other half of the\n        bound; same no-prune rule).",
         "properties": {
           "message_limit": {
             "anyOf": [
@@ -1237,7 +1237,7 @@
         "type": "object"
       },
       "GraphBuildRunOut": {
-        "description": "One graph build run's state (``POST /api/graph/build`` + its stream).\n\nAttributes:\n    run_id: The run handle.\n    state: ``running`` | ``completed`` | ``failed``.\n    reingest: Whether the run wiped the working directory first.\n    bounded: Whether ``message_limit``/``since`` narrowed the render (a\n        bounded run deliberately skips the removal pass).\n    message_limit: The requested message cap, if any.\n    since: The requested date floor, if any.\n    started_at: When the run started.\n    finished_at: When it reached a terminal state (``None`` while\n        running).\n    summary: The final counters (terminal states only; a run that died\n        before the engine returned carries ``None``).\n    error: The run-level failure (``failed`` only; per-document failures\n        ride in ``summary.failures`` and the document statuses).",
+        "description": "One graph build run's state (``POST /api/graph/build`` + its stream).\n\nAttributes:\n    state: ``running`` | ``completed`` | ``failed``.\n    reingest: Whether the run wiped the working directory first.\n    bounded: Whether ``message_limit``/``since`` narrowed the render (a\n        bounded run deliberately skips the removal pass).\n    summary: The final counters (terminal states only; a run that died\n        before the engine returned carries ``None``).\n    error: The run-level failure (``failed`` only; per-document failures\n        ride in ``summary.failures`` and the document statuses).",
         "properties": {
           "bounded": {
             "title": "Bounded",
@@ -1328,7 +1328,7 @@
         "type": "object"
       },
       "GraphBuildStatusEvent": {
-        "description": "Payload of the graph-build SSE ``status`` event.\n\nThe stream's first frame (a snapshot on connect) and its last (the\nterminal state). ``run=None`` means no build has run in this API\nprocess \u2014 the stream closes immediately after.\n\nAttributes:\n    run: The current (or last) run, if any.",
+        "description": "Payload of the graph-build SSE ``status`` event: the current or last run, if any.",
         "properties": {
           "run": {
             "anyOf": [
@@ -1411,7 +1411,7 @@
         "type": "object"
       },
       "GraphDocumentDeleteResponse": {
-        "description": "Response of ``DELETE /api/graph/documents/{name}``.\n\nAttributes:\n    relative_path: The removed file's path under ``GRAPH_DOCS_PATH``.\n    graph_stale: Whether the graph is now flagged stale \u2014 it keeps the\n        deleted file's messages until the next rebuild, and saying so is\n        the honest alternative to silently diverging (stage-2 decision\n        #16). ``False`` only when the flag could not be persisted.",
+        "description": "Response of ``DELETE /api/graph/documents/{name}``.\n\nAttributes:\n    graph_stale: Whether the graph is now flagged stale \u2014 it keeps the\n        deleted file's messages until the next rebuild, and saying so is\n        the honest alternative to silently diverging. ``False`` only\n        when the flag could not be persisted.",
         "properties": {
           "graph_stale": {
             "title": "Graph Stale",
@@ -1430,7 +1430,7 @@
         "type": "object"
       },
       "GraphDocumentOut": {
-        "description": "One file in the ``GET /api/graph/documents`` list (spec_graphrag \u00a710.2).\n\nUnlike the chunk-RAG corpus list \u2014 which reports the ``documents``\n*table* \u2014 this is a directory listing: the graph's own record of what it\nindexed lives in the engine's workdir, and the tab's job is to show what\nhas been dropped in. Non-source files (a contacts list, the ``-wal`` /\n``-shm`` sidecars a ``chat.db`` needs) are listed too, with a ``None``\n``doc_id``: they are on disk and the user put them there.\n\nAttributes:\n    name: Base name of the file.\n    relative_path: Its POSIX path relative to ``GRAPH_DOCS_PATH`` (the\n        delete route's key).\n    size_bytes: Size on disk.\n    modified_at: The file's mtime.\n    doc_id: The stable id a build derives for it (path relative to\n        ``GRAPH_DOCS_PATH`` + byte hash), or ``None`` when no build has\n        scanned this file yet \u2014 or when no registered message source\n        claims it.\n    parse: What the last scan parsed out of it, or ``None`` when no\n        build has scanned it (parsing a multi-gigabyte database is a\n        build's job, not a list request's).",
+        "description": "One file in the ``GET /api/graph/documents`` list.\n\nUnlike the chunk-RAG corpus list \u2014 which reports the ``documents``\n*table* \u2014 this is a directory listing: the graph's own record of what it\nindexed lives in the engine's workdir, and the tab's job is to show what\nhas been dropped in. Non-source files (a contacts list, the ``-wal`` /\n``-shm`` sidecars a ``chat.db`` needs) are listed too, with a ``None``\n``doc_id``: they are on disk and the user put them there.\n\nAttributes:\n    relative_path: Its POSIX path relative to ``GRAPH_DOCS_PATH`` (the\n        delete route's key).\n    doc_id: The stable id a build derives for it (path relative to\n        ``GRAPH_DOCS_PATH`` + byte hash), or ``None`` when no build has\n        scanned this file yet \u2014 or when no registered message source\n        claims it.\n    parse: What the last scan parsed out of it, or ``None`` when no\n        build has scanned it (parsing a multi-gigabyte database is a\n        build's job, not a list request's).",
         "properties": {
           "doc_id": {
             "anyOf": [
@@ -1510,7 +1510,7 @@
         "type": "object"
       },
       "GraphEntityOut": {
-        "description": "One entity the graph retrieval surfaced (spec_graphrag \u00a710.2).\n\nAttributes:\n    name: The entity's canonical name, as the engine resolved it.\n    type: The engine's entity type/category (``None`` when untyped) \u2014\n        what the evidence chips and the graph view color by, LightRAG\n        having no community tier (ADR-017).\n    summary: The engine's description of the entity.",
+        "description": "One entity the graph retrieval surfaced.\n\nAttributes:\n    name: The entity's canonical name, as the engine resolved it.\n    type: The engine's entity type/category (``None`` when untyped) \u2014\n        what the evidence chips and the graph view color by, LightRAG\n        having no community tier.",
         "properties": {
           "name": {
             "title": "Name",
@@ -1548,7 +1548,7 @@
         "type": "object"
       },
       "GraphExportEdgeOut": {
-        "description": "One relation in the drawable graph slice (spec_graphrag \u00a74.4).\n\nAttributes:\n    id: Stable edge identity within the slice (``source-target``).\n    source: Name of the edge's source entity.\n    target: Name of the edge's target entity.\n    label: Short relation label/keywords (``None`` when unlabelled).\n    description: The engine's longer description of the relation.",
+        "description": "One relation in the drawable graph slice.\n\nAttributes:\n    id: Stable edge identity within the slice (``source-target``).",
         "properties": {
           "description": {
             "anyOf": [
@@ -1594,7 +1594,7 @@
         "type": "object"
       },
       "GraphExportNodeOut": {
-        "description": "One entity in the drawable graph slice (spec_graphrag \u00a74.4).\n\nAttributes:\n    id: The entity's canonical name \u2014 also the node's identity in the\n        view and the key the entity-detail route takes.\n    entity_type: The engine's type/category. **This is what the view\n        colors and groups by**: LightRAG builds no community tier, so\n        type is the honest clustering rather than a faked one (ADR-017).\n        ``None`` for an untyped node.\n    description: The engine's merged description of the entity.\n    degree: How many of *this slice's* edges touch the node \u2014 the size\n        channel in the view. A subgraph degree, not a whole-graph one:\n        the export is capped, so the number describes the picture drawn.",
+        "description": "One entity in the drawable graph slice.\n\nAttributes:\n    id: The entity's canonical name \u2014 also the node's identity in the\n        view and the key the entity-detail route takes.\n    entity_type: The engine's type/category. **This is what the view\n        colors and groups by**: LightRAG builds no community tier, so\n        type is the honest clustering rather than a faked one.\n        ``None`` for an untyped node.\n    degree: How many of *this slice's* edges touch the node \u2014 the size\n        channel in the view. A subgraph degree, not a whole-graph one:\n        the export is capped, so the number describes the picture drawn.",
         "properties": {
           "degree": {
             "default": 0,
@@ -1635,7 +1635,7 @@
         "type": "object"
       },
       "GraphExportOut": {
-        "description": "Response of ``GET /api/graph/export`` \u2014 what the graph view draws.\n\nAttributes:\n    nodes: The exported entities, engine order (degree-descending for a\n        whole-graph export, so the cap keeps the most connected).\n    edges: Every edge between exported nodes.\n    truncated: Whether the cap hid nodes the graph actually holds. The\n        view **must** surface this rather than implying it drew\n        everything \u2014 an honest partial picture, per \u00a74.4's scale ceiling.",
+        "description": "Response of ``GET /api/graph/export`` \u2014 what the graph view draws.\n\nAttributes:\n    nodes: The exported entities, engine order (degree-descending for a\n        whole-graph export, so the cap keeps the most connected).\n    edges: Every edge between exported nodes.\n    truncated: Whether the cap hid nodes the graph actually holds. The\n        view **must** surface this rather than implying it drew\n        everything \u2014 an honest partial picture.",
         "properties": {
           "edges": {
             "default": [],
@@ -1663,7 +1663,7 @@
         "type": "object"
       },
       "GraphParseSummary": {
-        "description": "What the last build's scan found inside one graph source file.\n\nAttributes:\n    messages: Recoverable messages parsed from the file.\n    threads: Distinct conversations they belong to.\n    first: Oldest message timestamp (``None`` for an empty parse).\n    last: Newest message timestamp (``None`` for an empty parse).",
+        "description": "What the last build's scan found inside one graph source file.\n\nAttributes:\n    messages: Recoverable messages parsed from the file.\n    threads: Distinct conversations they belong to.",
         "properties": {
           "first": {
             "anyOf": [
@@ -1706,7 +1706,7 @@
         "type": "object"
       },
       "GraphRelationOut": {
-        "description": "One relation the graph retrieval surfaced (spec_graphrag \u00a710.2).\n\nAttributes:\n    source: Name of the edge's source entity.\n    target: Name of the edge's target entity.\n    label: Short relation label/keywords (``None`` when unlabelled).\n    description: The engine's longer description \u2014 the *fact* the answer\n        grounds on.",
+        "description": "One relation the graph retrieval surfaced.\n\nAttributes:\n    description: The engine's longer description \u2014 the *fact* the answer\n        grounds on.",
         "properties": {
           "description": {
             "anyOf": [
@@ -1749,7 +1749,7 @@
         "type": "object"
       },
       "GraphRetrievalPayload": {
-        "description": "The graph half of the SSE ``retrieval`` event (spec_graphrag \u00a74.3).\n\nAttributes:\n    mode: The engine query mode the turn retrieved with\n        (``GRAPH_QUERY_MODE``).\n    entities: Entities the retrieval surfaced.\n    relations: Relations the retrieval surfaced.\n    transcripts: The cited transcript days, best first \u2014 the cards a\n        citation chip resolves to, labelled ``\"{thread} ({span})\"``.",
+        "description": "The graph half of the SSE ``retrieval`` event.\n\nAttributes:\n    mode: The engine query mode the turn retrieved with\n        (``GRAPH_QUERY_MODE``).\n    transcripts: The cited transcript days, best first \u2014 the cards a\n        citation chip resolves to, labelled ``\"{thread} ({span})\"``.",
         "properties": {
           "entities": {
             "default": [],
@@ -1787,7 +1787,7 @@
         "type": "object"
       },
       "GraphStatusOut": {
-        "description": "Response of ``GET /api/graph/status`` \u2014 the graph tab's poll surface.\n\nEvery size field is optional because \"nothing has been built here yet\"\nand \"the engine would not say\" are both real states, and reporting them\nas ``0`` would read like an empty graph (the honesty rule\n``varagity.graph.records.GraphStats`` sets).\n\nAttributes:\n    enabled: The ``GRAPH_ENABLED`` kill switch.\n    stale: Whether a source file was deleted since the last rebuild.\n    building: Whether a build is running in this API process.\n    documents: The engine's document counts by status (its own\n        vocabulary: ``pending``, ``processing``, ``processed``,\n        ``failed``, \u2026); empty when nothing has been indexed.\n    entities: Entity count from the workdir's summary sidecar.\n    relations: Relation count from the same.\n    message_guids: Messages the workdir's manifest accounts for.\n    workdir_files: Files in the engine's working directory that a\n        backup would copy (ADR-019) \u2014 ``0`` when nothing has been built.\n        The backup panel's \"nothing built yet\": the export route's own\n        ``nothing_to_export`` rule, so the two can never disagree (an\n        unopenable graph, or a first build killed before its summary,\n        still has files to back up and to replace).\n    last_build: The current (or last) build run in this API process.",
+        "description": "Response of ``GET /api/graph/status`` \u2014 the graph tab's poll surface.\n\nEvery size field is optional because \"nothing has been built here yet\"\nand \"the engine would not say\" are both real states, and reporting them\nas ``0`` would read like an empty graph (the honesty rule\n``varagity.graph.records.GraphStats`` sets).\n\nAttributes:\n    enabled: The ``GRAPH_ENABLED`` kill switch.\n    stale: Whether a source file was deleted since the last rebuild.\n    building: Whether a build is running in this API process.\n    documents: The engine's document counts by status (its own\n        vocabulary: ``pending``, ``processing``, ``processed``,\n        ``failed``, \u2026); empty when nothing has been indexed.\n    entities: Entity count from the workdir's summary sidecar.\n    relations: Relation count from the same.\n    message_guids: Messages the workdir's manifest accounts for.\n    workdir_files: Files in the engine's working directory that a\n        backup would copy \u2014 ``0`` when nothing has been built.\n        The backup panel's \"nothing built yet\": the export route's own\n        ``nothing_to_export`` rule, so the two can never disagree (an\n        unopenable graph, or a first build killed before its summary,\n        still has files to back up and to replace).\n    last_build: The current (or last) build run in this API process.",
         "properties": {
           "building": {
             "title": "Building",
@@ -1867,7 +1867,7 @@
         "type": "object"
       },
       "GraphTranscriptOut": {
-        "description": "One cited transcript day of a graph answer (spec_graphrag \u00a74.3).\n\nEvidence is **day-grain, not message-grain**: that is what the engines\ncan honestly attribute (ADR-017's priced regret), so this is the card\nthe evidence panel draws and the label the answer cites.\n\nAttributes:\n    doc_key: The transcript document key \u2014 the join back to the corpus.\n    thread_name: Human-facing thread label.\n    span: The document's day span (``YYYY-MM-DD`` or ``first..last``).\n    excerpt: The retrieved passage, capped for the wire.\n    message_count: Messages the graph's manifest accounts for in that\n        document (``0`` when it cannot say \u2014 never a claim of empty).",
+        "description": "One cited transcript day of a graph answer.\n\nEvidence is **day-grain, not message-grain**: that is what the engines\ncan honestly attribute, so this is the card the evidence panel draws and\nthe label the answer cites.\n\nAttributes:\n    doc_key: The transcript document key \u2014 the join back to the corpus.\n    span: The document's day span (``YYYY-MM-DD`` or ``first..last``).\n    excerpt: The retrieved passage, capped for the wire.\n    message_count: Messages the graph's manifest accounts for in that\n        document (``0`` when it cannot say \u2014 never a claim of empty).",
         "properties": {
           "doc_key": {
             "title": "Doc Key",
@@ -1948,7 +1948,7 @@
       },
       "GroupCreateRequest": {
         "additionalProperties": false,
-        "description": "Body of ``POST /api/groups``.\n\nAttributes:\n    name: Display name of the new group.",
+        "description": "Body of ``POST /api/groups``.",
         "properties": {
           "name": {
             "maxLength": 200,
@@ -1964,7 +1964,7 @@
         "type": "object"
       },
       "GroupOut": {
-        "description": "One sidebar conversation group (a user-created folder).\n\nAttributes:\n    group_id: The app-generated id.\n    name: Display name.\n    created_at: Creation timestamp.",
+        "description": "One sidebar conversation group (a user-created folder).",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -2024,7 +2024,7 @@
         "type": "object"
       },
       "IngestLogEvent": {
-        "description": "Payload of the ingest-status SSE ``log`` event.\n\nRelayed ``varagity.ingest`` log records (the per-file outcome lines the\nterminal shows: skipped-unchanged, no-text, failure tracebacks' heads),\nso the browser progress view mirrors the CLI run.\n\nAttributes:\n    level: The log level name (``INFO`` | ``WARNING`` | ``ERROR``).\n    message: The formatted log message.",
+        "description": "Payload of the ingest-status SSE ``log`` event: a relayed ``varagity.ingest`` record.",
         "properties": {
           "level": {
             "title": "Level",
@@ -2043,7 +2043,7 @@
         "type": "object"
       },
       "IngestProgressEvent": {
-        "description": "Payload of the ingest-status SSE ``progress`` event.\n\nOne frame per pipeline stage transition, mirroring the CLI's ``rich``\ndisplay: ``discover`` (with ``total`` files), then per file ``parse`` \u2192\n``chunk`` \u2192 ``contextualize`` (with per-chunk ``current``/``total``\nticks) \u2192 ``embed`` \u2192 ``store``, and a ``file_done`` frame carrying the\nfile's outcome plus the run-level progress counters.\n\nAttributes:\n    stage: ``discover`` | ``parse`` | ``chunk`` | ``contextualize`` |\n        ``embed`` | ``store`` | ``file_done``.\n    file: The file being processed (``None`` for ``discover``).\n    outcome: ``file_done`` only \u2014 ``ingested`` | ``skipped`` |\n        ``no_text`` | ``failed``.\n    current: Intra-stage progress (contextualized chunks so far).\n    total: Stage denominator (files for ``discover``, chunks for\n        ``chunk``/``contextualize``, texts for ``embed``).\n    files_done: Files finished so far (``file_done`` only).\n    files_total: Files discovered (``file_done`` only).",
+        "description": "Payload of the ingest-status SSE ``progress`` event.\n\nOne frame per pipeline stage transition, mirroring the CLI's ``rich``\ndisplay: ``discover`` (with ``total`` files), then per file ``parse`` \u2192\n``chunk`` \u2192 ``contextualize`` (with per-chunk ``current``/``total``\nticks) \u2192 ``embed`` \u2192 ``store``, and a ``file_done`` frame carrying the\nfile's outcome plus the run-level progress counters.\n\nAttributes:\n    file: The file being processed (``None`` for ``discover``).\n    outcome: ``file_done`` only \u2014 ``ingested`` | ``skipped`` |\n        ``no_text`` | ``failed``.\n    current: Intra-stage progress (contextualized chunks so far).\n    total: Stage denominator (files for ``discover``, chunks for\n        ``chunk``/``contextualize``, texts for ``embed``).\n    files_done: Files finished so far (``file_done`` only).\n    files_total: Files discovered (``file_done`` only).",
         "properties": {
           "current": {
             "anyOf": [
@@ -2129,7 +2129,7 @@
         "type": "object"
       },
       "IngestRunOut": {
-        "description": "One ingest run's state (``POST /api/ingest`` + the status stream).\n\nAttributes:\n    run_id: The run handle.\n    state: ``running`` | ``completed`` | ``failed``.\n    reingest: Whether the run re-processes unchanged files.\n    started_at: When the run started.\n    finished_at: When it reached a terminal state (``None`` while\n        running).\n    summary: The final counters (terminal states only; ``failed`` runs\n        may carry ``None`` when the flow died before summarizing).\n    error: The flow-level failure (``failed`` only; per-file failures\n        ride in ``summary.failed`` and the ``log`` events instead).",
+        "description": "One ingest run's state (``POST /api/ingest`` + the status stream).\n\nAttributes:\n    state: ``running`` | ``completed`` | ``failed``.\n    reingest: Whether the run re-processes unchanged files.\n    summary: The final counters (terminal states only; ``failed`` runs\n        may carry ``None`` when the flow died before summarizing).\n    error: The flow-level failure (``failed`` only; per-file failures\n        ride in ``summary.failed`` and the ``log`` events instead).",
         "properties": {
           "error": {
             "anyOf": [
@@ -2204,7 +2204,7 @@
         "type": "object"
       },
       "IngestStatusEvent": {
-        "description": "Payload of the ingest-status SSE ``status`` event.\n\nThe stream's first frame (a snapshot on connect) and its last (the\nterminal state). ``run=None`` means no ingest has run in this API\nprocess \u2014 the stream closes immediately after.\n\nAttributes:\n    run: The current (or last) run, if any.",
+        "description": "Payload of the ingest-status SSE ``status`` event: the current or last run, if any.",
         "properties": {
           "run": {
             "anyOf": [
@@ -2266,7 +2266,7 @@
         "type": "object"
       },
       "MessageOut": {
-        "description": "One persisted message in a transcript.\n\nAttributes:\n    message_id: The app-generated id.\n    role: ``\"user\"`` or ``\"assistant\"``.\n    content: The question or the generated answer.\n    created_at: Persistence timestamp.\n    retrieval_method: Retrieval method of an assistant turn.\n    latency_ms: Per-stage timings of an assistant turn.\n    reasoning: Captured ``<think>`` stream, if any.\n    condensed_query: The standalone search query that drove an\n        assistant turn's retrieval (spec_v3 \u00a78 \u2014 snapshot semantics,\n        like the sources: it explains a historical answer). ``None``\n        when the search used the user's words verbatim.\n    chat_engine: Registry name of the chat engine that produced an\n        assistant turn (``None`` for user turns and pre-v3 history).\n    target_corpus: The corpus the turn asked for (``\"rag\"`` |\n        ``\"graph\"``); ``None`` for user turns and pre-stage-2 history,\n        which clients read as chunk RAG. Recorded even when the graph\n        turn degraded \u2014 the request is part of the record (ADR-017).\n    graph_evidence: The graph retrieval's ``mode``/``entities``/\n        ``relations`` snapshot; ``None`` for chunk turns and for a\n        degraded graph turn, whose evidence is chunk-shaped in\n        ``sources``.\n    sources: The turn's snapshotted evidence, rank order.",
+        "description": "One persisted message in a transcript.\n\nAttributes:\n    role: ``\"user\"`` or ``\"assistant\"``.\n    retrieval_method: Retrieval method of an assistant turn.\n    latency_ms: Per-stage timings of an assistant turn.\n    reasoning: Captured ``<think>`` stream, if any.\n    condensed_query: The standalone search query that drove an\n        assistant turn's retrieval, snapshotted like the sources so it\n        explains a historical answer. ``None`` when the search used the\n        user's words verbatim.\n    chat_engine: Registry name of the chat engine that produced an\n        assistant turn (``None`` for user turns and pre-v3 history).\n    target_corpus: The corpus the turn asked for (``\"rag\"`` |\n        ``\"graph\"``); ``None`` for user turns and pre-stage-2 history,\n        which clients read as chunk RAG. Recorded even when the graph\n        turn degraded \u2014 the request is part of the record.\n    graph_evidence: The graph retrieval's ``mode``/``entities``/\n        ``relations`` snapshot; ``None`` for chunk turns and for a\n        degraded graph turn, whose evidence is chunk-shaped in\n        ``sources``.\n    sources: The turn's snapshotted evidence, rank order.",
         "properties": {
           "chat_engine": {
             "anyOf": [
@@ -2383,7 +2383,7 @@
         "type": "object"
       },
       "MessageSourceOut": {
-        "description": "One snapshotted evidence row of a persisted assistant turn.\n\nAttributes:\n    rank: Final rank in the answer's evidence (1-based).\n    chunk_id: Soft reference to the producing chunk \u2014 or, on a graph\n        turn, the cited transcript day's ``doc_key``.\n    trace: The spec_v2 \u00a79.1 snapshot: score, content, context, source\n        provenance, and the serialized retrieval trace. A graph turn's\n        rows carry the other shape (``kind=\"graph_transcript\"`` plus\n        thread/span/excerpt/guids), so clients branch on ``kind``.",
+        "description": "One snapshotted evidence row of a persisted assistant turn.\n\nAttributes:\n    rank: Final rank in the answer's evidence (1-based).\n    chunk_id: Soft reference to the producing chunk \u2014 or, on a graph\n        turn, the cited transcript day's ``doc_key``.\n    trace: A snapshot of score, content, context, source provenance,\n        and the serialized retrieval trace. A graph turn's rows carry\n        the other shape (``kind=\"graph_transcript\"`` plus\n        thread/span/excerpt/guids), so clients branch on ``kind``.",
         "properties": {
           "chunk_id": {
             "title": "Chunk Id",
@@ -2437,7 +2437,7 @@
         "type": "object"
       },
       "PreviewLocateRequest": {
-        "description": "Body of ``POST /api/documents/{doc_id}/preview/locate`` (ADR-010).\n\nAttributes:\n    text: The chunk content to locate \u2014 both wire shapes (the live\n        ``retrieval`` event and persisted ``message_sources`` snapshots)\n        already deliver it to the client, so history previews work\n        without any migration.",
+        "description": "Body of ``POST /api/documents/{doc_id}/preview/locate``.\n\nAttributes:\n    text: The chunk content to locate \u2014 both wire shapes (the live\n        ``retrieval`` event and persisted ``message_sources`` snapshots)\n        already deliver it to the client, so history previews work\n        without any migration.",
         "properties": {
           "text": {
             "maxLength": 20000,
@@ -2453,7 +2453,7 @@
         "type": "object"
       },
       "PreviewLocateResponse": {
-        "description": "Where a chunk's text lives in its source document (ADR-010).\n\n``available=False`` + ``reason`` covers every degradable condition\n(``preview_disabled`` | ``unsupported_type`` | ``file_missing`` |\n``file_changed`` | ``conversion_unavailable`` | ``conversion_failed`` |\n``no_match``) \u2014 the GUI falls back to the full-text view on any of\nthem, never a dead panel.\n\nAttributes:\n    available: Whether a page was located (the fields below are set).\n    reason: The degradable condition when ``available`` is false.\n    page: Best-matching page, 1-based.\n    page_count: Total pages in the document (also set on ``no_match``).\n    rects: Highlight rectangles for the chunk's text on that page.\n    coverage: The winning page's containment score in ``[0, 1]`` (also\n        set on ``no_match`` \u2014 the score that stayed below the floor).",
+        "description": "Where a chunk's text lives in its source document.\n\n``available=False`` + ``reason`` covers every degradable condition\n(``preview_disabled`` | ``unsupported_type`` | ``file_missing`` |\n``file_changed`` | ``conversion_unavailable`` | ``conversion_failed`` |\n``no_match``) \u2014 the GUI falls back to the full-text view on any of\nthem, never a dead panel.\n\nAttributes:\n    available: Whether a page was located (the fields below are set).\n    page: Best-matching page, 1-based.\n    page_count: Total pages in the document (also set on ``no_match``).\n    coverage: The winning page's containment score in ``[0, 1]`` (also\n        set on ``no_match`` \u2014 the score that stayed below the floor).",
         "properties": {
           "available": {
             "title": "Available",
@@ -2519,7 +2519,7 @@
         "type": "object"
       },
       "PreviewRect": {
-        "description": "One highlight rectangle, normalized to the page (``[0, 1]``, top-left origin).\n\nY-flipped from PDF coordinates server-side, so the client positions\noverlay divs with bare percentages and no coordinate math.\n\nAttributes:\n    x0: Left edge.\n    y0: Top edge.\n    x1: Right edge (``> x0``).\n    y1: Bottom edge (``> y0``).",
+        "description": "One highlight rectangle, normalized to the page (``[0, 1]``, top-left origin).\n\nY-flipped from PDF coordinates server-side, so the client positions\noverlay divs with bare percentages and no coordinate math.\n\nAttributes:\n    x1: Right edge (``> x0``).\n    y1: Bottom edge (``> y0``).",
         "properties": {
           "x0": {
             "title": "X0",
@@ -2548,7 +2548,7 @@
         "type": "object"
       },
       "RetrievalEvent": {
-        "description": "Payload of the SSE ``retrieval`` event \u2014 the provenance panel's data.\n\nEmitted once retrieval (+rerank) completes, **before** any answer token\n(spec_v2 \u00a74.3): the browser gets the evidence before the prose. One\nevent name covers both corpora (spec_graphrag \u00a74.3): a graph turn fills\n``graph`` and leaves ``chunks`` empty, and a graph turn that *degraded*\nto a chunk answer is visibly exactly that \u2014 ``corpus=\"graph\"`` with\n``graph=null`` and chunks present (ADR-017's degrade semantics).\n\nAttributes:\n    chunks: The retrieved chunks, best first, each carrying its full\n        metadata record and (when the method fills it) the\n        ``varagity.stores.records.RetrievalTrace``. Empty for a\n        graph turn.\n    method: What actually retrieved, in the corpus's own vocabulary: the\n        retrieval-method registry name for a chunk turn, the engine\n        query mode for a graph one (also in ``graph.mode``).\n    top_k: Chunks requested from the retriever \u2014 a chunk-retrieval knob,\n        reported unchanged on a graph turn, which bounds its evidence\n        engine-side instead.\n    reranked_to: ``RERANK_TOP_N`` when the ``reranked`` method narrowed\n        the list; ``None`` otherwise.\n    condensed_query: The standalone search query the chat engine\n        rewrote this turn into (spec_v3 \u00a74.7) \u2014 retrieval metadata,\n        like ``method``: it names what was actually searched.\n        ``None`` whenever the search used the user's words verbatim\n        (the ``simple`` engine, a first turn, the kill switch, or the\n        condense fallback). Applies to both corpora: the condensed\n        words are what the graph engine searched too.\n    corpus: The corpus the turn asked for (``\"rag\"`` | ``\"graph\"``).\n    graph: The graph evidence, present only on a graph turn that the\n        engine actually answered.",
+        "description": "Payload of the SSE ``retrieval`` event \u2014 the provenance panel's data.\n\nEmitted once retrieval (+rerank) completes, **before** any answer token:\nthe browser gets the evidence before the prose. One event name covers\nboth corpora: a graph turn fills ``graph`` and leaves ``chunks`` empty,\nand a graph turn that *degraded* to a chunk answer is visibly exactly\nthat \u2014 ``corpus=\"graph\"`` with ``graph=null`` and chunks present.\n\nAttributes:\n    chunks: The retrieved chunks, best first, each carrying its full\n        metadata record and (when the method fills it) the\n        ``varagity.stores.records.RetrievalTrace``. Empty for a\n        graph turn.\n    method: What actually retrieved, in the corpus's own vocabulary: the\n        retrieval-method registry name for a chunk turn, the engine\n        query mode for a graph one (also in ``graph.mode``).\n    top_k: Chunks requested from the retriever \u2014 a chunk-retrieval knob,\n        reported unchanged on a graph turn, which bounds its evidence\n        engine-side instead.\n    reranked_to: ``RERANK_TOP_N`` when the ``reranked`` method narrowed\n        the list; ``None`` otherwise.\n    condensed_query: The standalone search query the chat engine\n        rewrote this turn into \u2014 retrieval metadata, like ``method``: it\n        names what was actually searched. ``None`` whenever the search\n        used the user's words verbatim (the ``simple`` engine, a first\n        turn, the kill switch, or the condense fallback). Applies to both\n        corpora: the condensed words are what the graph engine searched\n        too.\n    corpus: The corpus the turn asked for (``\"rag\"`` | ``\"graph\"``).\n    graph: The graph evidence, present only on a graph turn that the\n        engine actually answered.",
         "properties": {
           "chunks": {
             "items": {
@@ -2774,7 +2774,7 @@
         "type": "object"
       },
       "ServiceHealth": {
-        "description": "Reachability of one backing service (spec_v2 \u00a74.2).\n\nAttributes:\n    ok: Whether the service answered its probe.\n    detail: Failure detail when it didn't (``None`` when healthy).",
+        "description": "Reachability of one backing service.\n\nAttributes:\n    ok: Whether the service answered its probe.",
         "properties": {
           "detail": {
             "anyOf": [
@@ -2799,7 +2799,7 @@
         "type": "object"
       },
       "SettingOut": {
-        "description": "One effective setting in the ``GET /api/settings`` catalog (spec_v2 \u00a74.7).\n\nAttributes:\n    name: The ``Settings`` field name (e.g. ``\"RETRIEVAL_METHOD\"``).\n    value: The effective value (env defaults merged with any override).\n    group: Drawer group \u2014 ``retrieval`` | ``generation`` | ``ingestion``.\n    overridden: Whether a persisted runtime override is in effect (the\n        drawer shows a reset affordance).\n    reingest_affecting: Whether changing it marks the corpus stale (it\n        doesn't change content hashes \u2014 the surfaced v1 footgun).\n    choices: Valid values for enum-like settings (registry-derived, so a\n        new implementation appears automatically); ``None`` for numeric\n        and free-form settings (ranges live in ``GET /api/config``).",
+        "description": "One effective setting in the ``GET /api/settings`` catalog.\n\nAttributes:\n    name: The ``Settings`` field name (e.g. ``\"RETRIEVAL_METHOD\"``).\n    value: The effective value (env defaults merged with any override).\n    group: Drawer group \u2014 ``retrieval`` | ``generation`` | ``ingestion`` |\n        ``graph``.\n    overridden: Whether a persisted runtime override is in effect (the\n        drawer shows a reset affordance).\n    reingest_affecting: Whether changing it marks the corpus stale (it\n        doesn't change content hashes \u2014 the surfaced v1 footgun).\n    choices: Valid values for enum-like settings (registry-derived, so a\n        new implementation appears automatically); ``None`` for numeric\n        and free-form settings (ranges live in ``GET /api/config``).",
         "properties": {
           "choices": {
             "anyOf": [
@@ -2895,7 +2895,7 @@
         "type": "object"
       },
       "SettingsResponse": {
-        "description": "Response of ``GET /api/settings`` and ``PATCH /api/settings``.\n\nAttributes:\n    settings: The full overridable catalog with effective values.\n    corpus_stale: Whether a reingest-affecting setting changed since the\n        corpus was last (re)ingested \u2014 the \"Re-ingest to apply\" banner.\n    graph_stale: Whether the graph corpus changed since the graph was\n        last (re)built \u2014 the graph tab's \"Re-build to apply\" banner\n        (stage-2 decision #16).",
+        "description": "Response of ``GET /api/settings`` and ``PATCH /api/settings``.\n\nAttributes:\n    corpus_stale: Whether a reingest-affecting setting changed since the\n        corpus was last (re)ingested \u2014 the \"Re-ingest to apply\" banner.\n    graph_stale: Whether the graph corpus changed since the graph was\n        last (re)built \u2014 the graph tab's \"Re-build to apply\" banner,\n        which only a completed rebuild clears.",
         "properties": {
           "corpus_stale": {
             "title": "Corpus Stale",
@@ -2958,7 +2958,7 @@
         "type": "object"
       },
       "UploadedFileOut": {
-        "description": "Outcome for one file of a ``POST /api/documents`` upload.\n\nAttributes:\n    file_name: The stored (sanitized) file name (rejections echo the\n        client-supplied name/path they rejected).\n    size_bytes: Bytes written (``0`` when rejected).\n    stored: Whether the file landed in ``DOCS_PATH``.\n    replaced: Whether an existing file at the same target was\n        overwritten (a re-upload; the next ingest re-processes it under\n        a new hash).\n    reason: Rejection reason when ``stored`` is false\n        (``extension_not_allowed`` | ``file_too_large`` |\n        ``invalid_filename`` | ``invalid_path`` | ``path_too_deep`` |\n        ``write_failed`` \u2014 the last is a server-side problem, escalated\n        to a structured ``500`` when no file in the batch landed).\n        Graph corpus uploads add ``unsupported_graph_source``: the file\n        landed, no registered message source claimed it, and it was\n        removed again (spec_graphrag \u00a710.2). Both corpora refuse\n        ``reserved_path``: a path under \u2014 or a flat file named \u2014 the\n        reserved ``varagity-exports`` backup folder (ADR-019).\n    relative_path: The stored path relative to ``DOCS_PATH`` when the\n        upload declared one (folder uploads, spec_v3 \u00a75.2); ``None``\n        for flat uploads and rejections.",
+        "description": "Outcome for one file of a ``POST /api/documents`` upload.\n\nAttributes:\n    file_name: The stored (sanitized) file name (rejections echo the\n        client-supplied name/path they rejected).\n    size_bytes: Bytes written (``0`` when rejected).\n    stored: Whether the file landed in ``DOCS_PATH``.\n    replaced: Whether an existing file at the same target was\n        overwritten (a re-upload; the next ingest re-processes it under\n        a new hash).\n    reason: Rejection reason when ``stored`` is false\n        (``extension_not_allowed`` | ``file_too_large`` |\n        ``invalid_filename`` | ``invalid_path`` | ``path_too_deep`` |\n        ``write_failed`` \u2014 the last is a server-side problem, escalated\n        to a structured ``500`` when no file in the batch landed).\n        Graph corpus uploads add ``unsupported_graph_source``: the file\n        landed, no registered message source claimed it, and it was\n        removed again. Both corpora refuse ``reserved_path``: a path\n        under \u2014 or a flat file named \u2014 the reserved ``varagity-exports``\n        backup folder.\n    relative_path: The stored path relative to ``DOCS_PATH`` when the\n        upload declared one (folder uploads); ``None`` for flat uploads\n        and rejections.",
         "properties": {
           "file_name": {
             "title": "File Name",

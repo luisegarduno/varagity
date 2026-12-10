@@ -25,14 +25,12 @@ import { notifySettingsChanged } from "@/lib/settings-bus";
 const UNREACHABLE = "API unreachable — is the stack up? (docker compose up -d)";
 
 /**
- * The document corpus tab (spec_v2 §4.2): upload dropzone, live ingest
- * progress (the status SSE replays, so reloading mid-run re-renders the
- * same picture), the export & restore panel (ADR-019), the
- * ingested-document table, and the stale-corpus "Re-ingest to apply"
- * affordance. An empty corpus gets the guided upload → ingest → ask flow
- * instead of a bare table — unless there are backups to restore (the
- * wiped-stack case, after `docker compose down -v`), which keeps the normal
- * layout so the restore panel is right there.
+ * The document corpus tab: upload dropzone, live ingest progress, the
+ * export & restore panel, the ingested-document table, and the stale-corpus
+ * "Re-ingest to apply" affordance. An empty corpus gets the guided upload →
+ * ingest → ask flow instead of a bare table — unless there are backups to
+ * restore (the wiped-stack case, after `docker compose down -v`), which
+ * keeps the normal layout so the restore panel is right there.
  *
  * One operation per corpus: while a backup export or restore runs, the
  * ingest controls are disabled (the server would answer `409 corpus_busy`),
@@ -52,8 +50,8 @@ export function CorpusView() {
   const [ingest, setIngest] = useState<IngestView>(initialIngestView);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const followingRef = useRef(false);
-  // The export & restore panel's own run + bundle list (it follows its own
-  // replaying stream, exactly as the ingest panel does below).
+  // The export & restore panel's own run + bundle list; it follows its own
+  // stream.
   const backup = useBackupRun("rag");
 
   const corpusStale = catalog?.corpus_stale ?? false;
@@ -98,9 +96,6 @@ export function CorpusView() {
     })();
   }, [queryClient]);
 
-  // The status stream replays a run from its start, so attaching once on
-  // mount renders the same picture whether a run is live, already finished,
-  // or absent entirely.
   useMountEffect(() => {
     followIngest();
   });
