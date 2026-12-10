@@ -1,10 +1,10 @@
-"""Unit tests for the ingest runner and its API routes (spec_v2 §4.2).
+"""Unit tests for the ingest runner and its API routes.
 
 The runner executes an injected flow against injected base stages, so no
-Prefect/stores/models are touched; what's under test is the machinery the
-plan added — one-run-at-a-time, the emitting stage wrappers (including the
-contextualize per-chunk ticks), the ``on_file`` outcome frames, log
-relaying, replay-then-live subscription, and the structured route errors.
+Prefect/stores/models are touched; what's under test is one-run-at-a-time,
+the emitting stage wrappers (including the contextualize per-chunk ticks),
+the ``on_file`` outcome frames, log relaying, replay-then-live
+subscription, and the structured route errors.
 """
 
 import asyncio
@@ -110,14 +110,8 @@ def scripted_flow(
     """Build a flow double that drives the stage seam like the loader would.
 
     Args:
-        summary: The counters to return (a 2-file success by default).
         gate: When given, the flow blocks on it before finishing (lets a
             test observe the ``running`` state deterministically).
-        fail_with: Raise this after the first file instead of finishing.
-        log_lines: Emit a loader-style log line (relay coverage).
-
-    Returns:
-        The ``ingest_flow``-compatible callable.
     """
 
     def flow(
@@ -275,7 +269,7 @@ class TestRunnerLifecycle:
     async def test_a_run_holds_the_rag_gate_and_frees_it_before_its_terminal_frame(
         self,
     ) -> None:
-        """★ A client starting the next run on the terminal frame never sees corpus_busy."""
+        """A client starting the next run on the terminal frame never sees corpus_busy."""
         gate = CorpusGate("rag")
         hold = threading.Event()
         runner = make_runner(flow=scripted_flow(gate=hold), gate=gate)
@@ -301,7 +295,7 @@ class TestRunnerLifecycle:
     async def test_the_run_turns_terminal_and_frees_the_corpus_in_one_step(
         self, fails: bool
     ) -> None:
-        """★ No start can find the run finished while it still holds the corpus.
+        """No start can find the run finished while it still holds the corpus.
 
         The release happens under the runner's lock — the one the
         single-flight check reads the run's state under — so a start between
@@ -338,7 +332,7 @@ class TestRunnerLifecycle:
         runner = make_runner(gate=gate)
         with pytest.raises(CorpusBusy, match="an export is running"):
             runner.start(reingest=False)
-        assert runner.snapshot() is None  # no run was created
+        assert runner.snapshot() is None
         assert gate.holder == "export"  # untouched by the refusal
 
     async def test_a_second_ingest_keeps_its_own_code_ahead_of_the_gate(self) -> None:

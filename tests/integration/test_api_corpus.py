@@ -2,11 +2,11 @@
 
 The real app over httpx's ASGI transport, pointed at real testcontainers
 (pgvector Postgres + single-node Elasticsearch) via the same ``settings_env``
-mechanism host-mode runs use. Covers the integration
-criteria: ``PATCH /api/settings`` persists + clears the cache + flags
-stale (surviving a simulated api restart), migration ``002`` idempotency
-rides the runner suite, document upload validation over the real multipart
-path, and document delete removing chunks from **both** stores.
+mechanism host-mode runs use. Covers: ``PATCH /api/settings`` persists +
+clears the cache + flags stale (surviving a simulated api restart),
+migration ``002`` idempotency rides the runner suite, document upload
+validation over the real multipart path, and document delete removing
+chunks from **both** stores.
 
 Select with ``pytest -m integration`` (needs Docker).
 """
@@ -195,7 +195,7 @@ class TestNestedUploadIdentity:
         app: FastAPI,
         settings_env: Callable[..., None],
     ) -> None:
-        """The spec_v3 §5.2 identity claim, end to end over the real multipart path.
+        """The path is the identity, end to end over the real multipart path.
 
         Two same-named, same-content files in different subfolders must land
         at their declared relative paths and come out of the real loader as

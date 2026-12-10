@@ -7,12 +7,12 @@ import { createWindowEventBus } from "@/lib/window-event-bus";
 
 const bus = createWindowEventBus("varagity:conversations-changed");
 
-/** Announce that the conversation list changed. No-op server-side. */
+/** Announce that the conversation list changed. */
 export function notifyConversationsChanged(): void {
   bus.notify();
 }
 
-/** Subscribe to conversation-list changes; returns the unsubscribe. */
+/** Subscribe to conversation-list changes. */
 export function onConversationsChanged(listener: () => void): () => void {
   return bus.on(listener);
 }

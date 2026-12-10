@@ -1,4 +1,4 @@
-"""Unit tests for the preview routes (ADR-010): locate + page image.
+"""Unit tests for the preview routes: locate + page image.
 
 Same double pattern as ``test_api_documents``: the ``FakeVectorStore``
 resolves ``doc_id`` → ``DocumentInfo``, while the filesystem side —

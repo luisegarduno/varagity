@@ -7,12 +7,12 @@ import { createWindowEventBus } from "@/lib/window-event-bus";
 
 const bus = createWindowEventBus("varagity:groups-changed");
 
-/** Announce that the group list changed. No-op server-side. */
+/** Announce that the group list changed. */
 export function notifyGroupsChanged(): void {
   bus.notify();
 }
 
-/** Subscribe to group-list changes; returns the unsubscribe. */
+/** Subscribe to group-list changes. */
 export function onGroupsChanged(listener: () => void): () => void {
   return bus.on(listener);
 }

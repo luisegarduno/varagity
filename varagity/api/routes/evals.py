@@ -1,15 +1,10 @@
 """Eval routes: the saved runs behind the ``/evals`` page.
 
-``GET /api/evals`` lists the runs the evals saved in ``data/eval/results/``,
-newest first, and ``GET /api/evals/{run}`` returns one of them: its list row
-and its file as written. The folder is the host's, seen by the container
-through a read-only bind, so a run saved a moment ago lists without
-rebuilding an image — and nothing here writes to it.
-
-The handlers are synchronous thin adapters (FastAPI runs them in its
-threadpool) over ``varagity.eval.runs``, and read the folder on every
-request, as the graph-source and backup listings do: a few dozen small
-files, and no cache to go stale.
+The runs live in the host's ``data/eval/results/``, which the container
+sees through a read-only bind, so a run saved a moment ago lists without
+rebuilding an image — and nothing here writes to it. Both routes read the
+folder on every request, as the graph-source and backup listings do: a few
+dozen small files, and no cache to go stale.
 """
 
 from dataclasses import asdict
@@ -29,19 +24,13 @@ ResultsDirDep = Annotated[Path, Depends(get_results_dir)]
 
 @router.get("/api/evals")
 def list_eval_runs(results_dir: ResultsDirDep) -> list[EvalRunOut]:
-    """List every saved eval run, newest first.
+    """List every saved eval run, newest first; empty when the folder is missing.
 
     A file that is not a JSON object the API can send still lists, as kind
     ``unreadable`` and never chartable (a run caught half-written stays
     visible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.
     Only files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list
     at all.
-
-    Args:
-        results_dir: The folder the evals save their runs in.
-
-    Returns:
-        One entry per run, newest first (empty when the folder is missing).
     """
     return [EvalRunOut(**asdict(summary)) for summary in list_runs(results_dir)]
 
@@ -57,14 +46,6 @@ def get_eval_run(run: str, results_dir: ResultsDirDep) -> EvalRunResponse:
     source of truth, and the page reads it the way the CLI's renderers do.
     A name opens exactly when the list would show it
     (``varagity.eval.runs.run_path``).
-
-    Args:
-        run: The run's name (``20261203T224004Z-cookbook``), as the list
-            gives it.
-        results_dir: The folder the evals save their runs in.
-
-    Returns:
-        The run's summary (the row the list shows for it) and its document.
 
     Raises:
         HTTPException: ``404 eval_run_not_found`` for any name that is not a
@@ -99,15 +80,6 @@ def get_eval_run(run: str, results_dir: ResultsDirDep) -> EvalRunResponse:
 
 
 def _run_not_found(run: str, results_dir: Path) -> HTTPException:
-    """Build the ``404 eval_run_not_found`` for a name that opens no run.
-
-    Args:
-        run: The requested name.
-        results_dir: The folder it was looked for in.
-
-    Returns:
-        The exception to raise.
-    """
     return HTTPException(
         status_code=404,
         detail={

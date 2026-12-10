@@ -1,6 +1,6 @@
 /**
  * The shared shape behind every tiny window-event bus (conversations,
- * settings, and the UI keyboard/palette seam): a named `window` event with a
+ * groups, settings, and the UI palette seam): a named `window` event with a
  * `notify` emitter and an `on` subscriber. Each bus file builds its
  * `notify*`/`on*` pair from one call, so the "no-op server-side, subscribe
  * returns its unsubscribe" contract lives in exactly one place.
@@ -16,8 +16,7 @@ export interface WindowEventBus {
 
 /**
  * Build a bus over `eventName`. `notify` guards on `window` so it is safe to
- * call during SSR; `on` attaches a plain listener and hands back its
- * removal — the same semantics every bus wrote by hand before.
+ * call during SSR; `on` attaches a plain listener and hands back its removal.
  */
 export function createWindowEventBus(eventName: string): WindowEventBus {
   return {

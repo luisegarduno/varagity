@@ -61,7 +61,7 @@ class TestConfig:
     async def test_preview_flag_mirrors_the_kill_switch(
         self, app: FastAPI, settings_env: Any
     ) -> None:
-        """The read-only PREVIEW_ENABLED surface (ADR-010; the knob is env-only)."""
+        """The read-only PREVIEW_ENABLED surface (the knob is env-only)."""
         assert (await get(app, "/api/config")).json()["preview_enabled"] is True
         settings_env(PREVIEW_ENABLED="false")
         assert (await get(app, "/api/config")).json()["preview_enabled"] is False
@@ -152,7 +152,7 @@ class TestErrorEnvelope:
 
         Without CORS headers on the 500, a cross-origin fetch can only
         report "TypeError: Failed to fetch" and the real error is
-        invisible (the upload-permission bug's shape).
+        invisible.
         """
 
         @app.get("/api/boom")

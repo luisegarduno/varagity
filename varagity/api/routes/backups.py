@@ -1,37 +1,9 @@
-"""Backup routes: list, export, restore, status (SSE), download (ADR-019).
+"""Backup routes: list, export, restore, status (SSE), download.
 
-The ``/corpus`` "Export & restore" panel's whole server surface, mirroring
-the ingest routes' shape — a ``202`` start, a status stream that replays the
-backlog to late joiners, the structured error envelope:
-
-* ``GET /api/backups/{corpus}`` lists the bundles in the corpus's reserved
-  ``varagity-exports/`` folder, newest first, each with its ``bundle.json``
-  (read alone through the zip's central directory) and the cheap restore
-  verdict — ``restorable``, the ``reason`` when not, and the ingest-setting
-  ``drift`` that restoring it would flag stale. A file copied in by hand is
-  listed too; an in-flight ``.partial`` never is.
-* ``POST /api/backups/{corpus}/export`` starts an export run. Everything
-  that can refuse it is checked first, so a refusal is a clean status, never
-  a failed run: postgres unreachable (``503``), nothing ingested — or, for
-  the graph, nothing ever built (``422 nothing_to_export``) — the folder
-  unwritable (``500``), another operation holding the corpus (``409
-  corpus_busy``: an ingest or build, another export, a restore).
-* ``POST /api/backups/{corpus}/restore`` starts a restore run, with the
-  same up-front posture for everything a cheap look can see: the stores it
-  writes unreachable (``503``), no such bundle (``404 bundle_not_found``),
-  the corpus busy here (``409``), the bundle unsound — or already found
-  damaged by an earlier restore — (``422 bundle_invalid``) or not this
-  stack's to restore (``422 bundle_incompatible`` — another embedding
-  space, or for the graph another engine or engine version), and for RAG an
-  ingest in another process holding the corpus lock (``409 corpus_busy``).
-  The sha256 of every member is checked by the run itself, as it loads the
-  bundle — one read, with progress, and before anything takes effect.
-* ``GET /api/backups/{corpus}/status`` streams the run's ``status`` /
-  ``progress`` / ``log`` events.
-* ``GET /api/backups/{corpus}/files/{name}`` returns a bundle as an
-  attachment — a plain navigation, so the browser downloads it with no
-  CORS involved — resolving ``name`` inside the folder or answering
-  ``404 bundle_not_found``.
+The ``/corpus`` "Export & restore" panel's server surface, shaped like the
+ingest routes: a ``202`` start and a replaying status stream. Everything
+that can refuse a run is checked before the ``202``, so a refusal is a
+clean status, never a failed run.
 
 **Why neither the list nor the route hashes.** A sha256 pass reads the
 whole bundle: the list is loaded on every panel visit, and a restore reads
@@ -44,14 +16,9 @@ offering it again, until the file changes.
 
 **Why "save to the folder" rather than "open the folder".** No browser API
 can open a folder on the user's machine, and the API runs in a container
-that can't reach the desktop; the bundle lands where the ticket wants it
-(beside the sources, inside the bind mount that survives ``down -v``), and
-the panel shows that path with Copy-path and Download.
-
-``corpus`` is ``rag`` or ``graph`` (``ChatRequest.corpus``'s vocabulary) on
-every route. While ``GRAPH_ENABLED=false``, every graph route answers ``403
-graph_disabled`` — except the status stream, which (like the graph build's)
-keeps reporting, so the tab can still render whatever ran.
+that can't reach the desktop; the bundle lands beside the sources, inside
+the bind mount that survives ``down -v``, and the panel shows that path
+with Copy-path and Download.
 """
 
 import logging
@@ -116,14 +83,8 @@ def enabled_corpus(corpus: BackupCorpus) -> BackupCorpus:
 
     A dependency rather than a line in each route body, so it runs *first*
     — before the routes' store dependencies open a connection — and a
-    disabled graph answers ``403`` whatever else is down (ADR-017's degrade
-    semantics: a refusal, never a silent no-op).
-
-    Args:
-        corpus: The path's corpus.
-
-    Returns:
-        The same corpus.
+    disabled graph answers ``403`` whatever else is down: a refusal, never a
+    silent no-op.
 
     Raises:
         HTTPException: ``403 graph_disabled`` for ``graph`` while
@@ -153,18 +114,6 @@ def _bundle_out(
     current: Mapping[str, str],
     damaged: DamagedBundles,
 ) -> BundleOut:
-    """Render one listed bundle, with its verdict, for the wire.
-
-    Args:
-        listing: The bundle file, its manifest (if readable) and verdict.
-        corpus: The corpus the folder belongs to.
-        current: This stack's reingest-affecting settings (the drift
-            baseline).
-        damaged: The remembered restore failures.
-
-    Returns:
-        The ``BundleOut`` entry.
-    """
     manifest = listing.manifest
     restorable, reason = listing.verdict.restorable, listing.verdict.reason
     remembered = damaged.reason(corpus, listing)
@@ -188,12 +137,6 @@ def _bundle_out(
 
 def _ensure_writable_exports_dir(corpus: BackupCorpus) -> Path:
     """Create the corpus's exports folder and confirm the API can write it.
-
-    Args:
-        corpus: The corpus about to be exported.
-
-    Returns:
-        The exports folder.
 
     Raises:
         HTTPException: ``500 docs_path_not_writable`` (``graph_docs_path_not_writable``
@@ -231,17 +174,6 @@ def _bundle_path(corpus: BackupCorpus, name: str) -> Path:
     The containment backstop every user-supplied name gets: a hidden or
     non-``.zip`` name, a path, or a symlink leading out of the folder is
     simply not a bundle this folder holds.
-
-    Args:
-        corpus: The corpus.
-        name: The requested bundle file name.
-
-    Returns:
-        The bundle's resolved path.
-
-    Raises:
-        HTTPException: ``404 bundle_not_found`` for anything that isn't a
-            bundle file inside the folder.
     """
     directory = exports_dir(corpus)
     target: Path | None = None
@@ -260,21 +192,13 @@ def _bundle_path(corpus: BackupCorpus, name: str) -> Path:
 
 @router.get("/api/backups/{corpus}", responses={403: {"model": ErrorResponse}})
 def list_backups(corpus: EnabledCorpusDep, damaged: DamagedDep) -> list[BundleOut]:
-    """List the backup bundles in a corpus's ``varagity-exports/`` folder.
+    """List the backup bundles in a corpus's ``varagity-exports/`` folder, newest first.
 
     A directory read plus one small member per bundle — the manifest is
     found through each zip's central directory, so a folder of large
     bundles lists in milliseconds. Each entry carries the cheap restore
     verdict (no hashing — a restore hashes, and a damage it finds is
     remembered here).
-
-    Args:
-        corpus: The corpus whose backups to list.
-        damaged: The process's remembered restore failures.
-
-    Returns:
-        One entry per bundle file, newest first (empty when the folder does
-        not exist yet).
 
     Raises:
         HTTPException: ``403 graph_disabled`` for the graph while
@@ -291,15 +215,8 @@ def list_backups(corpus: EnabledCorpusDep, damaged: DamagedDep) -> list[BundleOu
 def _nothing_to_export(corpus: BackupCorpus, store: ContextualVectorDB) -> str | None:
     """Say why a corpus has nothing to back up, if it hasn't.
 
-    Args:
-        corpus: The corpus about to be exported.
-        store: The per-request vector store (the RAG corpus's row count).
-
-    Returns:
-        The refusal's message, or ``None`` when there is something to export
-        — RAG: any ``documents`` row; graph: any file the export would copy
-        from the engine's workdir (the export's own rule, so the two never
-        disagree).
+    The graph asks the export's own rule (``workdir_files``), so the two
+    never disagree.
     """
     if corpus == "rag":
         if store.document_count() == 0:
@@ -335,16 +252,6 @@ async def start_export(
     snapshot of the corpus; for the graph, the engine's workdir copied under
     the graph's write lock, while graph chat keeps answering.
 
-    Args:
-        corpus: The corpus to export.
-        runners: The process-wide backup runners.
-        preflight: The awaitable reachability check (structured 503).
-        store: The per-request vector store (the RAG nothing-to-export
-            check).
-
-    Returns:
-        The new run's snapshot (state ``running``).
-
     Raises:
         HTTPException: ``403 graph_disabled`` for the graph while
             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` when
@@ -374,17 +281,6 @@ def _restorable_manifest(path: Path, corpus: BackupCorpus) -> BundleManifest:
 
     The zip's central directory and ``bundle.json`` alone, never a member's
     bytes: the run verifies every member's sha256 as it loads it.
-
-    Args:
-        path: The bundle file.
-        corpus: The corpus it would restore.
-
-    Returns:
-        The bundle's manifest.
-
-    Raises:
-        BundleInvalid: If the bundle is unsound.
-        BundleIncompatible: If this stack must not restore it.
     """
     return inspect_bundle(path, corpus).manifest_or_raise()
 
@@ -423,18 +319,6 @@ async def start_restore(
     nothing takes effect until every member checked out — so a bundle
     damaged inside an intact zip fails its first run (the corpus untouched)
     and is refused here from then on.
-
-    Args:
-        corpus: The corpus to restore.
-        payload: The bundle to restore, by name.
-        runners: The process-wide backup runners.
-        preflight: The awaitable reachability check (structured 503).
-        store: The per-request vector store (the RAG corpus-lock check).
-        damaged: The process's remembered restore failures (a bundle an
-            earlier restore found damaged is refused here, before the run).
-
-    Returns:
-        The new run's snapshot (state ``running``).
 
     Raises:
         HTTPException: ``403 graph_disabled`` for the graph while
@@ -492,15 +376,6 @@ async def start_restore(
 
 
 def _bundle_invalid(name: str, reason: str) -> HTTPException:
-    """Build the structured ``422 bundle_invalid`` for a bundle that can't restore.
-
-    Args:
-        name: The bundle's file name.
-        reason: Why (the verdict's, or a damage an earlier restore found).
-
-    Returns:
-        The ``422 bundle_invalid`` to raise.
-    """
     return HTTPException(
         status_code=422,
         detail={"code": "bundle_invalid", "message": f"cannot restore {name}: {reason}"},
@@ -513,23 +388,7 @@ async def backup_status(
 ) -> AsyncIterator[ServerSentEvent]:
     """Stream the corpus's current (or last) backup run as SSE.
 
-    Frames: ``status`` (snapshot; also terminal, with the summary — and an
-    export's saved path), ``progress`` (a RAG export's ``snapshot`` →
-    ``documents`` → ``chunks`` → ``finalize``; a graph export's ``snapshot``
-    → ``pack``, in bytes → ``finalize``; a RAG restore's ``validate`` →
-    ``load`` → ``index`` → ``bm25``; a graph restore's ``validate`` →
-    ``extract``, in bytes → ``swap`` → ``open``), ``log`` (relayed
-    ``varagity.backup`` lines).
-    With no run in this API process the stream is a single idle ``status``
-    frame; after a terminal run it replays that run and closes. Never
-    refused for a disabled graph: a tab must still render what ran.
-
-    Args:
-        corpus: The corpus whose backup run to follow.
-        runners: The process-wide backup runners.
-
-    Yields:
-        The framed events, oldest first, then live until terminal.
+    Never refused for a disabled graph: a tab must still render what ran.
     """
     async for event, payload in runners[corpus].subscribe():
         yield ServerSentEvent(event=event, data=payload)
@@ -553,13 +412,6 @@ def download_backup(corpus: EnabledCorpusDep, name: str) -> FileResponse:
     A plain ``GET`` answering with ``Content-Disposition: attachment``, so
     the panel's Download is an ordinary link — the browser saves the file
     (and offers its own "Show in folder") without a cross-origin fetch.
-
-    Args:
-        corpus: The corpus the bundle belongs to.
-        name: The bundle's file name in the exports folder.
-
-    Returns:
-        The bundle's bytes as ``application/zip``.
 
     Raises:
         HTTPException: ``403 graph_disabled`` for the graph while

@@ -317,7 +317,7 @@ class TestGetEvalRun:
     async def test_a_path_escaping_the_folder_never_reaches_a_file(
         self, tmp_path: Path, path: str
     ) -> None:
-        """★ Containment: a "../" never makes it to the route at all."""
+        """Containment: a "../" never makes it to the route at all."""
         results_dir = tmp_path / "results"
         write_run(results_dir, COOKBOOK_RUN, {"kind": "cookbook_retrieval"})
         (tmp_path / "secrets.json").write_text('{"token": "s3cret"}', encoding="utf-8")

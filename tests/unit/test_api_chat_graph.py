@@ -1,9 +1,9 @@
-"""Unit tests for graph-targeted chat turns (spec_graphrag §4.2, ADR-017).
+"""Unit tests for graph-targeted chat turns.
 
 The same app, the same protocol, the same fakes as ``test_api_chat`` — with
 ``corpus="graph"`` on the body and a fake graph service behind the seam. What
 is under test is the *branch*: which flow runs, what the ``retrieval`` event
-says, what the turn persists, and — the ADR's real requirement — that every
+says, what the turn persists, and — the real requirement — that every
 way the graph can be unavailable still answers the question and still records
 what was asked for.
 """
@@ -182,7 +182,7 @@ class TestGraphTurn:
         assert names.index("retrieval") < names.index("token")
 
     async def test_the_retrieval_event_carries_the_graph_payload(self, app: FastAPI) -> None:
-        """★ The wire shape the evidence panel renders (spec_graphrag §4.3)."""
+        """The wire shape the evidence panel renders."""
         _, data = (await graph_turn(app))[0]
         assert data["corpus"] == "graph"
         assert data["chunks"] == []
@@ -230,7 +230,7 @@ class TestGraphTurn:
     async def test_the_turn_persists_its_corpus_evidence_and_day_sources(
         self, app: FastAPI, store_state: dict[str, Any]
     ) -> None:
-        """★ Migration 006's columns, filled by the route (stage-2 decision #12)."""
+        """Migration 006's columns, filled by the route."""
         await graph_turn(app)
         assistant = assistant_turn(store_state)
         assert assistant["target_corpus"] == "graph"
@@ -246,7 +246,7 @@ class TestGraphTurn:
     async def test_a_chunk_turn_is_untouched_by_any_of_this(
         self, app: FastAPI, store_state: dict[str, Any], preflights: dict[str, int]
     ) -> None:
-        """★ The regression guard: corpus defaults to rag and nothing changes."""
+        """The regression guard: corpus defaults to rag and nothing changes."""
         status, body = await post_chat(app, {"query": "what is it?"})
         assert status == 200
         _, retrieval = parse_sse(body)[0]
@@ -275,7 +275,7 @@ class TestCondenseOnGraphTurns:
     async def test_the_condensed_query_searches_the_graph_and_is_reported(
         self, app: FastAPI, store_state: dict[str, Any], graph_service: FakeGraphService
     ) -> None:
-        """★ Decision #14: the engine seam applies unchanged to graph turns."""
+        """The chat-engine seam applies unchanged to graph turns."""
         app.dependency_overrides[get_llm] = lambda: CondensingFakeLLM()
         store_state["conversations"]["known"] = "Existing"
         store_state["messages"] = [
@@ -303,7 +303,7 @@ class TestDegrade:
         settings_env: Any,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """★ ADR-017: an INFO and a chunk answer, never a silent no-op."""
+        """The kill switch: an INFO and a chunk answer, never a silent no-op."""
         settings_env(GRAPH_ENABLED="false")
         with caplog.at_level("INFO", logger="varagity.api.routes.chat"):
             events = await graph_turn(app)
@@ -323,7 +323,7 @@ class TestDegrade:
     async def test_an_unopenable_engine_degrades_at_warning(
         self, app: FastAPI, store_state: dict[str, Any], caplog: pytest.LogCaptureFixture
     ) -> None:
-        """★ The other half of the degrade — louder, same outcome."""
+        """The other half of the degrade — louder, same outcome."""
         broken = FakeGraphService(fail_open=True)
         app.dependency_overrides[get_graph_service] = lambda: broken
         with caplog.at_level("WARNING", logger="varagity.api.routes.chat"):
@@ -391,7 +391,7 @@ def test_the_fakes_match_the_service_surface_the_route_uses() -> None:
 
 
 class TestDuringADocumentRestore:
-    """A RAG restore holds off the turns the documents would answer — only those (ADR-019)."""
+    """A RAG restore holds off the turns the documents would answer — only those."""
 
     async def test_a_turn_the_graph_answers_is_unaffected(
         self, app: FastAPI, graph_service: FakeGraphService
@@ -414,12 +414,12 @@ class TestDuringADocumentRestore:
 
 
 class TestDuringAGraphRestore:
-    """A graph restore holds off the turns the graph would answer — only those (ADR-019)."""
+    """A graph restore holds off the turns the graph would answer — only those."""
 
     async def test_a_graph_turn_is_refused_before_the_session_opens(
         self, app: FastAPI, graph_service: FakeGraphService, preflights: dict[str, int]
     ) -> None:
-        """★ No lazy open waits out the swap, and nothing reads a graph about to be replaced."""
+        """No lazy open waits out the swap, and nothing reads a graph about to be replaced."""
         import json
 
         app.state.gates["graph"].claim("restore")

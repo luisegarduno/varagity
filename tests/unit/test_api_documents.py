@@ -253,7 +253,7 @@ class TestUpload:
 
 
 class TestSafeRelativePath:
-    """The spec_v3 §5.2 traversal table — rules 1–5, straight on the function."""
+    """The traversal table — rules 1–5, straight on the function."""
 
     @pytest.mark.parametrize(
         "hostile",
@@ -496,7 +496,7 @@ class TestBatchCaps:
         )
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "too_many_files"
-        assert list(docs_root.iterdir()) == []  # nothing written
+        assert list(docs_root.iterdir()) == []
 
     async def test_batch_over_total_budget_is_a_clean_422(
         self, docs_root: Path, settings_env: Callable[..., None]
@@ -601,7 +601,7 @@ class TestDelete:
             params={"remove_file": "true"},
         )
         assert response.json()["file_removed"] is True
-        assert not (docs_root / "reports").exists()  # the emptied chain is gone
+        assert not (docs_root / "reports").exists()
         assert docs_root.exists()  # DOCS_PATH itself is never touched
         assert (docs_root / "keep.txt").exists()
 
@@ -655,7 +655,7 @@ class TestDelete:
 
 
 class TestDeleteDuringABackup:
-    """A backup holding the corpus refuses both deletes before any store is touched (ADR-019)."""
+    """A backup holding the corpus refuses both deletes before any store is touched."""
 
     @pytest.mark.parametrize(
         ("holder", "phrase"), [("restore", "a restore is running"), ("export", "an export")]
@@ -696,7 +696,7 @@ class UntouchableVectorStore(FakeVectorStore):
 
 
 class TestReadsDuringARestore:
-    """Reads of the tables answer 503 corpus_restoring during a RAG restore (ADR-019)."""
+    """Reads of the tables answer 503 corpus_restoring during a RAG restore."""
 
     READS = [
         ("GET", "/api/documents", None),
@@ -708,7 +708,7 @@ class TestReadsDuringARestore:
     async def test_a_restore_refuses_every_read_before_any_query(
         self, docs_root: Path, method: str, path: str, body: dict[str, str] | None
     ) -> None:
-        """★ Its TRUNCATE holds the tables for the whole load: a query would hang there."""
+        """Its TRUNCATE holds the tables for the whole load: a query would hang there."""
         app = make_app(
             vector=UntouchableVectorStore([make_info("d1", str(docs_root / "a.pdf"))]),
             holder="restore",
@@ -892,7 +892,7 @@ class TestBulkDelete:
 
 
 class TestReservedExportsFolder:
-    """ADR-019: no upload may land in (or take the place of) varagity-exports/."""
+    """No upload may land in (or take the place of) varagity-exports/."""
 
     async def test_a_folder_upload_into_the_reserved_folder_is_refused(
         self, docs_root: Path

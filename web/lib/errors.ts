@@ -1,13 +1,13 @@
 /**
- * Chat-error presentation: map the wire's `{code, message}` (spec_v2 §4.1's
- * structured envelope — the in-band SSE `error` event and pre-stream 503s
- * share it) to an actionable banner descriptor.
+ * Chat-error presentation: map the wire's `{code, message}` envelope (the
+ * in-band SSE `error` event and pre-stream 503s share it) to an actionable
+ * banner descriptor.
  *
  * The API's dependency preflight emits `<service>_unreachable` codes
  * (`es_unreachable`, `llamacpp_unreachable`, …); the client itself adds
  * `network_error` when the fetch never reached the API. `corpus_restoring`
- * is the corpus being replaced from a backup (ADR-019) — a wait, not a
- * fault. Anything else is unrecognized and surfaces its raw code + message.
+ * is the corpus being replaced from a backup — a wait, not a fault. Anything
+ * else is unrecognized and surfaces its raw code + message.
  */
 
 /** What the error banner renders for one chat failure. */
@@ -40,14 +40,8 @@ const SERVICE_NAMES: Record<string, string> = {
 const COMPOSE_UP = "docker compose up -d --wait";
 
 /**
- * Describe one chat failure for the error banner.
- *
- * Args:
- *   error: The structured `{code, message}` the turn carries (HTTP status,
- *     when there was one, is already folded away upstream).
- *
- * Returns:
- *   The banner descriptor: title, hint, optional command pill and action.
+ * Describe one chat failure for the error banner. The HTTP status, when
+ * there was one, is already folded away upstream: the code decides.
  */
 export function describeChatError(error: {
   code: string;
