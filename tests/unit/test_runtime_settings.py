@@ -1,4 +1,4 @@
-"""Unit tests for the runtime settings override layer (spec_v2 §4.7).
+"""Unit tests for the runtime settings override layer.
 
 The layer's contract: overrides export as env vars (merging over ``.env``
 exactly like ``pinned_eval_settings``), an invalid merge rolls back
@@ -42,11 +42,11 @@ class TestCatalog:
             "retrieval",
             "generation",
             "ingestion",
-            "graph",  # spec_graphrag; stage-2 decision #2
+            "graph",
         }
 
     def test_reingest_affecting_is_the_ingest_time_knob_set(self) -> None:
-        """Exactly the spec §4.7 ingest-time knobs — the v1 footgun set."""
+        """Exactly the ingest-time knobs, whose change leaves content hashes alone."""
         assert {
             "CHUNKING_STRATEGY",
             "CHUNK_SIZE",
@@ -77,7 +77,7 @@ class TestCatalog:
         assert choices["HYDE_MODEL_TYPE"] == ["default", "reasoning", "tool"]
 
     def test_condense_knobs_are_overridable_but_never_reingest_affecting(self) -> None:
-        """spec_v3 §9: the condense knobs change query-time behavior only.
+        """The condense knobs change query-time behavior only.
 
         A chat-engine change must never demand a corpus re-ingest.
         """
@@ -93,7 +93,7 @@ class TestCatalog:
         assert condense_knobs.isdisjoint(REINGEST_AFFECTING)
 
     def test_hyde_knobs_are_overridable_but_never_reingest_affecting(self) -> None:
-        """ADR-016: HyDE transforms queries at retrieval time only.
+        """HyDE transforms queries at retrieval time only.
 
         A HyDE toggle must never demand a corpus re-ingest.
         """

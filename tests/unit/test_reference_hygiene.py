@@ -37,32 +37,6 @@ _EXCLUDED = (
 # does. Each entry is a list of path prefixes. A sweep deletes its area once the
 # area is clean, and the last test below fails on an area with nothing left to exempt.
 _NOT_YET_SWEPT: dict[str, list[str]] = {
-    "the wire models and status streams": [
-        "varagity/api/ingest_runner.py",
-        "varagity/api/graph_runner.py",
-        "varagity/api/backup_runner.py",
-        "varagity/api/schemas.py",
-        "varagity/api/streaming.py",
-        "varagity/api/corpus_gate.py",
-        "varagity/api/runtime_settings.py",
-        "tests/sse.py",
-        "tests/unit/test_corpus_gate.py",
-        "tests/unit/test_runtime_settings.py",
-        "web/lib/ingest-reducer.ts",
-        "web/lib/graph-build-reducer.ts",
-        "web/lib/backup-reducer.ts",
-        "web/lib/chat-reducer.ts",
-        "web/lib/use-upload.ts",
-        "web/components/corpus/CorpusView.tsx",
-        "web/components/corpus/GraphCorpusView.tsx",
-        "web/components/corpus/use-backup.ts",
-        "web/components/chat/use-chat.ts",
-        "web/lib/__tests__/ingest-reducer.test.ts",
-        "web/lib/__tests__/graph-build-reducer.test.ts",
-        "web/lib/__tests__/backup-reducer.test.ts",
-        "web/lib/__tests__/chat-reducer.test.ts",
-        "web/lib/__tests__/use-upload.test.ts",
-    ],
     "the pipeline and the ingest path": [
         "varagity/pipeline/",
         "varagity/ingest/",

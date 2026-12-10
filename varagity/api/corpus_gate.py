@@ -1,4 +1,4 @@
-"""One writer per corpus, across every runner that writes it (ADR-019).
+"""One writer per corpus, across every runner that writes it.
 
 The ingest runner, the graph build runner, and the backup runner each keep
 their own single-flight check, which stops a second run *of the same kind*
@@ -40,18 +40,12 @@ class CorpusBusy(RuntimeError):
     """Raised by ``CorpusGate.claim`` while another operation holds the corpus.
 
     Attributes:
-        corpus: The corpus that is busy.
         holder: The operation holding it — named in the message, so the
             ``409 corpus_busy`` says what to wait for.
     """
 
     def __init__(self, corpus: str, holder: Operation) -> None:
-        """Name the busy corpus and its holder.
-
-        Args:
-            corpus: The corpus that is busy.
-            holder: The operation holding it.
-        """
+        """Name the busy corpus and its holder."""
         article = _ARTICLES.get(holder, "a")
         super().__init__(
             f"the {corpus} corpus is busy — {article} {holder} is running; "
@@ -62,27 +56,16 @@ class CorpusBusy(RuntimeError):
 
 
 class CorpusGate:
-    """The non-blocking, single-holder write claim on one corpus.
-
-    Attributes:
-        corpus: The corpus this gate guards (``"rag"`` | ``"graph"``).
-    """
+    """The non-blocking, single-holder write claim on one corpus."""
 
     def __init__(self, corpus: str) -> None:
-        """Create an unclaimed gate.
-
-        Args:
-            corpus: The corpus this gate guards.
-        """
+        """Create an unclaimed gate."""
         self.corpus = corpus
         self._lock = threading.Lock()
         self._holder: Operation | None = None
 
     def claim(self, operation: Operation) -> None:
         """Take the corpus for ``operation``, or refuse at once.
-
-        Args:
-            operation: The operation starting.
 
         Raises:
             CorpusBusy: If any operation (the same kind included) already
@@ -120,9 +103,6 @@ class CorpusGate:
         conflicts with: a document delete is fine beside an ingest but not
         beside a backup, a graph source delete only clashes with a restore.
 
-        Args:
-            operations: The holders that refuse the caller.
-
         Raises:
             CorpusBusy: If one of them holds the corpus.
         """
@@ -132,11 +112,7 @@ class CorpusGate:
 
     @property
     def holder(self) -> Operation | None:
-        """The operation holding the corpus right now.
-
-        Returns:
-            Its name, or ``None`` when the corpus is free.
-        """
+        """The operation holding the corpus right now, ``None`` when it is free."""
         with self._lock:
             return self._holder
 
@@ -147,8 +123,7 @@ _gates: dict[str, CorpusGate] = {"rag": CorpusGate("rag"), "graph": CorpusGate("
 def get_corpus_gates() -> dict[str, CorpusGate]:
     """Provide the process-wide gates, keyed by corpus (FastAPI dependency, override seam).
 
-    Returns:
-        ``{"rag": …, "graph": …}`` — the same two objects for the life of
-        the process, so every runner that claims a corpus shares its gate.
+    The same two objects live for the whole process, so every runner that
+    claims a corpus shares its gate.
     """
     return _gates

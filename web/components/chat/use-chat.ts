@@ -26,7 +26,7 @@ export interface ChatState {
   isStreaming: boolean;
   /** Transcript-load failure (404 → surfaced as not-found). */
   loadError: ApiError | null;
-  /** Ask a question, optionally against the graph corpus (spec_graphrag §4.2). */
+  /** Ask a question, optionally against the graph corpus. */
   send: (query: string, corpus?: TargetCorpus) => void;
   stop: () => void;
 }
@@ -107,14 +107,10 @@ export function useChat(conversationId: string): ChatState {
             // map is where the panel finds the turn's tokens + rate until
             // the next reload.
             recordSessionUsage(done.message_id, done.usage);
-            // Fold the turn into the cache as the server persisted it —
-            // evidence snapshot, reasoning, latency, and the corpus it was
-            // aimed at (which is what the composer's selector derives from,
-            // so the fold has to carry it or the next turn would forget) —
-            // so the just-answered turn renders exactly like a reload (the
-            // evidence panel included) without a round trip. Returning
-            // `undefined` from the updater is TanStack's bail-out, which is
-            // the right answer if the transcript somehow isn't cached.
+            // Fold the turn into the cached transcript instead of refetching
+            // it: it renders like a reload, without a round trip. Returning
+            // `undefined` from the updater is TanStack's bail-out, the right
+            // answer if the transcript somehow isn't cached.
             queryClient.setQueryData(
               conversationQuery(conversationId).queryKey,
               (previous) =>

@@ -1,11 +1,6 @@
 /**
- * Fold the graph-build SSE events into one renderable view.
- *
- * The `lib/ingest-reducer.ts` twin (spec_graphrag §5.2), and pure for the
- * same reason: the stream replays a run from its first frame, so the
- * reducer must rebuild identical state whether the client watched live,
- * connected six hours into a backfill, or connected after it finished —
- * the build panel has no other state source.
+ * Fold the graph-build SSE events into one renderable view, the way
+ * `lib/ingest-reducer.ts` folds an ingest's.
  *
  * A graph build runs on two clocks, and the view carries both: the corpus
  * walk (`scan` → `parse` per file → `bound`/`reset`) takes seconds and is
@@ -71,8 +66,6 @@ export function reduceGraphBuildEvent(
   switch (event.type) {
     case "status": {
       const run = event.data.run ?? null;
-      // A fresh "running" snapshot begins a new run: drop the previous
-      // run's residue (the feed replays each run from scratch).
       const isNewRun =
         run !== null &&
         run.state === "running" &&

@@ -5,15 +5,10 @@ from typing import Any
 
 
 def parse_sse(body: str) -> list[tuple[str | None, Any]]:
-    """Parse an SSE body into ``(event_name, decoded_data)`` tuples.
+    """Parse an SSE body into ``(event_name, decoded_data)`` tuples, in stream order.
 
-    Args:
-        body: The complete ``text/event-stream`` response text.
-
-    Returns:
-        One tuple per event, in stream order; ``data`` is JSON-decoded when
-        possible, the raw string otherwise. Comment-only frames (keepalives)
-        are skipped.
+    ``data`` is JSON-decoded when possible, the raw string otherwise.
+    Comment-only frames (keepalives) are skipped.
     """
     events: list[tuple[str | None, Any]] = []
     for block in body.split("\n\n"):

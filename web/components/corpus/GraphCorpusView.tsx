@@ -67,8 +67,8 @@ function parseLabel(document: GraphDocument): string | null {
 }
 
 /**
- * The Graph RAG corpus tab (spec_graphrag §4.4): drop message archives in,
- * watch a resumable extraction build, and see what the graph holds.
+ * The Graph RAG corpus tab: drop message archives in, watch a resumable
+ * extraction build, and see what the graph holds.
  *
  * Deliberately unlike the document tab in three ways the subject matter
  * forces. Uploads are **sniffed, not filtered** — a copied `chat.db` is
@@ -77,9 +77,9 @@ function parseLabel(document: GraphDocument): string | null {
  * a user drops in are visible even though nothing parses them. And
  * deleting a source **flags the graph stale** rather than retracting its
  * messages: only a rebuild can do that, and saying so beats diverging
- * quietly (stage-2 decision #16).
+ * quietly.
  *
- * The export & restore panel (ADR-019) sits under the build: one operation
+ * The export & restore panel sits under the build: one operation
  * per corpus, so while an export or restore runs the build controls are
  * disabled (the server would answer `409 corpus_busy`), and while a build
  * runs, so are Export and Restore. Graph chat keeps answering through an
@@ -131,9 +131,7 @@ export function GraphCorpusView() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.graphDocuments });
   }, [queryClient]);
 
-  // Follow the current (or last) build. The stream replays from the run's
-  // first frame, so attaching once on mount renders the same picture
-  // whether a build is six hours in, finished, or absent entirely.
+  // Follow the current (or last) build.
   const followBuild = useCallback(() => {
     if (followingRef.current) return;
     followingRef.current = true;
@@ -146,8 +144,7 @@ export function GraphCorpusView() {
           setBuild(view);
         }
       } catch {
-        // Stream dropped (API restart, network): the panel keeps the last
-        // known state; starting a build or reloading reconnects.
+        // A dropped stream keeps the last state, as in CorpusView.
       } finally {
         followingRef.current = false;
         refresh();

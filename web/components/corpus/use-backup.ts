@@ -46,14 +46,14 @@ export interface BackupRunHandle {
 }
 
 /**
- * One corpus's backup run (ADR-019): the bundle list plus the live status
- * stream, folded through the pure `reduceBackupEvent`.
+ * One corpus's backup run: the bundle list plus the live status stream,
+ * folded through the pure `reduceBackupEvent`.
  *
  * The `CorpusView.followIngest` pattern, lifted into a hook so both corpus
- * tabs can host the same panel: attach to the replaying stream once on
- * mount (a live, finished, or absent run all render correctly), re-attach
- * after a successful start, and invalidate the corpus's `["backups", …]`
- * list when a run ends — a finished export has a new bundle to show. A
+ * tabs can host the same panel: attach to the stream once on mount,
+ * re-attach after a successful start, and invalidate the corpus's
+ * `["backups", …]` list when a run ends — a finished export has a new
+ * bundle to show. A
  * finished restore also invalidates what it replaced, and the settings
  * catalog, whose stale flags the restore rewrote: for RAG the document
  * table; for the graph every `["graph", …]` key — its status and sizes, its
@@ -107,8 +107,7 @@ export function useBackupRun(
           }
         }
       } catch {
-        // Stream dropped (API restart, network): the panel keeps the last
-        // known state; starting a run or reloading reconnects.
+        // A dropped stream keeps the last state, as in CorpusView.
       } finally {
         followingRef.current = false;
       }

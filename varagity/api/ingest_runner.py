@@ -1,35 +1,17 @@
-"""Background ingest runs with a replayable live event feed (spec_v2 §4.2).
+"""Background ingest runs with a replayable live event feed.
 
-``POST /api/ingest`` must return a run handle immediately while the corpus
-ingests (minutes of contextualization on a real corpus), and ``GET
-/api/ingest/status`` must stream per-stage/per-file progress that mirrors
-the CLI's ``rich`` display. This module owns both halves:
+``IngestRunner`` runs ``varagity.pipeline.ingest_flow.ingest_flow`` on a
+daemon thread, the same tracked Prefect flow the CLI runs; in the API
+process its Prometheus counters reach the scrape. A run also claims the RAG
+corpus's ``CorpusGate``, so an ingest never overlaps a backup export or
+restore.
 
-* **One run at a time.** ``IngestRunner`` executes
-  ``varagity.pipeline.ingest_flow.ingest_flow`` on a daemon thread —
-  the same tracked Prefect flow the CLI runs (and, since it runs in the API
-  process, the ingest Prometheus counters finally reach the scrape).
-  A second start while one is running raises
-  ``IngestAlreadyRunning`` (the route's structured ``409``).
-* **One writer per corpus.** A run also claims the RAG corpus's
-  ``varagity.api.corpus_gate.CorpusGate`` for its whole life (ADR-019),
-  so an ingest and a backup export or restore never overlap in this process:
-  a start while a backup holds the corpus raises
-  ``varagity.api.corpus_gate.CorpusBusy`` (``409 corpus_busy``). The
-  run turns terminal and frees the corpus in one critical section, *before*
-  the terminal frame: a start that sees the run finished — by its frame or
-  by the single-flight check — always finds the corpus free.
-* **Progress without pipeline edits.** The runner wraps the flow's
-  ``@task``-wrapped stages (``varagity.pipeline.ingest_flow.TASK_STAGES``)
-  with event emitters — tracking and streaming compose — and passes the
-  loader's ``on_file`` observer for exact per-file outcomes. The
-  contextualize stage's per-chunk ticks ride a proxy around the ``rich``
-  progress handle it already advances. ``varagity.ingest`` log records
-  (skips, failures, no-text warnings) are relayed as ``log`` events, so the
-  browser sees what the terminal would.
-* **Replay + live fan-out.** Events accumulate per run; a subscriber gets
-  the full backlog first (connecting mid-run or after completion both
-  render correctly), then live events until the terminal ``status`` frame.
+Progress needs no pipeline edits: the runner wraps the flow's task stages
+(``TASK_STAGES``) with event emitters, so tracking and streaming compose,
+and passes the loader's ``on_file`` observer for exact per-file outcomes.
+The contextualize stage's per-chunk ticks ride a proxy around the ``rich``
+progress handle it already advances, and ``varagity.ingest`` log records
+are relayed as ``log`` events, so the browser sees what the terminal would.
 """
 
 import asyncio
@@ -69,8 +51,7 @@ EVENT_STATUS = "status"
 EVENT_PROGRESS = "progress"
 EVENT_LOG = "log"
 
-# The logger namespace whose records are relayed into the event feed —
-# loader outcomes, discovery, and parser warnings all live under it.
+# Loader outcomes, discovery and parser warnings all log under it.
 _RELAY_LOGGER = "varagity.ingest"
 
 Feed = tuple[str, BaseModel]
@@ -83,19 +64,10 @@ class IngestAlreadyRunning(RuntimeError):
 
 @dataclasses.dataclass
 class _RunState:
-    """Mutable state of one ingest run (guarded by the runner's lock).
+    """Mutable state of one ingest run, guarded by the runner's lock.
 
-    Attributes:
-        run_id: The run handle.
-        reingest: Whether the run re-processes unchanged files.
-        state: ``running`` | ``completed`` | ``failed``.
-        started_at: Start timestamp.
-        finished_at: Terminal timestamp (``None`` while running).
-        summary: Final counters (terminal only).
-        error: Flow-level failure (``failed`` only).
-        files_total: Files discovered (``None`` until discovery lands).
-        files_done: Files finished so far.
-        current_file: The file the pipeline is on (labels ``embed``).
+    ``current_file`` labels the ``embed`` frames, whose stage call carries no
+    file name.
     """
 
     run_id: str
@@ -110,11 +82,6 @@ class _RunState:
     current_file: str | None = None
 
     def to_out(self) -> IngestRunOut:
-        """Render the wire form of this run.
-
-        Returns:
-            The ``varagity.api.schemas.IngestRunOut`` snapshot.
-        """
         return IngestRunOut(
             run_id=self.run_id,
             state=self.state,
@@ -131,23 +98,14 @@ class _RunState:
 
 
 class _RelayHandler(logging.Handler):
-    """Forward ``varagity.ingest`` log records into the event feed.
-
-    Args:
-        emit: The runner's emit function.
-    """
+    """Forward ``varagity.ingest`` log records into the event feed."""
 
     def __init__(self, emit: Callable[[str, BaseModel], None]) -> None:
         super().__init__(level=logging.INFO)
         self._emit = emit
 
     def emit(self, record: logging.LogRecord) -> None:
-        """Relay one record as a ``log`` event.
-
-        Args:
-            record: The log record (its formatted message only — tracebacks
-                stay in the server log).
-        """
+        """Relay one record's message as a ``log`` event; tracebacks stay in the server log."""
         try:
             self._emit(
                 EVENT_LOG, IngestLogEvent(level=record.levelname, message=record.getMessage())
@@ -163,12 +121,6 @@ class _EmittingProgress:
     handle it receives; routing the handle through this proxy turns each
     ``advance`` into an SSE ``progress`` frame — per-chunk granularity on
     the ingest's long pole (~12 s/chunk blurbs) with zero loader edits.
-
-    Args:
-        inner: The real progress display (delegated to for the terminal).
-        emit: The runner's emit function.
-        file_name: The file being contextualized.
-        total: Its chunk count.
     """
 
     def __init__(
@@ -185,25 +137,11 @@ class _EmittingProgress:
         self._done = 0
 
     def add_task(self, description: str, total: float | None = None, **kwargs: Any) -> TaskID:
-        """Delegate sub-bar creation.
-
-        Args:
-            description: The sub-bar label.
-            total: The sub-bar denominator.
-            **kwargs: Further ``rich`` options, passed through.
-
-        Returns:
-            The real task id.
-        """
+        """Delegate sub-bar creation."""
         return self._inner.add_task(description, total=total, **kwargs)
 
     def advance(self, task_id: TaskID, advance: float = 1) -> None:
-        """Delegate one tick and emit it as a ``progress`` frame.
-
-        Args:
-            task_id: The sub-bar to advance.
-            advance: Tick size.
-        """
+        """Delegate one tick and emit it as a ``progress`` frame."""
         self._inner.advance(task_id, advance)
         self._done += int(advance)
         self._emit(
@@ -217,32 +155,20 @@ class _EmittingProgress:
         )
 
     def remove_task(self, task_id: TaskID) -> None:
-        """Delegate sub-bar removal.
-
-        Args:
-            task_id: The sub-bar to remove.
-        """
+        """Delegate sub-bar removal."""
         self._inner.remove_task(task_id)
 
     def __getattr__(self, name: str) -> Any:
-        """Delegate everything else to the real progress display.
-
-        Args:
-            name: The attribute being looked up.
-
-        Returns:
-            The delegated attribute.
-        """
+        """Delegate everything else to the real progress display."""
         return getattr(self._inner, name)
 
 
 def _clear_corpus_stale() -> None:
-    """Clear the persisted corpus-stale flag (post-reingest, best-effort).
+    """Clear the persisted corpus-stale flag after a completed reingest.
 
-    A completed ``reingest=true`` run re-processed every discovered file
-    under the current settings, so the "Re-ingest to apply" affordance can
-    retire. Unreachability is logged, never raised — the run itself
-    succeeded.
+    That run re-processed every discovered file under the current settings,
+    so the "Re-ingest to apply" affordance can retire. Unreachability is
+    logged, never raised — the run itself succeeded.
     """
     try:
         with AppSettingsStore() as store:
@@ -262,17 +188,9 @@ class IngestRunner:
         on_reingest_complete: Callable[[], None] | None = None,
         gate: CorpusGate | None = None,
     ) -> None:
-        """Wire the runner's collaborators (all injectable for tests).
+        """Wire the runner's collaborators, each defaulting to the real one.
 
-        Args:
-            flow: The ingest callable, ``ingest_flow``-compatible
-                (injectable so tests run without stores/models/Prefect).
-            base_stages: The stage bundle to wrap with emitters; the flow's
-                Prefect task stages when omitted.
-            on_reingest_complete: Hook fired after a ``reingest=true`` run
-                completes; defaults to clearing the corpus-stale flag.
-            gate: The RAG corpus's write gate; the process-wide one when
-                omitted.
+        All are injectable so tests run without stores, models or Prefect.
         """
         self._flow = flow if flow is not None else ingest_flow
         self._gate = gate if gate is not None else get_corpus_gates()["rag"]
@@ -285,17 +203,12 @@ class IngestRunner:
         self._events: list[Feed] = []
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[Feed | None]]] = []
 
-    # ── run control ────────────────────────────────────────────────────
-
     def start(self, *, reingest: bool) -> IngestRunOut:
         """Start a background ingest run.
 
         Args:
             reingest: Delete each discovered document's previous ingest and
                 re-process it (the stale-corpus action).
-
-        Returns:
-            The new run's handle/state snapshot.
 
         Raises:
             IngestAlreadyRunning: If a run is already in flight.
@@ -328,26 +241,12 @@ class IngestRunner:
         return started
 
     def snapshot(self) -> IngestRunOut | None:
-        """Report the current (or last) run without subscribing.
-
-        Returns:
-            The run snapshot, or ``None`` when nothing ever ran.
-        """
+        """Report the current or last run, ``None`` when nothing ever ran."""
         with self._lock:
             return self._run.to_out() if self._run is not None else None
 
-    # ── the event feed ─────────────────────────────────────────────────
-
     async def subscribe(self) -> AsyncIterator[Feed]:
-        """Stream this runner's events: full backlog first, then live.
-
-        The stream ends after the terminal ``status`` frame (or immediately
-        after an idle/terminal snapshot when nothing is running), so a
-        client connecting at any point renders the same picture.
-
-        Yields:
-            ``(event_name, payload)`` feed items in emission order.
-        """
+        """Yield the run's backlog, then its live events until the terminal frame."""
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Feed | None] = asyncio.Queue()
         with self._lock:
@@ -356,7 +255,6 @@ class IngestRunner:
             if live:
                 self._subscribers.append((loop, queue))
         if not backlog:
-            # Nothing ever ran in this API process: say so and close.
             yield (EVENT_STATUS, IngestStatusEvent(run=self.snapshot()))
             return
         try:
@@ -371,12 +269,7 @@ class IngestRunner:
                 self._subscribers = [entry for entry in self._subscribers if entry[1] is not queue]
 
     def _emit(self, event: str, payload: BaseModel) -> None:
-        """Append one event and fan it out to live subscribers (any thread).
-
-        Args:
-            event: The SSE event name.
-            payload: Its typed payload.
-        """
+        """Append one event and fan it out to live subscribers (any thread)."""
         item: Feed = (event, payload)
         with self._lock:
             self._events.append(item)
@@ -391,14 +284,8 @@ class IngestRunner:
         for loop, queue in subscribers:
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
-    # ── the worker thread ──────────────────────────────────────────────
-
     def _execute(self, run: _RunState) -> None:
-        """Run the flow with emitting stages; publish the terminal state.
-
-        Args:
-            run: The run this thread owns.
-        """
+        """Run the flow with emitting stages, then publish the terminal state."""
         relay = _RelayHandler(self._emit)
         ingest_logger = logging.getLogger(_RELAY_LOGGER)
         # The per-file outcome lines (skips, no-text, failures) log at INFO;
@@ -440,19 +327,10 @@ class IngestRunner:
         summary: IngestSummary | None = None,
         error: str | None = None,
     ) -> None:
-        """Make the run terminal and free the corpus — together, and once.
+        """Make the run terminal and free the corpus, together and once.
 
-        One critical section, like the backup runner's ``_finish``: a start
-        that finds this run finished (the single-flight check reads its
-        state under the same lock) always finds the corpus free too, rather
-        than losing the gate claim to the run that just ended and answering
-        ``409 corpus_busy`` for it. A no-op on a run already terminal, so a
-        second call can never release a claim a newer run has since made.
-
-        Args:
-            run: The run ending.
-            summary: Its counters, when it completed.
-            error: Its failure, when it did not (wins over ``summary``).
+        ``error`` wins over ``summary``. A no-op on a run already terminal, so
+        a second call can never release a claim a newer run has since made.
         """
         with self._lock:
             if run.state != "running":
@@ -468,12 +346,7 @@ class IngestRunner:
 
     @staticmethod
     def _record_run_metrics(run: _RunState) -> None:
-        """Publish the completed run's headline facts as gauges.
-
-        Args:
-            run: The completed run (its ``finished_at``/``summary`` are set
-                by ``_execute`` before this is called).
-        """
+        """Publish the completed run's headline facts as gauges."""
         assert run.finished_at is not None and run.summary is not None  # completed run
         metrics.set_last_ingest_run(
             finished_at=run.finished_at.timestamp(),
@@ -482,14 +355,7 @@ class IngestRunner:
         )
 
     def _make_on_file(self, run: _RunState) -> Callable[[Path, str, int], None]:
-        """Build the loader's per-file observer for this run.
-
-        Args:
-            run: The run to update.
-
-        Returns:
-            The observer (emits ``file_done`` progress frames).
-        """
+        """Build the loader's per-file observer, which emits ``file_done`` frames."""
 
         def on_file(path: Path, outcome: str, n_chunks: int) -> None:
             with self._lock:
@@ -512,16 +378,8 @@ class IngestRunner:
     def _wrap_stages(self, run: _RunState) -> IngestStages:
         """Wrap the base stages with progress emitters.
 
-        The wrappers call straight through to the base stages (the Prefect
-        tasks — their tracking, retries, and metrics are untouched), adding
-        one ``progress`` frame per stage transition and the contextualize
-        per-chunk proxy.
-
-        Args:
-            run: The run receiving the events.
-
-        Returns:
-            The emitting stage bundle.
+        The wrappers call straight through to the Prefect tasks, so their
+        tracking, retries and metrics are untouched.
         """
         base = self._base_stages
 
@@ -611,11 +469,7 @@ _default_runner: IngestRunner | None = None
 
 
 def get_ingest_runner() -> IngestRunner:
-    """Provide the process-wide runner (FastAPI dependency, override seam).
-
-    Returns:
-        The lazily created singleton.
-    """
+    """Provide the process-wide runner (FastAPI dependency, override seam)."""
     global _default_runner
     if _default_runner is None:
         _default_runner = IngestRunner()

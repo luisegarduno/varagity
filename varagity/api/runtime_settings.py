@@ -1,4 +1,4 @@
-"""Runtime settings override layer (spec_v2 §4.7, plan decision #9).
+"""Runtime settings override layer.
 
 The GUI tunes the pipeline without editing ``.env``: overrides persist in
 the ``app_settings`` table (migration ``002``, via
@@ -12,18 +12,17 @@ which pydantic-settings gives precedence over ``.env`` — then
 take effect on the next question with zero pipeline edits.
 
 This module owns the *process-env* side: the ``OVERRIDABLE`` catalog
-(which settings the GUI may override, grouped per spec §4.7, flagged when
-reingest-affecting), atomic apply-with-validation (an invalid merge rolls
-the environment back and raises, so a bad ``PATCH`` can never leave the
-process half-configured), and the startup replay of persisted rows.
-Persistence and the corpus-stale flag live in the store; the route
+(which settings the GUI may override, grouped by settings-drawer section,
+flagged when reingest-affecting), atomic apply-with-validation (an invalid
+merge rolls the environment back and raises, so a bad ``PATCH`` can never
+leave the process half-configured), and the startup replay of persisted
+rows. Persistence and the corpus-stale flag live in the store; the route
 (``varagity.api.routes.settings``) orchestrates both.
 
-Single-worker caveat (plan decision #11): the environment is process-global
-state, which is exactly why one uvicorn worker serves the API. A PATCH
-racing an in-flight request can hand that request the old or new values —
-acceptable for the single-user posture, guarded by ``_lock`` against
-torn writes.
+Single-worker caveat: the environment is process-global state, which is
+exactly why one uvicorn worker serves the API. A PATCH racing an in-flight
+request can hand that request the old or new values — acceptable for the
+single-user posture, guarded by ``_lock`` against torn writes.
 """
 
 import logging
@@ -44,7 +43,7 @@ class OverridableSetting:
     """Catalog entry for one GUI-overridable setting.
 
     Attributes:
-        group: The spec §4.7 drawer group (``retrieval`` | ``generation`` |
+        group: The settings drawer group (``retrieval`` | ``generation`` |
             ``ingestion`` | ``graph``).
         reingest_affecting: Whether changing it does **not** change content
             hashes (the v1 footgun) — the corpus goes stale until
@@ -61,79 +60,51 @@ class OverridableSetting:
 
 
 def _retriever_names() -> list[str]:
-    """List the registered retrieval methods (lazy registry import).
-
-    Returns:
-        Sorted registry names.
-    """
     from varagity.retrieval.base import RETRIEVER_REGISTRY
 
     return sorted(RETRIEVER_REGISTRY)
 
 
 def _chunker_names() -> list[str]:
-    """List the registered chunking strategies (lazy registry import).
-
-    Returns:
-        Sorted registry names.
-    """
     from varagity.chunking import CHUNKER_REGISTRY
 
     return sorted(CHUNKER_REGISTRY)
 
 
 def _ocr_engine_names() -> list[str]:
-    """List the available OCR engines (lazy factory import).
-
-    Returns:
-        Sorted engine names.
-    """
     from varagity.ingest.parsers.pdf import OCR_ENGINE_FACTORIES
 
     return sorted(OCR_ENGINE_FACTORIES)
 
 
 def _llm_model_types() -> list[str]:
-    """List the chat-capable model-registry aliases.
-
-    Returns:
-        The ``CHAT_MODEL_TYPE`` / ``CONDENSE_MODEL_TYPE`` vocabulary.
-    """
     from varagity.models.registry import LLM_MODEL_TYPES
 
     return list(LLM_MODEL_TYPES)
 
 
 def _chat_engine_names() -> list[str]:
-    """List the registered chat engines (lazy registry import).
-
-    Returns:
-        Sorted registry names.
-    """
     from varagity.chat import CHAT_ENGINE_REGISTRY
 
     return sorted(CHAT_ENGINE_REGISTRY)
 
 
 def _graph_query_modes() -> list[str]:
-    """List the graph engine's query modes (lazy adapter import).
+    """List the graph engine's query modes in its own order: a progression, not an alphabet.
 
-    Returns:
-        The engine's own vocabulary, in its own order (``local`` → ``mix``
-        is a progression, not an alphabet), read from the adapter rather
-        than re-listed here — the config validator's hard-coded tuple is the
-        one place that has to repeat it, and a test pins the two together.
+    The config validator's hard-coded tuple is the one place that repeats
+    them, and a test pins the two together.
     """
     from varagity.graph.engines.lightrag import QUERY_MODES
 
     return list(QUERY_MODES)
 
 
-# The GUI-overridable settings (spec §4.7 groups; the Display group is
-# client-side — theme and panel preferences never reach the pipeline).
+# The GUI-overridable settings; the drawer's Display group is client-side
+# (theme and panel preferences never reach the pipeline).
 # RERANK_BASE_METHOD's and HYDE_BASE_METHOD's choices mirror config.py's
 # validators ("reranked" would recurse; hyde composes *under* rerank and
-# never over bm25 — ADR-016), not the retriever registry.
+# never over bm25), not the retriever registry.
 OVERRIDABLE: dict[str, OverridableSetting] = {
     "RETRIEVAL_METHOD": OverridableSetting("retrieval", choices=_retriever_names),
     "TOP_K": OverridableSetting("retrieval"),
@@ -154,8 +125,8 @@ OVERRIDABLE: dict[str, OverridableSetting] = {
     "MAX_TOKENS": OverridableSetting("generation"),
     "CHAT_MODEL_TYPE": OverridableSetting("generation", choices=_llm_model_types),
     # The chat engine and its condense knobs change query-time behavior
-    # only — none are reingest_affecting (spec_v3 §9): flagging the corpus
-    # stale for an engine toggle would demand a pointless full re-ingest.
+    # only — none are reingest_affecting: flagging the corpus stale for an
+    # engine toggle would demand a pointless full re-ingest.
     "CHAT_ENGINE": OverridableSetting("generation", choices=_chat_engine_names),
     "CONDENSE_ENABLED": OverridableSetting("generation"),
     "CONDENSE_MODEL_TYPE": OverridableSetting("generation", choices=_llm_model_types),
@@ -172,8 +143,8 @@ OVERRIDABLE: dict[str, OverridableSetting] = {
         "ingestion", reingest_affecting=True, choices=_ocr_engine_names
     ),
     "ALLOWED_EXTENSIONS": OverridableSetting("ingestion"),
-    # The graph kill switch and its query mode are runtime-mutable (stage-2
-    # decision #2), the company RERANK_ENABLED/CONDENSE_ENABLED keep.
+    # The graph kill switch and its query mode are runtime-mutable, the
+    # company RERANK_ENABLED/CONDENSE_ENABLED keep.
     # GRAPH_ENGINE deliberately is not: switching engines re-indexes the
     # corpus from scratch, which is a redeploy, not a drawer toggle — and
     # neither is GRAPH_QUERY_PREFIX, which changes how *queries* are embedded
@@ -187,7 +158,7 @@ OVERRIDABLE: dict[str, OverridableSetting] = {
 REINGEST_AFFECTING: frozenset[str] = frozenset(
     name for name, spec in OVERRIDABLE.items() if spec.reingest_affecting
 )
-"""The settings whose change marks the corpus stale (spec §4.7)."""
+"""The settings whose change marks the corpus stale."""
 
 _lock = threading.Lock()
 # The overrides currently exported to the process environment.
@@ -201,12 +172,7 @@ _baseline_env: dict[str, str | None] = {}
 def to_env_value(value: bool | int | float | str) -> str:
     """Convert a JSON scalar to the env-string form pydantic-settings parses.
 
-    Args:
-        value: The override value as it arrived in the PATCH body.
-
-    Returns:
-        The environment-variable string (bools lowercase, per the ``.env``
-        convention).
+    Bools are lowercase, per the ``.env`` convention.
     """
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -214,11 +180,7 @@ def to_env_value(value: bool | int | float | str) -> str:
 
 
 def active_overrides() -> dict[str, str]:
-    """Snapshot the overrides currently applied to the process environment.
-
-    Returns:
-        Setting name → env-string value (a copy).
-    """
+    """Copy the overrides currently applied to the process environment."""
     with _lock:
         return dict(_active)
 
@@ -231,9 +193,6 @@ def _swap_env(overrides: Mapping[str, str]) -> None:
     The settings cache is cleared so the next ``get_settings()`` rebuilds.
 
     Caller must hold ``_lock``.
-
-    Args:
-        overrides: The complete desired override set (env-string values).
     """
     for name in OVERRIDABLE:
         value = overrides.get(name)
@@ -263,9 +222,6 @@ def apply_overrides(overrides: Mapping[str, str]) -> Settings:
         overrides: Setting name → env-string value; must be the *entire*
             desired set (the route merges patches over
             ``active_overrides``). Keys must be in ``OVERRIDABLE``.
-
-    Returns:
-        The now-effective settings.
 
     Raises:
         KeyError: If a key is not overridable.
@@ -299,9 +255,9 @@ def load_persisted_overrides(load: Callable[[], dict[str, str]]) -> None:
     inspection.
 
     Args:
-        load: Zero-argument provider of the persisted rows (a bound
-            ``AppSettingsStore.load_overrides``; injected so unit tests
-            need no database).
+        load: Provider of the persisted rows (a bound
+            ``AppSettingsStore.load_overrides``), injected so unit tests
+            need no database.
     """
     persisted = load()
     known = {name: value for name, value in persisted.items() if name in OVERRIDABLE}
