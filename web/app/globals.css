@@ -4,10 +4,9 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Keep these utilities in the compiled CSS even when no markup applies them
-   (utilities are otherwise tree-shaken). */
+/* Keep this utility in the compiled CSS even when no scanned markup applies
+   it (utilities are otherwise tree-shaken). */
 @source inline("prose-chat");
-@source inline("animate-stage-pulse");
 
 @theme inline {
   --color-background: var(--background);
@@ -54,10 +53,9 @@
 }
 
 /* Motion vocabulary: keyframes live in @theme, so the
-   `animate-evidence-pulse` / `animate-stage-pulse` utilities come for free. */
+   `animate-evidence-pulse` utility comes for free. */
 @theme {
   --animate-evidence-pulse: evidence-pulse 0.9s ease-out 2;
-  --animate-stage-pulse: stage-pulse 2.4s ease-in-out infinite;
 
   /* Citation-chip feedback: a soft accent ring swells around the chunk card.
      Only the midpoint is keyed so the card's resting styles stay untouched. */
@@ -66,17 +64,6 @@
       border-color: var(--ring);
       background-color: color-mix(in oklch, var(--primary) 9%, transparent);
       box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
-    }
-  }
-
-  /* A quiet breathing pulse for in-flight stage indicators. */
-  @keyframes stage-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.45;
     }
   }
 }
