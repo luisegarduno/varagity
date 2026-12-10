@@ -1,13 +1,13 @@
-"""In-app observability: the Prometheus metric catalog (spec_v2 §6).
+"""In-app observability: the Prometheus metrics the API serves.
 
-``varagity.observability.metrics`` holds the spec_v2 §6.2 catalog plus
-the recording helpers the pipeline probe points call — instruments that
-record *what this process did*.
+``varagity.observability.metrics`` holds the metric catalog plus the
+recording helpers the pipeline probe points call — instruments that record
+*what this process did*.
 
 ``varagity.observability.corpus`` adds the complement: gauges read from
 pgvector at scrape time, answering *what is in the store*. Process history
 resets when the API restarts and misses CLI ingests entirely, which is what
-left the Ingestion dashboard reading zero through v2 (spec_v3 §6.1).
+left the Ingestion dashboard reading zero.
 
 ``varagity.observability.graph`` applies that same shape to the graph
 corpus, reading the engine's working directory (never the engine) at scrape

@@ -1,5 +1,6 @@
-"""Unit tests for varagity.config (spec §15.2 "config" row)."""
+"""Unit tests for varagity.config."""
 
+from collections.abc import Collection
 from pathlib import Path
 
 import pytest
@@ -78,6 +79,29 @@ def _isolate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
 
 
+def _assert_config_accepts_exactly(field: str, names: Collection[str], count: int) -> None:
+    """Fail with the fix when ``field``'s hard-coded tuple and its registry disagree.
+
+    The name check catches a new implementation; the count, a removed one.
+    """
+    rejected = []
+    for name in sorted(names):
+        try:
+            Settings(_env_file=None, **{field: name})
+        except ValidationError:
+            rejected.append(name)
+    assert not rejected, (
+        f"Registered but rejected by config.py: {rejected}. Widen the tuple in its "
+        f"{field} validator to match (config.py can't import the registry: the import "
+        "would be circular)."
+    )
+    assert len(names) == count, (
+        f"The {field} vocabulary has {len(names)} names, not {count}: make the tuple in "
+        f"config.py's {field} validator list exactly the registered ones, then update "
+        "the count in this test."
+    )
+
+
 def test_defaults_load() -> None:
     settings = Settings(_env_file=None)
     assert settings.LOG_LEVEL == "INFO"
@@ -95,7 +119,7 @@ def test_defaults_load() -> None:
         ".png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp"
     )
     assert settings.CHUNKING_STRATEGY == "recursive_character"
-    assert settings.CHUNK_SIZE == 400  # characters, not tokens
+    assert settings.CHUNK_SIZE == 400  # characters, under the default strategy
     assert settings.CHUNK_OVERLAP == 50
     assert settings.CONTEXTUALIZE is True  # Contextual Retrieval on by default
     assert settings.EMBEDDING_MODEL == "infloat/multilingual-e5-large-instruct"
@@ -110,11 +134,11 @@ def test_defaults_load() -> None:
     assert settings.CONTEXTUALIZE_MAX_TOKENS == 2048
     assert settings.ELASTICSEARCH_URL == "http://elasticsearch:9200"
     assert settings.BM25_INDEX_NAME == "varagity_contextual_bm25"
-    assert settings.RETRIEVAL_METHOD == "hybrid"  # the v1 default (spec §10.1)
+    assert settings.RETRIEVAL_METHOD == "hybrid"
     assert settings.TOP_K == 10
     assert settings.SEMANTIC_WEIGHT == 0.8
     assert settings.BM25_WEIGHT == 0.2
-    assert settings.RERANK_ENABLED is False  # kill switch off by default (spec_v2 §5)
+    assert settings.RERANK_ENABLED is False
     assert settings.RERANK_MODEL == "BAAI/bge-reranker-v2-m3"
     assert settings.RERANK_TOKENIZER is None  # the caps' tokenizer is then RERANK_MODEL's
     assert settings.RERANK_API_URL == "http://infinity-embeddings:8081/v1"
@@ -123,7 +147,7 @@ def test_defaults_load() -> None:
     assert settings.RERANK_CANDIDATES == 40
     assert settings.RERANK_MAX_DOC_TOKENS == 768
     assert settings.RERANK_MAX_QUERY_TOKENS == 256  # 768 + 256 + the pair's 4 special = 1,028
-    assert settings.PREVIEW_ENABLED is True  # page preview on by default (ADR-010)
+    assert settings.PREVIEW_ENABLED is True
     assert settings.PREVIEW_RENDER_WIDTH == 1536
     assert settings.PREVIEW_MIN_COVERAGE == 0.3
     assert settings.PREVIEW_CONVERT_TIMEOUT_S == 120
@@ -178,8 +202,7 @@ class TestSizeValidation:
 
 class TestRetrievalMethodValidation:
     @pytest.mark.parametrize("method", ["semantic", "bm25", "hybrid", "reranked", "hyde"])
-    def test_spec_vocabulary_accepted(self, method: str) -> None:
-        """All spec §10.1 + spec_v2 §5 + ADR-016 values pass config validation."""
+    def test_known_methods_accepted(self, method: str) -> None:
         settings = Settings(_env_file=None, RETRIEVAL_METHOD=method)
         assert method == settings.RETRIEVAL_METHOD
 
@@ -189,17 +212,9 @@ class TestRetrievalMethodValidation:
             Settings(_env_file=None, RETRIEVAL_METHOD=bad)
 
     def test_vocabulary_matches_the_registry(self) -> None:
-        """config.py hard-codes the tuple (circular import); keep them equal.
-
-        The guard that forces the validator tuple to grow in lockstep with
-        ``varagity/retrieval/`` — registering a method without widening the
-        vocabulary (or vice versa) fails here.
-        """
         from varagity.retrieval import RETRIEVER_REGISTRY
 
-        for name in sorted(RETRIEVER_REGISTRY):
-            assert name == Settings(_env_file=None, RETRIEVAL_METHOD=name).RETRIEVAL_METHOD
-        assert len(RETRIEVER_REGISTRY) == 5  # semantic + bm25 + hybrid + reranked + hyde
+        _assert_config_accepts_exactly("RETRIEVAL_METHOD", RETRIEVER_REGISTRY, 5)
 
 
 class TestChatModelTypeValidation:
@@ -215,12 +230,9 @@ class TestChatModelTypeValidation:
             Settings(_env_file=None, CHAT_MODEL_TYPE=bad)
 
     def test_vocabulary_matches_the_registry_aliases(self) -> None:
-        """config.py hard-codes the tuple (circular import); keep them equal."""
         from varagity.models.registry import LLM_MODEL_TYPES
 
-        for alias in LLM_MODEL_TYPES:
-            assert alias == Settings(_env_file=None, CHAT_MODEL_TYPE=alias).CHAT_MODEL_TYPE
-        assert len(LLM_MODEL_TYPES) == 3
+        _assert_config_accepts_exactly("CHAT_MODEL_TYPE", LLM_MODEL_TYPES, 3)
 
 
 class TestChatEngineValidation:
@@ -240,21 +252,13 @@ class TestChatEngineValidation:
             Settings(_env_file=None, CHAT_ENGINE=bad)
 
     def test_vocabulary_matches_the_registry(self) -> None:
-        """config.py hard-codes the tuple (circular import); keep them equal.
-
-        The guard that forces the validator tuple to grow in lockstep with
-        ``varagity/chat/`` — registering an engine without widening the
-        vocabulary (or vice versa) fails here.
-        """
         from varagity.chat import CHAT_ENGINE_REGISTRY
 
-        for name in sorted(CHAT_ENGINE_REGISTRY):
-            assert name == Settings(_env_file=None, CHAT_ENGINE=name).CHAT_ENGINE
-        assert len(CHAT_ENGINE_REGISTRY) == 2  # simple + condense_context
+        _assert_config_accepts_exactly("CHAT_ENGINE", CHAT_ENGINE_REGISTRY, 2)
 
 
 class TestGraphEngineValidation:
-    """``GRAPH_ENGINE`` (spec_graphrag §5.2) — env-only, registry-pinned."""
+    """``GRAPH_ENGINE``: env-only, registry-pinned."""
 
     def test_defaults_are_the_adr_017_decision(self) -> None:
         settings = Settings(_env_file=None)
@@ -266,7 +270,7 @@ class TestGraphEngineValidation:
         assert settings.GRAPH_ENABLED is True
 
     def test_the_graph_upload_cap_dwarfs_the_document_one(self) -> None:
-        """★ A decade of iMessage is one file; the corpus cap is per document."""
+        """A decade of iMessage is one file; the corpus cap is per document."""
         settings = Settings(_env_file=None)
         assert settings.GRAPH_UPLOAD_MAX_MB == 4096
         assert settings.GRAPH_UPLOAD_MAX_MB > settings.UPLOAD_MAX_MB
@@ -278,24 +282,16 @@ class TestGraphEngineValidation:
             Settings(_env_file=None, GRAPH_ENGINE=bad)
 
     def test_vocabulary_matches_the_registry(self) -> None:
-        """config.py hard-codes the tuple (circular import); keep them equal.
-
-        The guard that forces the validator tuple to grow in lockstep with
-        ``varagity/graph/engines/`` — registering an engine without widening
-        the vocabulary (or vice versa) fails here.
-        """
         from varagity.graph.engines import GRAPH_ENGINE_REGISTRY
 
-        for name in sorted(GRAPH_ENGINE_REGISTRY):
-            assert name == Settings(_env_file=None, GRAPH_ENGINE=name).GRAPH_ENGINE
-        assert len(GRAPH_ENGINE_REGISTRY) == 1  # lightrag, since ADR-017
+        _assert_config_accepts_exactly("GRAPH_ENGINE", GRAPH_ENGINE_REGISTRY, 1)
 
 
 class TestGraphQueryModeValidation:
-    """``GRAPH_QUERY_MODE`` (spec_graphrag §4.3) — the shipped retrieval mode."""
+    """``GRAPH_QUERY_MODE``: the retrieval mode a graph turn runs."""
 
     def test_the_default_is_the_acceptance_gates_winner(self) -> None:
-        """★ ADR-017: prefixed ``mix`` scored 0.4216 against the 0.37 bar."""
+        """ADR-017: prefixed ``mix`` scored 0.4216 against the 0.37 bar."""
         assert Settings(_env_file=None).GRAPH_QUERY_MODE == "mix"
 
     @pytest.mark.parametrize("mode", ["local", "global", "hybrid", "naive", "mix"])
@@ -309,12 +305,9 @@ class TestGraphQueryModeValidation:
             Settings(_env_file=None, GRAPH_QUERY_MODE=bad)
 
     def test_vocabulary_matches_the_adapters(self) -> None:
-        """config.py hard-codes the tuple (circular import); keep them equal."""
         from varagity.graph.engines.lightrag import QUERY_MODES
 
-        for name in QUERY_MODES:
-            assert name == Settings(_env_file=None, GRAPH_QUERY_MODE=name).GRAPH_QUERY_MODE
-        assert len(QUERY_MODES) == 5
+        _assert_config_accepts_exactly("GRAPH_QUERY_MODE", QUERY_MODES, 5)
 
     def test_the_settings_drawer_offers_exactly_those_modes(self) -> None:
         """The overridable catalog reads the adapter, so it cannot drift."""
@@ -327,7 +320,7 @@ class TestGraphQueryModeValidation:
 
 
 class TestCondenseValidation:
-    """The condense-stage knobs (spec_v3 §4.6) and their domains."""
+    """The condense-stage knobs and their domains."""
 
     def test_defaults_are_valid_and_enabled(self) -> None:
         settings = Settings(_env_file=None)
@@ -357,15 +350,13 @@ class TestCondenseValidation:
             Settings(_env_file=None, CONDENSE_MODEL_TYPE=bad)
 
     def test_condense_model_vocabulary_matches_the_registry_aliases(self) -> None:
-        """Hard-coded for the same circular-import reason as CHAT_MODEL_TYPE."""
         from varagity.models.registry import LLM_MODEL_TYPES
 
-        for alias in LLM_MODEL_TYPES:
-            assert alias == Settings(_env_file=None, CONDENSE_MODEL_TYPE=alias).CONDENSE_MODEL_TYPE
+        _assert_config_accepts_exactly("CONDENSE_MODEL_TYPE", LLM_MODEL_TYPES, 3)
 
 
 class TestRerankValidation:
-    """Rerank narrows a wider pool — the spec_v2 §5.3 cross-constraints."""
+    """Rerank narrows a wider pool, so its sizes constrain each other."""
 
     def test_defaults_are_valid(self) -> None:
         settings = Settings(_env_file=None)
@@ -513,15 +504,13 @@ class TestHydeValidation:
             Settings(_env_file=None, HYDE_MODEL_TYPE=bad)
 
     def test_hyde_model_vocabulary_matches_the_registry_aliases(self) -> None:
-        """Hard-coded for the same circular-import reason as CHAT_MODEL_TYPE."""
         from varagity.models.registry import LLM_MODEL_TYPES
 
-        for alias in LLM_MODEL_TYPES:
-            assert alias == Settings(_env_file=None, HYDE_MODEL_TYPE=alias).HYDE_MODEL_TYPE
+        _assert_config_accepts_exactly("HYDE_MODEL_TYPE", LLM_MODEL_TYPES, 3)
 
 
 class TestFusionWeightValidation:
-    """Hybrid rank-fusion weights must form a convex blend (spec §6, §15.2)."""
+    """Hybrid rank-fusion weights must form a convex blend."""
 
     @pytest.mark.parametrize(
         ("semantic", "bm25"),

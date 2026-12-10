@@ -1,4 +1,4 @@
-"""Filesystem path containment for the corpus routes (spec_v3 §5.2).
+"""Filesystem path containment for the corpus routes.
 
 A stored ``source`` path — or an upload's declared target — is *data*, not
 authority: before the API writes a file, lists it relative to the corpus,
@@ -32,24 +32,19 @@ and nothing that reads a corpus may treat it as part of one.
 def resolve_contained(path: Path, root: Path) -> Path | None:
     """Resolve ``path`` and return it only when it stays under ``root``.
 
-    The shared containment backstop (spec_v3 §5.2 rule 6): symlinks are
-    followed, so a link inside the corpus that points out of it is caught,
-    and an unresolvable path (a symlink loop, a vanished prefix) counts as
-    *not* contained rather than raising. A loop is unresolvable on Python
-    3.12, which the project runs; 3.13 and later resolve one to the looping
-    link's own path instead, which is then checked like any other.
+    The shared containment backstop: symlinks are followed, so a link
+    inside the corpus that points out of it is caught, and an unresolvable
+    path (a symlink loop, a vanished prefix) counts as *not* contained
+    rather than raising. A loop is unresolvable on Python 3.12, which the
+    project runs; 3.13 and later resolve one to the looping link's own path
+    instead, which is then checked like any other.
 
     ``root`` is compared verbatim — each caller passes exactly the boundary
     it means (already ``resolve()``d, or freshly resolved at the call site),
     so this never second-guesses which form of the root to check against.
 
     Args:
-        path: The candidate path (need not exist; resolved non-strictly).
-        root: The containment boundary the resolved path is checked against.
-
-    Returns:
-        The resolved path when it is ``root`` or lives beneath it; ``None``
-        when it escapes the boundary or cannot be resolved.
+        path: Need not exist; it is resolved non-strictly.
     """
     try:
         resolved = path.resolve()
@@ -68,10 +63,6 @@ def relative_to_root(path: str | Path, root: Path) -> str | None:
     backup's portable form of a document's ``source``: only the server knows
     the corpus root, so the relative path is computed here rather than
     string-guessed by a client.
-
-    Args:
-        path: The (usually absolute) path recorded at ingest time.
-        root: The resolved corpus directory.
 
     Returns:
         The POSIX-separated relative path, or ``None`` when the path doesn't
@@ -94,14 +85,6 @@ def is_exports_path(relative: str | PurePath) -> bool:
     ``Varagity-Exports/`` *is* the reserved folder, and a differently-cased
     twin must not smuggle an upload into it — the same posture the upload
     route takes toward Windows' reserved device names.
-
-    Args:
-        relative: A path relative to a corpus root — a discovered file's
-            ``relative_to(root)``, an upload's sanitized relative path, or a
-            flat upload's bare file name.
-
-    Returns:
-        ``True`` when the path's first segment is ``EXPORTS_DIRNAME``.
     """
     parts = PurePath(relative).parts
     return bool(parts) and parts[0].casefold() == EXPORTS_DIRNAME
@@ -115,9 +98,6 @@ def fsync_directory(directory: Path) -> None:
     directory is synced too. A bundle's publish and a graph restore's swap
     both rely on it; a filesystem that refuses a directory sync is simply
     skipped (the rename itself already happened).
-
-    Args:
-        directory: The directory whose entries just changed.
     """
     try:
         descriptor = os.open(directory, os.O_RDONLY)

@@ -1,4 +1,4 @@
-"""Unit tests for the store-derived corpus collector (spec_v3 §6.1a).
+"""Unit tests for the store-derived corpus collector.
 
 The store is faked: what matters here is the collector's contract — that it
 renders the gauges, caches within the TTL so a scrape is not a query storm,

@@ -1,22 +1,14 @@
-"""Prometheus instrumentation: the spec_v2 §6.2 metric catalog + recording helpers.
+"""Prometheus instrumentation: the app's metric catalog and its recording helpers.
 
 The catalog registers in ``prometheus_client``'s default process-wide
-registry and is exposed by the API's ``GET /metrics`` (spec_v2 §6.1 source
-1 — direct in-app instrumentation, the primary metrics source; plan
-decision #10). Probe points call the ``observe_*``/``count_*``/``set_*``
-helpers below instead of touching the metric objects, so the label
-vocabulary stays in one place:
+registry, which the API exposes at ``GET /metrics``. Probe points (the
+Prefect flows, the reranked and HyDE retrievers, the API's health probes and
+ingest runner) call the ``observe_*``/``count_*``/``set_*`` helpers below
+instead of touching the metric objects, so the label vocabulary stays in one
+place.
 
-* the Prefect flows (``varagity.pipeline.query_flow``,
-  ``varagity.pipeline.ingest_flow``) — per-stage query latency,
-  retrieval scores + rerank deltas, query/ingest counters, LLM tokens;
-* the reranked retriever (``varagity.retrieval.reranked``) — the
-  ``rerank`` stage's latency;
-* the API health probes (``varagity.api.deps``) — per-dependency
-  reachability.
-
-Metrics accumulate per process: the API (a single uvicorn worker — plan
-decision #11, no multiprocess registry) is what Prometheus scrapes. A CLI
+Metrics accumulate per process. The API runs as a single uvicorn worker, so
+it needs no multiprocess registry, and it is what Prometheus scrapes. A CLI
 run records into its own short-lived process instead — harmless, and it
 keeps the instrumented code path identical for both front-ends.
 
@@ -95,7 +87,7 @@ INGEST_CHUNKS_TOTAL = Counter(
 
 CONTEXTUALIZE_LATENCY_SECONDS = Histogram(
     "varagity_contextualize_latency_seconds",
-    "Per-document situating-blurb generation latency (the spec §9.4 throughput cost).",
+    "Per-document situating-blurb generation latency.",
     buckets=_CONTEXTUALIZE_BUCKETS,
 )
 
@@ -111,9 +103,9 @@ DEPENDENCY_UP = Gauge(
     labelnames=("service",),
 )
 
-# "Did anything actually run?" — the question the owner was really asking
-# when the dashboard read 0 (spec_v3 §6.1a). Gauges, not counters: the
-# answer is a single latest fact, and it must not need increase().
+# "Did anything actually run?" — the question behind a dashboard that read
+# 0. Gauges, not counters: the answer is a single latest fact, and it must
+# not need increase().
 INGEST_LAST_RUN_TIMESTAMP_SECONDS = Gauge(
     "varagity_ingest_last_run_timestamp_seconds",
     "Unix timestamp when the last API-driven ingest run finished.",
@@ -153,30 +145,20 @@ def observe_query_stage(stage: str, method: str, seconds: float) -> None:
     """Record one query stage's wall-clock latency.
 
     Args:
-        stage: Pipeline stage name (``condense``/``embed``/``retrieve``/
-            ``rerank``/``hyde``/``generate``). The ``retrieve`` observation
-            of the ``reranked`` method *includes* its ``rerank`` sub-stage,
-            which is also recorded separately by the reranked retriever;
-            likewise the ``embed`` observation of the ``hyde`` method
-            includes its ``hyde`` (passage-generation) sub-stage.
-        method: The retrieval method's registry name (low-cardinality
-            label; injected non-registry implementations record as
-            ``custom``).
-        seconds: The stage's duration.
+        stage: ``condense``/``embed``/``retrieve``/``rerank``/``hyde``/
+            ``generate``. The ``retrieve`` observation of the ``reranked``
+            method *includes* its ``rerank`` sub-stage, which the reranked
+            retriever also records separately; likewise the ``embed``
+            observation of the ``hyde`` method includes its ``hyde``
+            (passage-generation) sub-stage.
+        method: A low-cardinality label: injected non-registry
+            implementations record as ``custom``.
     """
     QUERY_LATENCY_SECONDS.labels(stage=stage, method=method).observe(seconds)
 
 
 def observe_retrieval(method: str, chunks: Sequence[RetrievedChunk]) -> None:
-    """Record the retrieved chunks' final scores and any rerank movement.
-
-    Args:
-        method: The retrieval method's registry name.
-        chunks: The query's final retrieved chunks, best first. Each score
-            lands in the ``rank``-labelled histogram; chunks whose trace
-            carries a ``rerank_delta`` also feed the rerank-movement
-            histogram.
-    """
+    """Record the retrieved chunks' final scores, by rank, and any rerank movement."""
     for rank, chunk in enumerate(chunks, start=1):
         RETRIEVAL_SCORE.labels(method=method, rank=str(rank)).observe(chunk.score)
         if chunk.trace is not None and chunk.trace.rerank_delta is not None:
@@ -187,7 +169,6 @@ def count_query(method: str, outcome: str) -> None:
     """Count one completed query flow.
 
     Args:
-        method: The retrieval method's registry name.
         outcome: ``ok``, ``aborted`` (client disconnected mid-stream), or
             ``error`` (the flow raised).
     """
@@ -198,39 +179,27 @@ def count_ingested_document(file_type: str, extraction: str) -> None:
     """Count one document stored by ingestion.
 
     Args:
-        file_type: The document's file type (``pdf``/``md``/``docx``/…).
-        extraction: Extraction provenance (``text`` or ``ocr_fallback``) —
-            the OCR-fallback-rate numerator.
+        extraction: ``text`` or ``ocr_fallback``: the OCR-fallback-rate
+            numerator.
     """
     INGEST_DOCS_TOTAL.labels(file_type=file_type, extraction=extraction).inc()
 
 
 def count_ingested_chunks(chunking_strategy: str, n: int) -> None:
-    """Count chunks stored by ingestion.
-
-    Args:
-        chunking_strategy: Registry name of the strategy that produced them.
-        n: How many chunks the document stored.
-    """
+    """Count the chunks one document stored."""
     INGEST_CHUNKS_TOTAL.labels(chunking_strategy=chunking_strategy).inc(n)
 
 
 def observe_contextualize(seconds: float) -> None:
-    """Record one document's situating-blurb generation latency.
-
-    Args:
-        seconds: Wall-clock duration of the document's contextualize stage.
-    """
+    """Record one document's situating-blurb generation latency."""
     CONTEXTUALIZE_LATENCY_SECONDS.observe(seconds)
 
 
 def count_llm_tokens(prompt_tokens: int | None, completion_tokens: int | None) -> None:
     """Count server-reported token usage for one streamed answer.
 
-    Args:
-        prompt_tokens: Prompt-side tokens, or ``None`` when the server
-            reported no usage (nothing is recorded for that direction).
-        completion_tokens: Completion-side tokens, same convention.
+    A ``None`` count (the server reported no usage) records nothing for that
+    direction.
     """
     if prompt_tokens is not None:
         LLM_TOKENS_TOTAL.labels(direction="prompt").inc(prompt_tokens)
@@ -244,11 +213,6 @@ def set_dependency_up(service: str, up: bool) -> None:
     Refreshed by every health probe — in compose, the ``api`` container's
     own healthcheck hits ``GET /api/health`` every 15 s, so the gauge stays
     current without a dedicated poller.
-
-    Args:
-        service: The service name (``llamacpp``/``infinity``/``postgres``/
-            ``elasticsearch``/``prefect``).
-        up: Whether the probe succeeded.
     """
     DEPENDENCY_UP.labels(service=service).set(1.0 if up else 0.0)
 
@@ -256,15 +220,10 @@ def set_dependency_up(service: str, up: bool) -> None:
 def set_last_ingest_run(finished_at: float, duration_seconds: float, documents: int) -> None:
     """Record the last completed ingest run's headline facts.
 
-    Set by the API's ingest runner on completion (spec_v3 §6.1a). CLI
-    ingests can't feed these — they record into their own never-scraped
-    registry (ADR-007) — which is why the corpus gauges, not these, are
-    what the dashboard's size panels read.
-
-    Args:
-        finished_at: Unix timestamp of the run's completion.
-        duration_seconds: The run's wall-clock duration.
-        documents: How many documents the run processed.
+    Set by the API's ingest runner on completion. CLI ingests can't feed
+    these — they record into their own never-scraped registry (ADR-007) —
+    which is why the corpus gauges, not these, are what the dashboard's size
+    panels read.
     """
     INGEST_LAST_RUN_TIMESTAMP_SECONDS.set(finished_at)
     INGEST_LAST_RUN_DURATION_SECONDS.set(duration_seconds)
@@ -274,9 +233,10 @@ def set_last_ingest_run(finished_at: float, duration_seconds: float, documents: 
 def catalog() -> dict[str, tuple[str, ...]]:
     """Map every metric this app exposes to its label names.
 
-    The dashboard guard test (spec_v3 §6.4) checks each panel expression
-    against this, so a renamed metric or an undeclared ``sum by (…)`` label
-    fails the unit suite instead of silently emptying a panel.
+    The dashboard guard test checks each panel expression against this, so a
+    renamed metric or an undeclared ``sum by (…)`` label fails the unit suite
+    instead of silently emptying a panel. Covers the module-level catalog, the
+    store-derived corpus gauges and the workdir-derived graph gauges.
 
     Names are ``prometheus_client``'s *internal* base names, which are not
     always what a dashboard queries: the client strips ``_total`` from a
@@ -284,12 +244,6 @@ def catalog() -> dict[str, tuple[str, ...]]:
     ``varagity_ingest_docs``) and appends ``_bucket``/``_sum``/``_count``
     to a Histogram at exposition time. Reconciling those suffixes is the
     caller's job.
-
-    Returns:
-        Metric name → declared label names, covering the module-level
-        catalog, the store-derived corpus gauges
-        (``varagity.observability.corpus``), and the workdir-derived
-        graph gauges (``varagity.observability.graph``).
     """
     from varagity.observability.corpus import CORPUS_GAUGES
     from varagity.observability.graph import GRAPH_GAUGES

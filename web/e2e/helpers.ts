@@ -5,7 +5,7 @@ import {
   type TestInfo,
 } from "@playwright/test";
 
-/** The two themes the a11y criterion covers. */
+/** The two themes the a11y spec covers. */
 export type ThemeName = "light" | "dark";
 
 /** The two layout densities (mirrors `lib/display-prefs.ts` DENSITIES). */
@@ -23,8 +23,9 @@ export const CONVERSATION_URL = /\/c\/[0-9a-f-]{32,36}/;
  * - `density`: the display pref (`varagity:density`) — set to exercise the
  *   map's density-sensitive layout; unset leaves the "comfortable" default.
  * - `developerMode`: the cosmetic gate (`varagity:developer-mode`) — set
- *   `false` to hide the Map sidebar button and the ⌘K command; unset leaves
- *   the default-on behavior (`getItem() !== "false"`).
+ *   `false` to hide the developer pages' sidebar buttons and ⌘K commands
+ *   (Map, Evals); unset leaves the default-on behavior
+ *   (`getItem() !== "false"`).
  * - The evidence rail pref is pinned open so desktop runs are deterministic
  *   regardless of what a previous session collapsed.
  */

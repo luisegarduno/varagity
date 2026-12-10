@@ -9,13 +9,11 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["lib/**/*.test.ts", "components/**/*.test.ts"],
-    // Coverage floor for the unit-testable pure-logic layer (plan decision
-    // #15): lib/ only — components are exercised by the opt-in Playwright
-    // harness against the live stack, not by Vitest. lib/types.ts is
-    // generated (bun run gen:types) and lib/__tests__/ is the suite itself.
-    // Thresholds sit ~5–10 points below measured totals (≈68% stmts/lines,
-    // ≈76% branches, ≈58% funcs — untested event buses & display-prefs drag
-    // the averages), mirroring the Python 80%-vs-~87% posture.
+    // Coverage floor for the unit-testable pure-logic layer: lib/ only —
+    // components are exercised by the opt-in Playwright harness against the
+    // live stack, not by Vitest. lib/types.ts is generated (bun run
+    // gen:types) and lib/__tests__/ is the suite itself. The thresholds are
+    // floors under the measured totals.
     coverage: {
       provider: "v8",
       include: ["lib/**/*.ts"],

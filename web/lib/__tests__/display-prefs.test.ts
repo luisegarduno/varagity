@@ -54,8 +54,7 @@ afterEach(() => {
 
 // developerMode and evidenceRailOpen share the "default-on" idiom
 // (`getItem(...) !== "false"`, `catch → true`, server snapshot true), so the
-// same matrix pins both — the second happens to be the file's previously
-// untested existing pref.
+// same matrix pins both.
 const defaultOnPrefs = [
   {
     name: "developerMode",

@@ -35,7 +35,7 @@ test.describe("sidebar conversation groups", () => {
     const sidebar = page.getByRole("navigation", { name: "Conversations" });
     const groupHeader = sidebar.getByRole("button", { name: GROUP_HEADER_RE });
 
-    // ── 1. Split header: New chat | New group side by side.
+    // The split header: New chat and New group side by side.
     await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
     await page.getByRole("button", { name: "New group" }).click();
     await page.getByLabel("Group name").fill(GROUP);
@@ -46,7 +46,7 @@ test.describe("sidebar conversation groups", () => {
     await expect(groupHeader).toHaveAttribute("aria-expanded", "true");
     await expect(sidebar.getByText("Drag chats here")).toBeVisible();
 
-    // ── 2. A fresh conversation (seeded via API for a unique title).
+    // A fresh conversation, seeded through the API for a unique title.
     const seeded = await page.request.post(`${API}/api/conversations`, {
       data: { title: CHAT },
     });
@@ -55,9 +55,9 @@ test.describe("sidebar conversation groups", () => {
     const chatRow = sidebar.getByRole("button", { name: CHAT, exact: true });
     await expect(chatRow).toBeVisible();
 
-    // ── 3. Drag it onto the group (HTML5 DnD). The reload above reset the
-    // in-memory expand override, so the group sits collapsed — the count
-    // ticking to 1 is the proof the drop landed; expanding shows the row.
+    // The reload above reset the in-memory expand override, so the group
+    // sits collapsed — the count ticking to 1 is the proof the drop landed;
+    // expanding shows the row.
     await chatRow.locator("xpath=ancestor::li[1]").dragTo(groupHeader);
     await expect(groupHeader).toContainText("1"); // member count
     await groupHeader.click();
@@ -66,7 +66,7 @@ test.describe("sidebar conversation groups", () => {
     });
     await expect(groupSection.getByRole("button", { name: CHAT, exact: true })).toBeVisible();
 
-    // ── 4. Collapsed by default on a fresh load (chat inside is not active).
+    // Collapsed by default on a fresh load (the chat inside is not active).
     await page.reload();
     await expect(groupHeader).toHaveAttribute("aria-expanded", "false");
     await expect(sidebar.getByRole("button", { name: CHAT, exact: true })).toBeHidden();
@@ -77,7 +77,7 @@ test.describe("sidebar conversation groups", () => {
     const filedRow = sidebar.getByRole("button", { name: CHAT, exact: true });
     await expect(filedRow).toBeVisible();
 
-    // ── 5. Open the filed chat: its group auto-expands on a fresh load.
+    // Opening the filed chat auto-expands its group on a fresh load.
     await filedRow.click();
     await page.waitForURL(new RegExp(`/c/${chatId}`));
     await page.reload();
@@ -89,14 +89,14 @@ test.describe("sidebar conversation groups", () => {
     await expect(groupHeader).toHaveAttribute("aria-expanded", "false");
     await expect(sidebar.getByRole("button", { name: CHAT, exact: true })).toBeHidden();
 
-    // ── 6. The ⋯ menu is the pointer-free path: remove from group.
+    // The ⋯ menu is the pointer-free way out of a group.
     await groupHeader.click(); // re-expand to reach the row
     await sidebar.getByRole("button", { name: `Move ${CHAT} to a group` }).click();
     await page.getByRole("menuitem", { name: "Remove from group" }).click();
     await expect(groupSection.getByRole("button", { name: CHAT, exact: true })).toBeHidden();
     await expect(sidebar.getByRole("button", { name: CHAT, exact: true })).toBeVisible();
 
-    // ── 7. Delete the group; the sidebar returns to a flat list.
+    // Deleting the group returns the sidebar to a flat list.
     await sidebar.getByRole("button", { name: `Delete group ${GROUP}` }).click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(groupHeader).toBeHidden();

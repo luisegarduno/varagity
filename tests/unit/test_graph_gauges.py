@@ -1,4 +1,4 @@
-"""Unit tests for the workdir-derived graph collector (spec_graphrag §6).
+"""Unit tests for the workdir-derived graph collector.
 
 The workdir is a real temporary directory holding the two files the
 collector reads — an engine doc-status store and the summary sidecar — so
@@ -282,7 +282,7 @@ class TestCatalog:
         """The gauges are visible to the dashboard guard.
 
         It checks every panel expression against ``catalog()``, so a gauge
-        the catalog does not know is a panel nothing can police (§6.4).
+        the catalog does not know is a panel nothing can police.
         """
         declared = catalog()
         assert declared["varagity_graph_documents"] == ("status",)

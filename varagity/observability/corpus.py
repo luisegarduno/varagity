@@ -1,4 +1,4 @@
-"""Store-derived corpus gauges: the spec_v3 §6.1a scrape-time collector.
+"""Store-derived corpus gauges: a collector that queries pgvector at scrape time.
 
 The ingest counters in ``varagity.observability.metrics`` answer "what
 did *this process* do" — and they are the wrong instrument for "how big is
@@ -7,7 +7,7 @@ and ``increase()`` over it is ``0``; worse, after an API restart the series
 is absent and then *reappears at its full value*, so Prometheus never sees
 the ``0 → 1`` rise and ``increase()`` is ``0`` even over ``$__range``. That
 is what made every Ingestion panel read zero while the metrics themselves
-were correct (spec_v3 §2.3, §6.1).
+were correct.
 
 Gauges read from pgvector at scrape time have neither problem: they reflect
 store state, survive an API restart, and — unlike the counters (ADR-007) —
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_SECONDS = 10.0
 
 # name → label names, for the metric catalog the dashboard guard test
-# checks panel expressions against (spec_v3 §6.4).
+# checks panel expressions against.
 CORPUS_GAUGES: dict[str, tuple[str, ...]] = {
     "varagity_corpus_documents": (),
     "varagity_corpus_chunks": (),
@@ -66,9 +66,6 @@ def gauge_store() -> ContextualVectorDB:
     (``psycopg.errors.LockNotAvailable``) and the collector serves its last
     snapshot instead of queueing behind the restore.
 
-    Returns:
-        A connected store.
-
     Raises:
         psycopg.OperationalError: If the database is unreachable.
     """
@@ -87,14 +84,7 @@ _CHUNKS_BY_STRATEGY = "varagity_corpus_chunks_by_strategy"
 
 @dataclass(frozen=True)
 class CorpusSnapshot:
-    """One scrape's worth of corpus counts.
-
-    Attributes:
-        documents: Total ingested documents.
-        chunks: Total stored chunks.
-        documents_by_type: ``file_type`` → document count.
-        chunks_by_strategy: ``chunking_strategy`` → chunk count.
-    """
+    """One scrape's worth of corpus counts."""
 
     documents: int = 0
     chunks: int = 0
@@ -120,12 +110,9 @@ class CorpusCollector(Collector):
         """Configure the collector's store access and caching.
 
         Args:
-            store_factory: Builds a connected store per refresh (override
-                seam for tests); ``gauge_store``, with its lock timeout,
-                by default. Called inside a ``with`` block, so the
-                connection closes after every refresh.
-            ttl_seconds: How long a snapshot is served before re-querying.
-            clock: Monotonic time source (override seam for tests).
+            store_factory: Builds a connected store per refresh; ``gauge_store``,
+                with its lock timeout, by default. Called inside a ``with`` block,
+                so the connection closes after every refresh.
         """
         self._store_factory = store_factory
         self._ttl = ttl_seconds
@@ -139,20 +126,11 @@ class CorpusCollector(Collector):
         Registration calls this to detect duplicate names; without it
         ``prometheus_client`` would call ``collect`` at registration
         time, turning app startup into a database query.
-
-        Returns:
-            The empty gauge families this collector emits.
         """
         return self._families(CorpusSnapshot())
 
     def collect(self) -> Iterator[GaugeMetricFamily]:
-        """Emit the corpus gauges for one scrape.
-
-        Yields:
-            The gauge families, populated from a fresh snapshot, the
-            cached one, or — if the store has never been reachable in this
-            process — with no samples.
-        """
+        """Emit the corpus gauges for one scrape."""
         snapshot = self._current()
         if snapshot is None:
             yield from self._families(None)
@@ -160,13 +138,6 @@ class CorpusCollector(Collector):
         yield from self._families(snapshot)
 
     def _current(self) -> CorpusSnapshot | None:
-        """Return a snapshot, refreshing it when the TTL has expired.
-
-        Returns:
-            The fresh snapshot, the still-valid cached one, the stale one
-            when a refresh fails, or ``None`` when no refresh has ever
-            succeeded.
-        """
         now = self._clock()
         if (
             self._snapshot is not None
@@ -196,15 +167,6 @@ class CorpusCollector(Collector):
         return self._snapshot
 
     def _fetch(self) -> CorpusSnapshot:
-        """Query the store for the current corpus counts.
-
-        Returns:
-            A fresh snapshot.
-
-        Raises:
-            psycopg.Error: If the database is unreachable or the queries
-                fail; the caller degrades to the cached snapshot.
-        """
         with self._store_factory() as store:
             return CorpusSnapshot(
                 documents=store.document_count(),
@@ -214,15 +176,6 @@ class CorpusCollector(Collector):
             )
 
     def _families(self, snapshot: CorpusSnapshot | None) -> list[GaugeMetricFamily]:
-        """Render a snapshot as gauge families.
-
-        Args:
-            snapshot: The counts to render, or ``None`` to emit the
-                families with no samples (never-reachable store).
-
-        Returns:
-            One family per ``CORPUS_GAUGES`` entry, in catalog order.
-        """
         documents = GaugeMetricFamily(_DOCS, "Documents currently in the corpus (from pgvector).")
         chunks = GaugeMetricFamily(_CHUNKS, "Chunks currently stored (from pgvector).")
         by_type = GaugeMetricFamily(
@@ -254,15 +207,6 @@ def register_corpus_collector(
     Idempotent on purpose: ``create_app()`` runs once per process in
     production but many times across a test session, and re-registering the
     same gauge names in the process-wide default registry would raise.
-
-    Args:
-        registry: The registry to register into (defaults to the
-            process-wide one that ``GET /metrics`` serves).
-        collector: The collector to register; a default-configured one is
-            built when omitted.
-
-    Returns:
-        The registered collector.
     """
     collector = collector or CorpusCollector()
     for existing in list(getattr(registry, "_collector_to_names", {})):

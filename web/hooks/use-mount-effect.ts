@@ -5,11 +5,11 @@ import { useEffect } from "react";
 /**
  * Run `effect` once on mount; its return value cleans up on unmount.
  *
- * The one sanctioned `useEffect` in the codebase (see the `no-use-effect`
- * skill and the `no-restricted-syntax` rule that enforces it). Reach for it
- * only to synchronize with an external system whose lifecycle really is
- * "set up on mount, tear down on unmount": DOM integration, browser-API
- * subscriptions, third-party widget handles.
+ * One of the two sanctioned `useEffect`s (the `no-restricted-syntax` rule in
+ * `eslint.config.mjs` bans every other call). Reach for it only to
+ * synchronize with an external system whose lifecycle really is "set up on
+ * mount, tear down on unmount": DOM integration, browser-API subscriptions,
+ * third-party widget handles.
  *
  * Everything the effect closes over is captured once, so read only stable
  * references inside — refs, `useCallback(…, [])` callbacks, context

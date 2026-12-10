@@ -18,11 +18,11 @@ import { Switch } from "@/components/ui/switch";
 import { ApiError } from "@/lib/api";
 
 /**
- * The composer's quick-toggles (spec_v2 §4.7): retrieval method, rerank
- * on/off, and chat model type. They read/write the same persisted override
- * layer as the drawer — a change here is a real `PATCH /api/settings`, so
- * it applies to the next question and shows up everywhere. Styled quiet so
- * the composer stays the hero.
+ * The composer's quick-toggles: retrieval method, rerank on/off, and chat
+ * model type. They read/write the same persisted override layer as the
+ * drawer — a change here is a real `PATCH /api/settings`, so it applies to
+ * the next question and shows up everywhere. Styled quiet so the composer
+ * stays the hero.
  */
 export function QuickToggles() {
   const { catalog, patch } = useSettingsCatalog();

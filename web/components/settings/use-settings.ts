@@ -12,10 +12,10 @@ import { settingsQuery } from "@/lib/queries";
 import { notifySettingsChanged } from "@/lib/settings-bus";
 
 /**
- * Shared access to the runtime settings catalog (spec_v2 §4.7). Every
- * consumer (drawer, composer quick-toggles, stale indicators) reads the
- * same cache entry, so a PATCH from any of them repaints all of them at
- * once — no per-consumer subscription, no per-consumer refetch.
+ * Shared access to the runtime settings catalog. Every consumer (drawer,
+ * composer quick-toggles, stale indicators) reads the same cache entry, so
+ * a PATCH from any of them repaints all of them at once — no per-consumer
+ * subscription, no per-consumer refetch.
  */
 export function useSettingsCatalog() {
   const queryClient = useQueryClient();

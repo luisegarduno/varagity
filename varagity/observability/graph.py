@@ -9,7 +9,7 @@ at scrape time have neither problem.
 
 Where they read from is the difference. The corpus gauges query pgvector;
 these read the **files in the engine's working directory**, and never open
-the engine (stage-2 decision #18):
+the engine:
 
 * ``varagity_graph_documents{status}`` counts the engine's own doc-status
   records — the same pending/processing/processed/failed vocabulary the
@@ -66,7 +66,7 @@ CACHE_TTL_SECONDS = 10.0
 DOC_STATUS_FILENAME = "kv_store_doc_status.json"
 
 # name → label names, for the catalog the dashboard guard test checks panel
-# expressions against (spec_v3 §6.4).
+# expressions against.
 GRAPH_GAUGES: dict[str, tuple[str, ...]] = {
     "varagity_graph_documents": ("status",),
     "varagity_graph_entities": (),
@@ -89,10 +89,7 @@ class GraphSnapshot:
     read like an empty graph on a dashboard.
 
     Attributes:
-        documents_by_status: Engine doc-status name → document count.
-        entities: Nodes in the graph, or ``None`` when unknown.
-        relations: Edges in the graph, or ``None`` when unknown.
-        messages: Distinct messages the manifest accounts for, or ``None``.
+        messages: Distinct messages the manifest accounts for.
     """
 
     documents_by_status: dict[str, int] = field(default_factory=dict)
@@ -103,9 +100,6 @@ class GraphSnapshot:
 
 def read_document_statuses(workdir: Path) -> dict[str, int]:
     """Count the engine's documents by processing status, from disk.
-
-    Args:
-        workdir: The engine's working directory.
 
     Returns:
         Status name → document count. An absent file is an empty mapping:
@@ -149,15 +143,12 @@ class GraphCollector(Collector):
         """Configure the collector's workdir access and caching.
 
         Args:
-            workdir_factory: Resolves the graph's working directory per
-                refresh (override seam for tests). Deliberately the shared
-                settings derivation rather than the graph service's own
-                property: a scrape must not depend on the engine registry
-                being warm, nor construct the service singleton. Called per
-                refresh, not once, so a settings change lands without a
+            workdir_factory: Resolves the graph's working directory per refresh.
+                Deliberately the shared settings derivation rather than the graph
+                service's own property: a scrape must not depend on the engine
+                registry being warm, nor construct the service singleton. Called
+                per refresh, not once, so a settings change lands without a
                 restart.
-            ttl_seconds: How long a snapshot is served before re-reading.
-            clock: Monotonic time source (override seam for tests).
         """
         self._workdir_factory = workdir_factory
         self._ttl = ttl_seconds
@@ -171,30 +162,14 @@ class GraphCollector(Collector):
         Registration calls this to detect duplicate names; without it
         ``prometheus_client`` would call ``collect`` at registration
         time, turning app startup into a disk read.
-
-        Returns:
-            The empty gauge families this collector emits.
         """
         return self._families(None)
 
     def collect(self) -> Iterator[GaugeMetricFamily]:
-        """Emit the graph gauges for one scrape.
-
-        Yields:
-            The gauge families, populated from a fresh snapshot, the cached
-            one, or — for an unbuilt graph or a workdir that has never been
-            readable — with no samples.
-        """
+        """Emit the graph gauges for one scrape."""
         yield from self._families(self._current())
 
     def _current(self) -> GraphSnapshot | None:
-        """Return a snapshot, refreshing it when the TTL has expired.
-
-        Returns:
-            The fresh snapshot, the still-valid cached one, the stale one
-            when a refresh fails, or ``None`` when no refresh has ever
-            succeeded.
-        """
         now = self._clock()
         if (
             self._snapshot is not None
@@ -217,16 +192,7 @@ class GraphCollector(Collector):
         return self._snapshot
 
     def _fetch(self) -> GraphSnapshot:
-        """Read the workdir's sidecars for the current graph size.
-
-        Returns:
-            A fresh snapshot; an empty one when the working directory does
-            not exist, which renders as no samples rather than zeros.
-
-        Raises:
-            OSError: If a present file cannot be read.
-            ValueError: If the doc-status file is not readable JSON.
-        """
+        """Read the workdir's sidecars; a missing workdir is an empty snapshot, not zeros."""
         workdir = self._workdir_factory()
         if not workdir.is_dir():
             return GraphSnapshot()
@@ -239,17 +205,6 @@ class GraphCollector(Collector):
         )
 
     def _families(self, snapshot: GraphSnapshot | None) -> list[GaugeMetricFamily]:
-        """Render a snapshot as gauge families.
-
-        Args:
-            snapshot: The counts to render, or ``None`` to emit the
-                families with no samples (never-readable workdir).
-
-        Returns:
-            One family per ``GRAPH_GAUGES`` entry, in catalog order.
-            Fields the workdir does not know stay sample-less: an unbuilt
-            graph must not report itself as a graph with zero entities.
-        """
         documents = GaugeMetricFamily(
             _DOCUMENTS,
             "Transcript documents the graph engine holds, by processing status.",
@@ -282,15 +237,6 @@ def register_graph_collector(
     per process in production but many times across a test session, and
     re-registering the same gauge names in the process-wide default registry
     would raise.
-
-    Args:
-        registry: The registry to register into (defaults to the
-            process-wide one that ``GET /metrics`` serves).
-        collector: The collector to register; a default-configured one is
-            built when omitted.
-
-    Returns:
-        The registered collector.
     """
     collector = collector or GraphCollector()
     for existing in list(getattr(registry, "_collector_to_names", {})):

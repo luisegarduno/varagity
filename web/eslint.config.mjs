@@ -13,7 +13,7 @@ const NO_USE_EFFECT = [
   "Responding to a user action? Do it in the event handler.",
   "Syncing with an external system on mount? hooks/use-mount-effect.ts.",
   "Resetting state when a prop changes? key the component instead.",
-  "See .claude/skills/no-use-effect and https://react.dev/learn/you-might-not-need-an-effect",
+  "See https://react.dev/learn/you-might-not-need-an-effect",
 ].join(" ");
 
 const eslintConfig = defineConfig([

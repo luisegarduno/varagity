@@ -94,12 +94,12 @@ function OpenOnBusEvent({ onOpen }: { onOpen: () => void }) {
 }
 
 /**
- * The live settings drawer (spec_v2 §4.7): controls generated from
- * `GET /api/settings` (+ ranges from `GET /api/config`), grouped
- * Retrieval / Generation / Ingestion / Display. Edits stage locally and
- * apply in one PATCH so linked constraints validate as a whole; ingest-time
- * changes warn that they'll mark the corpus stale, and the stale banner
- * carries the "Re-ingest to apply" action.
+ * The live settings drawer: controls generated from `GET /api/settings`
+ * (+ ranges from `GET /api/config`), grouped Retrieval / Generation /
+ * Ingestion / Display. Edits stage locally and apply in one PATCH so
+ * linked constraints validate as a whole; ingest-time changes warn that
+ * they'll mark the corpus stale, and the stale banner carries the
+ * "Re-ingest to apply" action.
  *
  * The dialog is controlled so the ⌘K palette can open it through the UI
  * bus; `openOnBusEvent` lets a secondary mount (the mobile navigation

@@ -80,7 +80,8 @@ const UNGROUPED_DROP = "__ungrouped__";
 
 /**
  * The navigation rail's inner content — wordmark, "new chat" / "new group",
- * the grouped conversation list, and the Corpus/Settings/theme footer.
+ * the grouped conversation list, and the footer (Corpus and Graph, the
+ * developer pages' row, theme and settings).
  * Rendered by the persistent desktop `Sidebar` and by the mobile navigation
  * drawer (`MobileTopBar`), which passes `onNavigate` so the drawer can close
  * before a route change.
@@ -100,8 +101,8 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const { data: conversations = [], isError } = useQuery(conversationsQuery());
   const { data: groups = [] } = useQuery(groupsQuery());
-  // Developer mode (default on) cosmetically gates the Map entry point; the
-  // drawer's switch and this button share the store, so they toggle in sync.
+  // Developer mode (default on) cosmetically gates the developer pages' row;
+  // the drawer's switch and this row share the store, so they toggle in sync.
   const devMode = useSyncExternalStore(
     subscribeDisplayPrefs,
     developerMode,
