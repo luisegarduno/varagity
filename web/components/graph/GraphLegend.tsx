@@ -8,10 +8,8 @@ import { cn } from "@/lib/utils";
  * nodes wear (the map's legend bar, restyled for a WebGL canvas).
  *
  * The copy is deliberately explicit that these are **types, not
- * communities**: LightRAG builds no community tier at all (ADR-017), so
- * colour groups what the extraction actually labelled rather than a
- * clustering invented in the browser. Hovering or focusing a row spotlights
- * that type on the canvas.
+ * communities** (see `lib/graph-view.ts`). Hovering or focusing a row
+ * spotlights that type on the canvas.
  */
 export function GraphLegend({
   entries,

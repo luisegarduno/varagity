@@ -1,4 +1,4 @@
-"""The iMessage ``chat.db`` message source (spec_graphrag §10.1).
+"""The iMessage ``chat.db`` message source.
 
 Parses a copied iMessage SQLite store into ``SourceMessage`` objects
 with full fidelity — the structure today's prose parsers throw away:
@@ -24,7 +24,7 @@ or recent messages are missing (SQLite honors the sidecars automatically when
 they sit beside the file). The parser opens the file read-only and never
 writes.
 
-Running the module is the R3 verification tool
+Running the module is a verification tool
 (``uv run python -m varagity.graph.sources.imessage /path/to/chat.db``): it
 prints message/thread counts, the date range, tapback-fold count, and a few
 sample messages so a real export can be sanity-checked by hand.
@@ -55,7 +55,7 @@ _APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=UTC)
 # ``message.date`` magnitudes above this are nanoseconds (post-10.13/iOS 11),
 # at or below are seconds. 10**12 ns is ~16 minutes past the epoch and 10**12 s
 # is the year ~33670 — no real message falls between, so per-row magnitude
-# detection is unambiguous across the decade-spanning database (§12 Q2).
+# detection is unambiguous across the decade-spanning database.
 _NS_THRESHOLD = 10**12
 _NANOS_PER_SECOND = 1_000_000_000
 
@@ -83,19 +83,13 @@ def _connect_ro(path: Path) -> sqlite3.Connection:
 
     Read-only mode never writes to the file (or its WAL), and the ``as_uri``
     encoding keeps paths with spaces/special characters valid in the URI.
-
-    Args:
-        path: The database file (assumed to exist — callers probe first).
-
-    Returns:
-        A read-only connection.
     """
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
 
 @register("imessage")
 class IMessageSource:
-    """Parses an iMessage ``chat.db`` into normalized messages (spec_graphrag §10.1)."""
+    """Parses an iMessage ``chat.db`` into normalized messages."""
 
     def matches(self, path: Path) -> bool:
         """Report whether ``path`` is an iMessage ``chat.db`` (a cheap probe).
@@ -103,12 +97,6 @@ class IMessageSource:
         Three gates, cheapest first: a ``.db`` suffix, the 16-byte SQLite
         magic header, and a ``message`` table in ``sqlite_master``. Any read
         or SQLite error means "not my format" — the probe never raises.
-
-        Args:
-            path: Candidate file.
-
-        Returns:
-            ``True`` only if all three gates pass.
         """
         if path.suffix.lower() != ".db":
             return False
@@ -132,22 +120,12 @@ class IMessageSource:
         return row is not None
 
     def parse(self, path: Path, *, verbose: int = 0) -> list[SourceMessage]:
-        """Parse the database into messages, oldest first (spec_graphrag §10.1).
+        """Parse the database into messages, oldest first.
 
         Reads handles, threads, and messages in three passes, folds tapbacks
         onto their targets, and skips rows with no recoverable body (counted
         in the summary log, never emitted blank). A message linked into more
         than one chat is emitted once (its first thread).
-
-        Args:
-            path: The ``chat.db`` to parse (already accepted by
-                ``matches``).
-            verbose: Validated console verbosity (0–2); the parse summary is
-                a ``logging`` line independent of it (the R3 tool prints the
-                human-facing view).
-
-        Returns:
-            Every recoverable message, sorted by timestamp then guid.
         """
         settings = get_settings()
         owner_label = settings.graph_owner_label
@@ -177,7 +155,7 @@ class IMessageSource:
             ):
                 participants[chat_id].add(name_for_handle(handle_id)[1])
             # Group chats usually have an empty display_name — fall back to
-            # the sorted participant names (spec_graphrag §10.1).
+            # the sorted participant names.
             thread_name_by_chat: dict[int, str] = {
                 chat_rowid: (
                     display.strip()
@@ -261,12 +239,6 @@ class IMessageSource:
         a ``0``/NULL date resolves to the epoch base rather than being
         dropped (dropping would silently lose rows, and goldens never depend
         on undated ones). Integer arithmetic keeps the decode exact.
-
-        Args:
-            raw: The raw ``message.date`` value (``None`` or ``0`` allowed).
-
-        Returns:
-            The send time as an aware UTC datetime.
         """
         if not raw:
             return _APPLE_EPOCH
@@ -277,16 +249,7 @@ class IMessageSource:
 
     @staticmethod
     def _tapback_kind(assoc_type: int | None) -> tuple[str, bool] | None:
-        """Classify an ``associated_message_type`` as a tapback.
-
-        Args:
-            assoc_type: The row's ``associated_message_type`` (``0``/NULL for
-                a normal message).
-
-        Returns:
-            A ``(kind, is_add)`` pair for a tapback add (2000–2005) or remove
-            (3000–3005), or ``None`` when the row is not a tapback.
-        """
+        """Classify an ``associated_message_type`` as a tapback: ``(kind, is_add)``, or ``None``."""
         if assoc_type is None:
             return None
         span = len(_TAPBACK_KINDS)
@@ -302,13 +265,8 @@ class IMessageSource:
 
         iMessage prefixes the target with ``p:N/`` (message part N) or
         ``bp:`` (whole message); a bare guid is passed through defensively.
-
-        Args:
-            assoc_guid: The raw ``associated_message_guid``.
-
-        Returns:
-            The bare target guid, or ``None`` when the value is empty or a
-            malformed ``p:`` prefix with no ``/``.
+        ``None`` when the value is empty or a malformed ``p:`` prefix with no
+        ``/``.
         """
         if not assoc_guid:
             return None
@@ -331,13 +289,8 @@ class IMessageSource:
         dropped silently (targets outside a partial export are expected).
 
         Args:
-            net: Net add-minus-remove count per ``(target_guid, reactor,
-                kind)``.
             messages_by_guid: The decoded messages, keyed by guid (mutated
                 in place — reactions append to each target's ``tapbacks``).
-
-        Returns:
-            The number of reactions folded onto a present target.
         """
         folded = 0
         for (target_guid, reactor, kind), count in net.items():
@@ -355,19 +308,11 @@ class IMessageSource:
         """Decode a NULL-``text`` row's body from its ``attributedBody`` blob.
 
         Newer macOS/iOS store the body only in a serialized
-        ``NSAttributedString`` typedstream (spec_graphrag §10.1). The archived
-        string sits first in the object graph (attribute runs follow it), so
-        a depth-first search for the first ``NSString`` value returns the
-        message text. Any decode failure is a skip, not an abort (a bad blob
-        must not fail the whole file); R3's real-export gate validates this
-        path, with ``imessage-exporter`` as the documented contingency.
-
-        Args:
-            blob: The row's ``attributedBody`` bytes, or ``None``.
-
-        Returns:
-            The decoded body, or ``None`` when the blob is empty or
-            undecodable.
+        ``NSAttributedString`` typedstream. The archived string sits first in
+        the object graph (attribute runs follow it), so a depth-first search
+        for the first ``NSString`` value returns the message text. Any decode
+        failure is a skip, not an abort: a bad blob must not fail the whole
+        file.
         """
         if not blob:
             return None
@@ -385,12 +330,6 @@ def _first_ns_string(obj: object) -> str | None:
     The message text is the first archived string in an
     ``NSAttributedString`` graph; attribute-run dictionaries (fonts, colors,
     message-part keys) follow it, so DFS order returns the body.
-
-    Args:
-        obj: A decoded typedstream node (object, container, or leaf).
-
-    Returns:
-        The first ``NSString``/``NSMutableString`` value, or ``None``.
     """
     # A real NSString carries its text in ``value``; a generic object whose
     # *super* is a known NSString also passes this isinstance check (the
@@ -408,14 +347,7 @@ def _first_ns_string(obj: object) -> str | None:
 
 
 def _children(obj: object) -> Iterator[object]:
-    """Yield the child nodes of a decoded typedstream node, for ``_first_ns_string``.
-
-    Args:
-        obj: A decoded typedstream node.
-
-    Yields:
-        Each contained value, in archive order (nothing for a leaf).
-    """
+    """Yield the child nodes of a decoded typedstream node, for ``_first_ns_string``."""
     if isinstance(obj, GenericArchivedObject):
         if obj.super_object is not None:
             yield obj.super_object
@@ -435,15 +367,12 @@ def _children(obj: object) -> Iterator[object]:
 
 
 def _main(args: Sequence[str]) -> int:
-    """R3 verification tool: parse a real ``chat.db`` and print a summary.
+    """Verification tool: parse a real ``chat.db`` and print a summary.
 
     Usage: ``uv run python -m varagity.graph.sources.imessage <chat.db>``.
     Prints counts, date range, tapback folds, and sample messages so a real
     export can be sanity-checked by hand (the skipped/decode-failure count
     rides the parser's own ``INFO`` summary line).
-
-    Args:
-        args: Command-line arguments after the module name (one path).
 
     Returns:
         Process exit code: ``0`` success, ``1`` not a ``chat.db``, ``2`` bad

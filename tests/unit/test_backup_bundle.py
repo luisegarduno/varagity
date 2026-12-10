@@ -1,4 +1,4 @@
-"""Unit tests for the backup bundle container (ADR-019).
+"""Unit tests for the backup bundle container.
 
 Bundles are real zips in ``tmp_path`` — the ``test_graph_manifest.py``
 pattern — so these exercise the actual write path: members streamed and
@@ -353,8 +353,6 @@ class TestLocations:
         assert display_path("graph", "g.zip") == "graph-docs/varagity-exports/g.zip"
 
 
-# ── the restore verdicts (phase 2) ────────────────────────────────────────
-
 DIM = 4
 
 
@@ -626,7 +624,7 @@ class TestVerification:
             verify_bundle(path, "rag")
 
     def test_a_member_whose_bytes_changed_is_damaged(self, tmp_path: Path, stack: None) -> None:
-        """★ Same sizes, re-zipped CRCs: only the sha256 can tell."""
+        """Same sizes, re-zipped CRCs: only the sha256 can tell."""
         members = rag_members()
         records = [
             {"name": name, "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -694,8 +692,6 @@ class TestVerification:
         with pytest.raises(BundleInvalid, match="Not a readable zip"), open_bundle(junk, manifest):
             pass
 
-
-# ── the graph allowlist (phase 3) ─────────────────────────────────────────
 
 ENGINE = {"name": "lightrag", "package": "lightrag-hku", "version": "1.5.4"}
 
@@ -894,9 +890,6 @@ def test_graph_file_names(name: str, ok: bool) -> None:
     assert is_graph_file_name(name) is ok
 
 
-# ── the graph engine verdicts (phase 4) ───────────────────────────────────
-
-
 @pytest.fixture
 def running_engine(
     monkeypatch: pytest.MonkeyPatch, settings_env: Callable[..., None]
@@ -938,7 +931,7 @@ class TestGraphEngineVerdicts:
     def test_another_minor_version_is_incompatible(
         self, tmp_path: Path, stack: None, running_engine: Callable[..., None]
     ) -> None:
-        """★ A lightrag-hku 1.4.9 bundle is refused, never opened and trusted."""
+        """A lightrag-hku 1.4.9 bundle is refused, never opened and trusted."""
         running_engine("1.5.4")
         verdict = verdict_of(engine_craft(tmp_path / "g.zip", version="1.4.9"), "graph")
         assert isinstance(verdict.problem, BundleIncompatible)

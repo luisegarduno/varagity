@@ -74,7 +74,7 @@ describe("entityTypeColor", () => {
   });
 
   it("is stable for a type it does not pin", () => {
-    // ★ A hashed colour that shuffled per render would make the legend a lie.
+    // A hashed colour that shuffled per render would make the legend a lie.
     expect(entityTypeColor("spacecraft")).toBe(entityTypeColor("spacecraft"));
     expect(entityTypeColor("spacecraft")).toMatch(/^#[0-9a-f]{6}$/);
   });
@@ -146,7 +146,7 @@ describe("buildGraphView", () => {
   });
 
   it("drops the edges graphology would throw on", () => {
-    // ★ Any one of these blanks the whole canvas rather than one edge.
+    // Any one of these blanks the whole canvas rather than one edge.
     const model = buildGraphView(
       exported(
         [node("Bob"), node("Keyboard")],

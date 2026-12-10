@@ -1,4 +1,4 @@
-"""Unit tests for the RAG export and restore (ADR-019).
+"""Unit tests for the RAG export and restore.
 
 A fake store hands ``varagity.backup.rag.export_rag`` a scripted corpus
 snapshot (the real one is covered against pgvector in the integration
@@ -192,7 +192,7 @@ class TestExport:
         ]
 
     def test_chunks_and_embeddings_stay_row_aligned(self, docs_root: Path) -> None:
-        """★ Row i of embeddings.f32 is the vector of chunks.jsonl line i, bit-exact."""
+        """Row i of embeddings.f32 is the vector of chunks.jsonl line i, bit-exact."""
         store = sample_store(docs_root)
         result = export_rag(docs_root / "varagity-exports", store, SETTINGS, stale=False)
         members = read_members(result.bundle.path)
@@ -326,9 +326,6 @@ class TestVectorBytes:
         )
 
 
-# ── restore ───────────────────────────────────────────────────────────────
-
-
 class FakeRestoreStore:
     """``replace_corpus`` with the real one's all-or-nothing semantics.
 
@@ -441,7 +438,7 @@ class TestRestore:
     def test_a_bundle_round_trips_into_another_corpus_root(
         self, docs_root: Path, tmp_path: Path
     ) -> None:
-        """★ Export under one DOCS_PATH, restore under another: identity kept, sources re-rooted."""
+        """Export under one DOCS_PATH, restore under another: identity kept, sources re-rooted."""
         source_store = sample_store(docs_root)
         bundle = exported(docs_root, source_store)
         elsewhere = tmp_path / "host-docs"
@@ -494,7 +491,7 @@ class TestRestore:
         assert indexed[0] == (0, 5) and indexed[-1] == (5, 5)
 
     def test_a_damaged_member_leaves_the_previous_corpus_untouched(self, docs_root: Path) -> None:
-        """★ Same length, valid zip, wrong bytes: refused before the commit."""
+        """Same length, valid zip, wrong bytes: refused before the commit."""
         bundle = exported(docs_root)
         with zipfile.ZipFile(bundle) as archive:
             chunks = archive.read(CHUNKS_MEMBER)

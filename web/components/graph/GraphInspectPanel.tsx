@@ -11,12 +11,12 @@ import { entityTypeColor, normalizeEntityType } from "@/lib/graph-view";
 import { graphEntityQuery } from "@/lib/queries";
 
 /**
- * The click-through panel (spec_graphrag §4.4): what the engine merged
- * about one entity, the relations around it, and — the part that makes the
- * graph answerable — **the transcript days it came from**.
+ * The click-through panel: what the engine merged about one entity, the
+ * relations around it, and — the part that makes the graph answerable —
+ * **the transcript days it came from**.
  *
- * Those days are the drill-down the spec's Q2 asks for ("what was the
- * conversation that day?"), and they are honest about their grain: the
+ * Those days are the drill-down ("what was the conversation that day?"),
+ * and they are honest about their grain: the
  * engine attributes a day span, not a message, so the card names the thread
  * and the span and says how many messages the manifest accounts for.
  */

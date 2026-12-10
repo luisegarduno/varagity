@@ -1,11 +1,7 @@
-"""The graph subsystem — a second, graph-based retrieval corpus (spec_graphrag §5.2, §10).
+"""The graph corpus — a peer of chunk RAG, not a sixth retriever.
 
-GraphRAG is a **peer** subsystem beside chunk-RAG, not a sixth retriever: it
-ingests structured messages (an iMessage ``chat.db`` in v1) into a knowledge
-graph with per-message provenance. Stage 1 landed the engine-independent
-foundations — the message-source registry family, the iMessage parser, and
-the bake-off harness that decided the engine (ADR-017). Stage 2 productionizes
-the winner: ``varagity.graph.engines.lightrag`` behind
+Structured messages (an iMessage ``chat.db``) become a knowledge graph with
+per-message provenance: ``varagity.graph.engines.lightrag`` behind
 ``varagity.graph.service``'s single-writer session, with
 ``varagity.graph.manifest`` making builds diffing upserts and
 ``varagity.graph.answer`` writing the grounded answers.

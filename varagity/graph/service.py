@@ -1,12 +1,10 @@
-"""The process-wide graph engine handle (spec_graphrag §5.2; ADR-017).
+"""The process-wide graph engine handle: one process, one session, one writer.
 
-One process, one session, one writer. The engine's storages are
-single-writer per working directory by explicit invariant, so the graph
-corpus can only stay coherent if exactly one process ever opens it — which
-is why builds are API-only and there is deliberately no CLI graph build
-(stage-2 decision #4). This module is that single owner: a lazily-opened
-session behind a process singleton, in the shape
-``varagity.api.ingest_runner.get_ingest_runner`` established.
+The engine's storages are single-writer per working directory, so the
+graph corpus stays coherent only if exactly one process ever opens it.
+That is why builds are API-only and there is deliberately no CLI graph
+build. This module is that single owner: a lazily-opened session behind a
+process singleton.
 
 Two locks, doing different jobs:
 
@@ -14,7 +12,7 @@ Two locks, doing different jobs:
   second build attempt raises ``GraphBuildInProgress`` rather than
   queueing, because the caller (an HTTP route) wants a ``409``, not a
   request that blocks for a day. Deletes take it too — they mutate the same
-  graph — and so do a backup export and a backup restore (ADR-019), through
+  graph — and so do a backup export and a backup restore, through
   ``GraphService.writing``: holding it is what guarantees no file changes
   while the workdir is copied, and no build starts while it is swapped.
 * **An open lock**, so two concurrent first-callers cannot open two sessions
@@ -22,11 +20,9 @@ Two locks, doing different jobs:
 
 **Reads deliberately take neither.** The session multiplexes its engine
 calls onto a loop thread, so queries, exports, and status polls are answered
-*while a multi-day backfill is still extracting* (stage-2 decision #10).
-That is the whole reason the session's threading model changed at stage 2,
-and the reason the graph corpus is usable during its own backfill.
+*while a multi-day backfill is still extracting*.
 
-**A backup restore swaps the whole workdir** (ADR-019):
+**A backup restore swaps the whole workdir**:
 ``GraphService.replace_workdir`` moves a restored copy into place under
 *both* locks — the write lock, so no build can start, and the open lock, so
 no lazy open (a status poll, a ``/graph`` read) can land on a half-swapped
@@ -35,8 +31,8 @@ Constructing the service finishes a swap that a crash interrupted, before
 anything in the process can read the workdir.
 
 Nothing here raises on a broken engine except ``GraphUnavailable``,
-which callers turn into a structured degrade (ADR-017's degrade semantics) —
-a graph the app cannot open must cost the graph turn, never the process.
+which callers turn into a structured degrade — a graph the app cannot
+open must cost the graph turn, never the process.
 """
 
 import logging
@@ -63,9 +59,9 @@ from varagity.paths import fsync_directory
 
 logger = logging.getLogger(__name__)
 
-# The folders a backup restore parks beside the workdir while it swaps
-# (ADR-019), each ``<workdir>.<kind>-<run id>`` — same parent, so every rename
-# between them is atomic:
+# The folders a backup restore parks beside the workdir while it swaps,
+# each ``<workdir>.<kind>-<run id>`` — same parent, so every rename between
+# them is atomic:
 #
 # * ``restore``  — the bundle, extracted (perhaps partly) for the swap;
 # * ``previous`` — the live graph, moved aside until the restored one opens;
@@ -89,14 +85,9 @@ def graph_workdir(engine_name: str | None = None) -> Path:
     must not depend on the engine registry being warm
     (``varagity.observability.graph``).
 
-    Args:
-        engine_name: Registry name of the engine; ``None`` reads
-            ``GRAPH_ENGINE``.
-
-    Returns:
-        The absolute directory (relative workdirs have bitten this repo
-        before — an engine consumes the path verbatim, from whatever cwd it
-        happens to run in). It may not exist yet: nothing is created here.
+    The path is made absolute because an engine consumes it verbatim, from
+    whatever cwd it happens to run in. It may not exist yet: nothing is
+    created here.
     """
     settings = get_settings()
     name = engine_name if engine_name is not None else settings.GRAPH_ENGINE
@@ -125,13 +116,6 @@ class GraphService:
         before anything in this process can read, open, wipe or restore the
         workdir.
 
-        Args:
-            engine_name: Registry name of the engine; ``None`` reads
-                ``GRAPH_ENGINE``.
-            workdir: The engine's working directory; ``None`` derives
-                ``graph_workdir`` (``GRAPH_STORAGE_PATH/<engine>``,
-                resolved absolute).
-
         Raises:
             KeyError: If ``engine_name`` names no registered engine.
         """
@@ -146,45 +130,28 @@ class GraphService:
 
     @property
     def engine_name(self) -> str:
-        """Name of the engine this service resolved.
-
-        Returns:
-            The registry key (``GRAPH_ENGINE``).
-        """
+        """Registry name of the engine this service resolved."""
         return self._engine_name
 
     @property
     def workdir(self) -> Path:
-        """Where the engine stores this process's graph.
-
-        Returns:
-            The absolute working directory.
-        """
+        """Where the engine stores this process's graph (absolute)."""
         return self._workdir
 
     @property
     def building(self) -> bool:
-        """Whether a write — a build, resume, delete, or backup export or restore — holds it.
-
-        Returns:
-            ``True`` while one is in flight.
-        """
+        """Whether a write — a build, resume, delete, or backup export or restore — holds it."""
         return self._build_lock.locked()
 
     def storage_format(self) -> EngineFormat:
         """Name the format the engine's workdir files are in (what a backup records).
 
-        Returns:
-            The engine's ``varagity.graph.base.GraphEngine.storage_format``
-            — read from package metadata, so this opens no session.
+        Read from package metadata, so this opens no session.
         """
         return self._engine.storage_format()
 
     def session(self) -> GraphSession:
         """Return the open session, opening it on first use.
-
-        Returns:
-            The process's one session.
 
         Raises:
             GraphUnavailable: If the engine's session cannot be opened. The
@@ -218,13 +185,8 @@ class GraphService:
         """Upsert a rendered corpus into the graph, one build at a time.
 
         Args:
-            batches: Parsed source files.
-            verbose: Validated console verbosity (0–2).
             prune_removed: Whether ``batches`` render the whole corpus (see
                 ``varagity.graph.base.GraphSession.build``).
-
-        Returns:
-            What the build did.
 
         Raises:
             GraphBuildInProgress: If another build or delete is running.
@@ -236,12 +198,6 @@ class GraphService:
     def resume(self, *, verbose: int = 0) -> BuildReport:
         """Finish whatever a killed build left in flight.
 
-        Args:
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            What the pass did.
-
         Raises:
             GraphBuildInProgress: If another build or delete is running.
             GraphUnavailable: If the session cannot be opened.
@@ -250,13 +206,7 @@ class GraphService:
             return self.session().resume(verbose=verbose)
 
     def delete_documents(self, doc_keys: Sequence[str]) -> int:
-        """Retract documents from the graph.
-
-        Args:
-            doc_keys: Transcript document keys to remove.
-
-        Returns:
-            How many deletions the engine accepted.
+        """Retract documents from the graph; returns how many deletions the engine accepted.
 
         Raises:
             GraphBuildInProgress: If a build is running — deletion rebuilds
@@ -276,16 +226,11 @@ class GraphService:
         what this returns, so no engine answer call is spent here.
 
         Args:
-            question: The search query, verbatim.
             mode: Engine query mode; ``None`` uses the adapter's primary.
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The evidence and transcript excerpts.
 
         Raises:
             GraphUnavailable: If the session cannot be opened (the caller
-                turns that into ADR-017's per-turn degrade).
+                turns that into a per-turn degrade).
         """
         return self.session().retrieve(question, mode=mode, verbose=verbose)
 
@@ -293,12 +238,7 @@ class GraphService:
         """Answer one question from the graph — never blocked by a build.
 
         Args:
-            question: The question, verbatim.
             mode: Engine query mode; ``None`` uses the adapter's primary.
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The answer with its evidence.
 
         Raises:
             GraphUnavailable: If the session cannot be opened.
@@ -306,10 +246,7 @@ class GraphService:
         return self.session().query(question, mode=mode, verbose=verbose)
 
     def stats(self) -> GraphStats:
-        """Report the graph's size.
-
-        Returns:
-            Entity/relation/community counts, each ``None`` where unknown.
+        """Report the graph's size, each count ``None`` where unknown.
 
         Raises:
             GraphUnavailable: If the session cannot be opened.
@@ -317,10 +254,7 @@ class GraphService:
         return self.session().stats()
 
     def document_statuses(self) -> dict[str, int]:
-        """Count the engine's documents by processing status.
-
-        Returns:
-            Status name → document count, empty when the engine would not say.
+        """Count the engine's documents by processing status (empty when the engine won't say).
 
         Raises:
             GraphUnavailable: If the session cannot be opened.
@@ -338,11 +272,6 @@ class GraphService:
 
         Args:
             label: Entity name to centre on; ``"*"`` is the whole graph.
-            max_depth: Hops to walk out from ``label``.
-            max_nodes: Node cap.
-
-        Returns:
-            The slice.
 
         Raises:
             GraphUnavailable: If the session cannot be opened.
@@ -362,13 +291,7 @@ class GraphService:
             self._close_locked()
 
     def _close_locked(self) -> None:
-        """Tear the session down; the caller holds the open lock.
-
-        Closing finalizes the engine's storages (flushing what they buffer
-        into the workdir) and resets the engine library's process-global
-        state, so the next open reads the workdir from disk rather than
-        re-attaching to the old session's memory.
-        """
+        """Tear the session down; the caller holds the open lock."""
         stack, self._stack, self._session = self._stack, None, None
         if stack is None:
             return
@@ -384,12 +307,6 @@ class GraphService:
         filesystem — every rename of ``replace_workdir`` stays atomic.
         Nothing is created here.
 
-        Args:
-            run_id: The restore run's id.
-
-        Returns:
-            The staging folder's path.
-
         Raises:
             ValueError: If ``run_id`` isn't a safe folder-name suffix.
         """
@@ -402,7 +319,7 @@ class GraphService:
         *,
         on_open: Callable[[], None] | None = None,
     ) -> GraphStats:
-        """Swap a restored working directory in for the live one (a graph restore, ADR-019).
+        """Swap a restored working directory in for the live one (a graph restore).
 
         ``_reset_workdir``'s close → change → reopen move, made safe to lose.
         Under the **write lock** throughout (no build, resume, delete or
@@ -415,8 +332,9 @@ class GraphService:
            open reads the new ones from disk;
         2. move the live workdir aside to ``<workdir>.previous-<run>`` (when
            there is one), then ``staged`` into its place;
-        3. open the restored graph and read its size — opening is what
-           checks the files (LightRAG asserts its vectors' ``embedding_dim``);
+        3. open the restored graph and read its size, which is returned —
+           opening is what checks the files (LightRAG asserts its vectors'
+           ``embedding_dim``);
         4. rename the previous graph to ``<workdir>.replaced-<run>`` — the
            **commit point**: until it, any failure (or a crash, which the
            next process's construction heals) brings the previous graph
@@ -434,14 +352,8 @@ class GraphService:
         Args:
             staged: The restored workdir, complete — at ``staging_dir``,
                 so the renames stay on one filesystem.
-            run_id: The restore run's id (names the folders beside the
-                workdir).
             on_open: Called once the restored folder is in place, just before
                 it is opened — the restore's ``open`` stage.
-
-        Returns:
-            The restored graph's size, as its freshly opened session reports
-            it.
 
         Raises:
             GraphBuildInProgress: If a write holds the write lock (nothing
@@ -475,14 +387,7 @@ class GraphService:
         return stats
 
     def _swap_dir(self, kind: str, run_id: str) -> Path:
-        """Name one of a restore's folders beside the workdir.
-
-        Args:
-            kind: ``restore`` | ``previous`` | ``replaced``.
-            run_id: The restore run's id.
-
-        Returns:
-            ``<workdir>.<kind>-<run_id>``.
+        """Name one of a restore's folders beside the workdir: ``<workdir>.<kind>-<run_id>``.
 
         Raises:
             ValueError: If ``run_id`` isn't a safe folder-name suffix.
@@ -495,17 +400,8 @@ class GraphService:
         """Close the session and move the restored folder into the workdir's place.
 
         Both renames run under the open lock. A failed second rename puts
-        the live workdir back before re-raising.
-
-        Args:
-            staged: The restored workdir.
-            previous: Where the live workdir moves aside to.
-
-        Returns:
-            Whether there was a live workdir to move aside.
-
-        Raises:
-            OSError: If a rename fails.
+        the live workdir back before re-raising. Returns whether there was a
+        live workdir to move aside.
         """
         fsync_directory(staged)  # the extracted names are durable before they go live
         with self._open_lock:
@@ -533,8 +429,6 @@ class GraphService:
         construction to move back.
 
         Args:
-            staged: Where the restored folder goes back to.
-            previous: Where the previous graph waits.
             had_previous: Whether there was a previous graph at all (a
                 restore onto a wiped stack has none to reopen).
         """
@@ -611,18 +505,7 @@ class GraphService:
             )
 
     def _swap_leftovers(self, kind: str) -> list[Path]:
-        """Find the folders of one kind a restore left beside the workdir.
-
-        Args:
-            kind: ``restore`` | ``previous`` | ``replaced``.
-
-        Returns:
-            The folders, most recently modified first (empty when the
-            workdir's parent doesn't exist yet).
-
-        Raises:
-            OSError: If the parent can't be listed.
-        """
+        """Find the folders of one kind a restore left beside the workdir, newest first."""
         parent = self._workdir.parent
         if not parent.is_dir():
             return []
@@ -642,15 +525,11 @@ class GraphService:
 
         The lock ``build``, ``resume`` and ``delete_documents``
         take, public so a caller that must see the workdir hold still can
-        take it too — a backup export copies the files under it (ADR-019),
-        so no build, resume or delete can start mid-copy, while reads stay
+        take it too — a backup export copies the files under it, so no
+        build, resume or delete can start mid-copy, while reads stay
         unlocked and chat keeps answering (``replace_workdir`` swaps a
         restored workdir in under it). Never blocks: a held lock is an
         answer (the caller's ``409``), not a wait.
-
-        Returns:
-            A context manager holding the lock (released on block exit,
-            however the block ends).
 
         Raises:
             GraphBuildInProgress: If it is already held.
@@ -667,22 +546,14 @@ class _WriteLock:
     """Releases ``GraphService``'s write lock on block exit."""
 
     def __init__(self, lock: threading.Lock) -> None:
-        """Adopt an already-acquired lock.
-
-        Args:
-            lock: The held lock to release on exit.
-        """
+        """Adopt an already-acquired lock."""
         self._lock = lock
 
     def __enter__(self) -> None:
         """Enter the guarded block (the lock is already held)."""
 
     def __exit__(self, *exc_info: object) -> None:
-        """Release the lock.
-
-        Args:
-            *exc_info: Ignored — the lock is released either way.
-        """
+        """Release the lock, however the block ended."""
         self._lock.release()
 
 
@@ -693,9 +564,8 @@ _default_service_lock = threading.Lock()
 def get_graph_service() -> GraphService:
     """Provide the process-wide graph service (FastAPI dependency, override seam).
 
-    Returns:
-        The lazily created singleton. Construction only resolves settings and
-        the registry — the engine session opens on first real use.
+    Construction only resolves settings and the registry — the engine
+    session opens on first real use.
     """
     global _default_service
     with _default_service_lock:

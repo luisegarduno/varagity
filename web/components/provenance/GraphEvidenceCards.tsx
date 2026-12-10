@@ -21,7 +21,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 /**
- * Stable per-type tone. LightRAG has no community tier (ADR-017), so
+ * Stable per-type tone. LightRAG has no community tier, so
  * `entity_type` is the grouping that honestly exists — a hash keeps the
  * same category the same colour across turns without a fixed vocabulary
  * the engine never promised.
@@ -113,9 +113,8 @@ function RelationList({ relations }: { relations: GraphEvidenceRelation[] }) {
 }
 
 /**
- * One cited transcript day (spec_graphrag §4.3) — the Q2 "what was said
- * that day" surface, so the date is on the face of the card rather than
- * buried in a disclosure.
+ * One cited transcript day — the "what was said that day" surface, so the
+ * date is on the face of the card rather than buried in a disclosure.
  *
  * Carries `data-chunk-key` and the shared card id because the citation
  * chips scroll to it through exactly the machinery chunk cards use; the
@@ -205,12 +204,12 @@ function TranscriptCard({
 }
 
 /**
- * ★ A graph answer's evidence: what the engine knew (entities, relations)
+ * A graph answer's evidence: what the engine knew (entities, relations)
  * and where it read it (the cited transcript days).
  *
  * Day-grain by construction — the engine attributes a conversation-day,
- * never a single message (ADR-017's priced regret), so the panel shows
- * days and the footer says so rather than inventing rows nothing can back.
+ * never a single message, so the panel shows days and the footer says so
+ * rather than inventing rows nothing can back.
  */
 export function GraphEvidenceCards({
   graph,

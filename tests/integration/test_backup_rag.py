@@ -1,4 +1,4 @@
-"""Integration tests for the RAG export and restore against real stores (ADR-019).
+"""Integration tests for the RAG export and restore against real stores.
 
 Runs the real ``schema.sql`` in a throwaway ``pgvector/pgvector:pg16``
 container and a throwaway single-node Elasticsearch (the
@@ -250,8 +250,6 @@ class TestRagExport:
         assert store.document_count() == 2  # the write did commit — just not into the snapshot
 
 
-# ── restore ───────────────────────────────────────────────────────────────
-
 KELP = ["the kelp corridor runs nine kilometres", "lantern feeds the aurora station"]
 TIDAL = ["the tidal grid has eighty-seven turbines", "alba bruma and cinza are its arrays"]
 
@@ -362,7 +360,7 @@ class TestRagRestore:
         pg_conninfo: str,
         es_url: str,
     ) -> None:
-        """★ The ticket's acceptance shape, in miniature: no model call, nothing lost."""
+        """The whole round trip, in miniature: no model call, nothing lost."""
         vectors = seed_corpus(store, bm25, docs_root, random.Random(29))
         keys = all_identities(pg_conninfo)
         before_rows = store.fetch_by_identity(keys)
@@ -440,7 +438,7 @@ class TestRagRestore:
         pg_conninfo: str,
         failure: str,
     ) -> None:
-        """★ Client-side (a bad line) or server-side (a unique violation): one rollback."""
+        """Client-side (a bad line) or server-side (a unique violation): one rollback."""
         seed_corpus(store, bm25, docs_root, random.Random(37))
         bundle = export_rag(
             docs_root / "varagity-exports", store, SETTINGS, stale=False

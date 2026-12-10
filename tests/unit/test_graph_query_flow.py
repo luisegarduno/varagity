@@ -1,4 +1,4 @@
-"""Unit tests for the graph query flow (spec_graphrag §4.3).
+"""Unit tests for the graph query flow.
 
 The flow runs for real under ``prefect_test_harness`` with the graph service
 and the model client faked, because what is under test is the *composition*:
@@ -175,7 +175,7 @@ def run_flow(
 
 class TestStaging:
     def test_evidence_reaches_the_caller_before_the_first_token(self) -> None:
-        """★ The SSE protocol's rule, enforced where the callbacks fire."""
+        """The SSE protocol's rule, enforced where the callbacks fire."""
         order: list[str] = []
         service, llm = FakeService(), FakeLLM()
         graph_query_stream_flow(
@@ -219,7 +219,7 @@ class TestStaging:
 
 class TestGrounding:
     def test_the_prompt_cites_the_transcript_days_the_graph_returned(self) -> None:
-        """★ The citation contract: the label is what a chip resolves to."""
+        """The citation contract: the label is what a chip resolves to."""
         llm = FakeLLM()
         run_flow(FakeService(), llm)
         assert "[SOURCE]:  Hardware Talk (2016-03-04)" in llm.prompt
@@ -227,7 +227,7 @@ class TestGrounding:
         assert "- Bob prefers mechanical keyboards" in llm.prompt
 
     def test_the_answer_prompt_gets_the_users_own_words(self) -> None:
-        """★ spec_v3 §4.2: the condensed form searches, the original answers."""
+        """The condensed form searches, the original answers."""
         engine = CondensingEngine()
         llm = FakeLLM()
         service = FakeService()
@@ -282,7 +282,7 @@ class TestTracking:
         assert graph_retrieve_task.name == "graph_retrieve"
 
     def test_the_query_path_carries_no_retries_and_no_caching(self) -> None:
-        """★ Interactive: the clients retry HTTP themselves, and inputs are live."""
+        """Interactive: the clients retry HTTP themselves, and inputs are live."""
         assert not graph_retrieve_task.retries
         assert graph_retrieve_task.cache_policy is NO_CACHE
         assert graph_query_stream_flow.retries in (0, None)

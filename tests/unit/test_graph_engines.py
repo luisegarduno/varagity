@@ -92,8 +92,8 @@ def batch(*messages: SourceMessage, doc_id: str = "doc-1", path: str = "chat.db"
 class ScriptedLLM:
     """Records generate() calls; returns a scripted response or raises.
 
-    Drives the ``+synthesis`` modes — ADR-017's retrieval-only design, where
-    the answer is ours rather than the engine's.
+    Drives the ``+synthesis`` modes — the retrieval-only design, where the
+    answer is ours rather than the engine's.
     """
 
     def __init__(self, response: str | Exception = "Bob prefers mechanical keyboards.") -> None:
@@ -114,7 +114,7 @@ class ScriptedLLM:
 
 class TestRegistry:
     def test_the_shipped_engine_is_the_only_seat(self) -> None:
-        """ADR-017 picked one; the losers went out with stage-2's start."""
+        """ADR-017 picked one; the bake-off's losers are gone."""
         assert set(GRAPH_ENGINE_REGISTRY) == {"lightrag"}
 
     def test_get_graph_engine_returns_the_registered_instance(self) -> None:
@@ -145,7 +145,7 @@ class TestRegistry:
             assert isinstance(engine, GraphEngine)
 
     def test_importing_the_registry_imports_no_engine_library(self) -> None:
-        """★ The guard that keeps collection engine-free (stage-1 decision #8).
+        """The guard that keeps collection engine-free.
 
         Still load-bearing now that ``lightrag-hku`` is a main dependency and
         *is* installed: the adapter must import it inside ``session()``, or
@@ -158,7 +158,7 @@ class TestRegistry:
         assert "lightrag" not in sys.modules
 
     def test_the_storage_format_is_read_without_importing_the_engine(self) -> None:
-        """★ The import-light guard, for the method a backup calls (ADR-019).
+        """The import-light guard, for the method a backup calls.
 
         A graph bundle records the engine's file format, and the backups
         list reads it — so it must come from package metadata, never from
@@ -181,7 +181,7 @@ class TestRegistry:
 
 class TestMergeBatches:
     def test_overlapping_batches_yield_each_message_once(self) -> None:
-        """★ The amendment's regression guard: a re-export is a superset, not a second copy."""
+        """The upsert seam's guard: a re-export is a superset, not a second copy."""
         older = batch(message("g1"), message("g2", when=START + timedelta(minutes=1)))
         newer = batch(
             message("g1"),
@@ -239,7 +239,7 @@ class TestThreadTranscripts:
         assert doc.message_guids == ["g1", "g2"]
 
     def test_the_doc_key_is_thread_plus_day_span_and_carries_no_doc_id(self) -> None:
-        """★ The amendment: the same thread-days always render to the same key."""
+        """A stable identity: the same thread-days always render to the same key."""
         one_day = thread_transcripts([message("g1")])[0]
         assert one_day.doc_key == f"{THREAD}::2016-03-04"
         spanning = thread_transcripts(
@@ -643,7 +643,7 @@ class TestLightRAGSessionLoop:
     """The threading model that lets a query overtake a multi-day build."""
 
     def test_calls_run_on_the_sessions_own_thread_not_the_callers(self, tmp_path: Path) -> None:
-        """★ Stage-2 decision #10: the loop is not driven by the caller."""
+        """The loop is not driven by the caller."""
         session = new_session(tmp_path)
         seen: list[int] = []
 
@@ -659,7 +659,7 @@ class TestLightRAGSessionLoop:
             session.close()
 
     def test_a_query_lands_while_a_build_is_still_in_flight(self, tmp_path: Path) -> None:
-        """★ The point of the loop thread: the graph stays readable mid-backfill."""
+        """The point of the loop thread: the graph stays readable mid-backfill."""
         rag = FakeRag(context=LIGHTRAG_CONTEXT)
         released = threading.Event()
         entered = threading.Event()
@@ -704,7 +704,7 @@ class TestLightRAGSessionLoop:
         assert session._rag.finalized is True
 
     def test_close_resets_the_engines_process_global_shared_storage(self, tmp_path: Path) -> None:
-        """★ The reingest guard: ghost statuses must not survive a close.
+        """The reingest guard: ghost statuses must not survive a close.
 
         LightRAG parks doc statuses in module-global dicts that outlive
         ``finalize_storages``; a close→wipe→reopen that skips the injected
@@ -733,7 +733,7 @@ class TestLightRAGSessionLoop:
         session.close()  # teardown hygiene is logged, never raised
 
     def test_close_cancels_the_engines_lingering_loop_tasks(self, tmp_path: Path) -> None:
-        """★ ``finalize_storages`` never reaps LightRAG's own worker tasks.
+        """``finalize_storages`` never reaps LightRAG's own worker tasks.
 
         The library parks priority-queue rate limiters and a health check on
         the loop for the session's lifetime. Closing the loop under them
@@ -770,7 +770,7 @@ class TestLightRAGSessionLoop:
     def test_a_wedged_loop_thread_is_logged_not_waited_on_forever(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """★ An engine stuck mid-call must not wedge an API shutdown.
+        """An engine stuck mid-call must not wedge an API shutdown.
 
         The thread is a daemon, so overrunning the join is survivable; what
         must not happen is a silent hang. Staged with a stand-in thread
@@ -822,7 +822,7 @@ class TestLightRAGBuild:
         session.close()
 
     def test_an_unchanged_corpus_costs_no_extraction_at_all(self, tmp_path: Path) -> None:
-        """★ The manifest's first job: skip what is already indexed."""
+        """The manifest's first job: skip what is already indexed."""
         session = lightrag_session(tmp_path)
         session._rag.calls.clear()
         report = session.build(
@@ -838,7 +838,7 @@ class TestLightRAGBuild:
         assert report.failures == []
 
     def test_a_changed_transcript_is_deleted_before_it_is_re_enqueued(self, tmp_path: Path) -> None:
-        """★ The trap: enqueue dedup drops a known doc_id, stale content and all."""
+        """The trap: enqueue dedup drops a known doc_id, stale content and all."""
         session = lightrag_session(tmp_path)
         session._rag.calls.clear()
         grown = batch(
@@ -853,7 +853,7 @@ class TestLightRAGBuild:
         assert session._rag.deleted == [key]
 
     def test_process_sweeps_the_engines_dup_dedup_receipts(self, tmp_path: Path) -> None:
-        """★ Dedup receipts must not read as failures.
+        """Dedup receipts must not read as failures.
 
         LightRAG records every deduped re-enqueue as a content-less ``dup-*``
         FAILED row and preserves it forever; without the sweep the status
@@ -901,7 +901,7 @@ class TestLightRAGBuild:
         assert set(load_manifest(tmp_path).docs) == {"other::2016-03-04"}
 
     def test_a_bounded_build_never_deletes_what_it_did_not_render(self, tmp_path: Path) -> None:
-        """★ Decision #9: a partial render may not speak for the whole archive."""
+        """A partial render may not speak for the whole archive."""
         session = lightrag_session(tmp_path)
         session._rag.calls.clear()
         session.build(
@@ -912,7 +912,7 @@ class TestLightRAGBuild:
         assert set(load_manifest(tmp_path).docs) == {f"{THREAD}::2016-03-04", "other::2016-03-04"}
 
     def test_a_bounded_build_prunes_a_removed_key_it_fully_rerenders(self, tmp_path: Path) -> None:
-        """★ Decision #9's refinement: a re-span casualty is safe to prune.
+        """A re-span casualty is safe to prune.
 
         The window grew backward, greedy packing re-keyed the document, and
         every message it held is re-indexed under the new key by this very
@@ -962,9 +962,9 @@ class TestLightRAGBuild:
     def test_a_ghost_from_an_earlier_bounded_grow_is_pruned_once_covered(
         self, tmp_path: Path
     ) -> None:
-        """★ Retroactive sweep of ghosts left by pre-refinement grows.
+        """Retroactive sweep of ghosts left by grows from before re-span pruning.
 
-        Earlier bounded grows left re-span ghosts in the graph and manifest;
+        Those bounded grows left re-span ghosts in the graph and manifest;
         the next bounded build that fully re-renders their messages deletes
         them — and only them.
         """
@@ -1018,7 +1018,7 @@ class TestLightRAGBuild:
     def test_a_document_whose_delete_failed_stays_stale_in_the_manifest(
         self, tmp_path: Path
     ) -> None:
-        """★ Otherwise the next build calls it unchanged and the staleness sticks."""
+        """Otherwise the next build calls it unchanged and the staleness sticks."""
         key = f"{THREAD}::2016-03-04"
         session = lightrag_session(tmp_path)
         before = load_manifest(tmp_path).docs[key].content_sha256
@@ -1065,7 +1065,7 @@ class TestLightRAGBuild:
         assert session._rag.inserted[-1][0] == [f"{THREAD}::2016-03-04"]
 
     def test_resume_only_processes_and_reports_the_indexed_corpus(self, tmp_path: Path) -> None:
-        """★ A killed build finishes without re-rendering a thing."""
+        """A killed build finishes without re-rendering a thing."""
         session = lightrag_session(tmp_path)
         session._rag.calls.clear()
         report = session.resume()
@@ -1082,7 +1082,7 @@ class TestLightRAGBuild:
         assert report.failures and "process exploded" in report.failures[0]
 
     def test_a_reopened_session_still_resolves_provenance(self, tmp_path: Path) -> None:
-        """★ The manifest's second job: provenance outlives the process."""
+        """The manifest's second job: provenance outlives the process."""
         lightrag_session(tmp_path).close()
         reopened = lightrag_adapter._LightRAGSession(
             FakeRag(context=LIGHTRAG_CONTEXT), FakeQueryParam, workdir=tmp_path
@@ -1148,7 +1148,7 @@ class TestLightRAGProductionSurface:
         assert export.truncated is True
 
     def test_export_unpacks_a_nodes_packed_document_provenance(self) -> None:
-        """★ The drill-down's join key: one `<SEP>`-joined string, many days."""
+        """The drill-down's join key: one `<SEP>`-joined string, many days."""
         export = lightrag_adapter.export_from_knowledge_graph(
             {
                 "nodes": [
@@ -1181,7 +1181,7 @@ class TestLightRAGProductionSurface:
         assert session._rag.exports == [("Bob", 1, 10)]
 
     def test_merged_descriptions_lose_the_engines_field_separator(self) -> None:
-        """★ `<SEP>` is storage plumbing; nothing a person reads may carry it."""
+        """`<SEP>` is storage plumbing; nothing a person reads may carry it."""
         export = lightrag_adapter.export_from_knowledge_graph(
             {
                 "nodes": [
@@ -1294,7 +1294,7 @@ class TestLightRAGAdapter:
     def test_a_synthesis_mode_retrieves_once_and_writes_the_answer_itself(
         self, tmp_path: Path
     ) -> None:
-        """★ ADR-017's retrieval-only design: no engine answer call at all."""
+        """The retrieval-only design: no engine answer call at all."""
         llm = ScriptedLLM()
         session = lightrag_session(tmp_path, query_data=LIGHTRAG_QUERY_DATA, llm=llm)
         answer = session.query("What does Bob think about computers?", mode="hybrid+synthesis")
@@ -1309,7 +1309,7 @@ class TestLightRAGAdapter:
     def test_the_synthesis_prompt_grounds_on_facts_and_transcript_excerpts(
         self, tmp_path: Path
     ) -> None:
-        """★ Decision #6: measure the diet the shipped path will actually see."""
+        """Measure the diet the shipped path will actually see."""
         llm = ScriptedLLM()
         session = lightrag_session(tmp_path, query_data=LIGHTRAG_QUERY_DATA, llm=llm)
         session.query("What does Bob think about computers?", mode="hybrid+synthesis")
@@ -1322,7 +1322,7 @@ class TestLightRAGAdapter:
     def test_retrieve_returns_evidence_and_excerpts_without_an_answer_call(
         self, tmp_path: Path
     ) -> None:
-        """★ The shipped query path's half: the app writes the answer, not the engine."""
+        """The shipped query path's half: the app writes the answer, not the engine."""
         llm = ScriptedLLM()
         session = lightrag_session(tmp_path, query_data=LIGHTRAG_QUERY_DATA, llm=llm)
         retrieval = session.retrieve("What does Bob think about computers?")
@@ -1336,7 +1336,7 @@ class TestLightRAGAdapter:
         assert llm.calls == []  # …and neither is an LLM
 
     def test_retrieve_labels_chunk_grain_hits_from_the_built_manifest(self, tmp_path: Path) -> None:
-        """★ One citation label per document: the manifest names what headers cannot."""
+        """One citation label per document: the manifest names what headers cannot."""
         headerless = {
             "data": {
                 "chunks": [{"content": "[18:25] Me: nice", "file_path": f"{THREAD}::2016-03-04"}]
@@ -1370,7 +1370,7 @@ class TestLightRAGAdapter:
         assert retrieval.excerpts == []
 
     def test_synthesis_and_the_streamed_path_retrieve_identically(self, tmp_path: Path) -> None:
-        """★ The harness only guards the shipped path while both diets match."""
+        """The harness only guards the shipped path while both diets match."""
         session = lightrag_session(tmp_path, query_data=LIGHTRAG_QUERY_DATA, llm=ScriptedLLM())
         answered = session.query("q", mode="mix+synthesis")
         retrieved = session.retrieve("q", mode="mix")
@@ -1390,7 +1390,7 @@ class TestLightRAGAdapter:
         assert answer.mode == "synthesis"
 
     def test_an_unsuffixed_mode_keeps_the_engines_own_answer_pipeline(self, tmp_path: Path) -> None:
-        """★ The bake-off numbers stay reproducible: the ADR-017 tables are this path."""
+        """The bake-off numbers stay reproducible: the ADR-017 tables are this path."""
         session = lightrag_session(
             tmp_path, context=LIGHTRAG_CONTEXT, query_data=LIGHTRAG_QUERY_DATA
         )
@@ -1494,7 +1494,7 @@ class TestLightRAGAdapter:
         assert [e.name for e in evidence.entities] == ["Jane"]
 
     def test_structured_retrieval_maps_entities_relations_and_excerpts(self) -> None:
-        """★ The production evidence path: structured end to end, no re-parsing."""
+        """The production evidence path: structured end to end, no re-parsing."""
         index = {f"{THREAD}::2016-03-04": ["g1", "g2"]}
         evidence, excerpts = lightrag_adapter.retrieval_from_query_data(LIGHTRAG_QUERY_DATA, index)
         assert [e.name for e in evidence.entities] == ["Bob"]
@@ -1523,7 +1523,7 @@ class TestLightRAGAdapter:
         assert excerpt.span == "2016-03-04"
 
     def test_the_manifest_display_name_labels_a_headerless_excerpt(self) -> None:
-        """★ Chunk-grain hits must resolve the label doc-grain hits render."""
+        """Chunk-grain hits must resolve the label doc-grain hits render."""
         payload = {
             "data": {
                 "chunks": [{"content": "[18:25] Me: nice", "file_path": f"{THREAD}::2016-03-04"}]
@@ -1535,7 +1535,7 @@ class TestLightRAGAdapter:
         assert excerpt.thread_name == "Hardware Talk"
 
     def test_duplicate_hits_of_one_document_collapse_onto_the_best_ranked(self) -> None:
-        """★ `mix` reaches a document through several arms; evidence wants it once."""
+        """`mix` reaches a document through several arms; evidence wants it once."""
         payload = {
             "data": {
                 "chunks": [
@@ -1699,7 +1699,7 @@ class TestLightRAGModelFuncs:
         return asyncio.run(coroutine)
 
     def test_every_engine_completion_is_think_stripped(self) -> None:
-        """★ The trap: LightRAG parses a delimiter grammar out of this string."""
+        """The trap: LightRAG parses a delimiter grammar out of this string."""
         client = self.client('<think>reasoning</think>("entity"<|>Bob<|>person)')
         func = lightrag_adapter.make_llm_func(
             client, model="m", temperature=0.6, context_tokens=16384
@@ -1744,7 +1744,7 @@ class TestLightRAGModelFuncs:
         assert client.embeddings.calls[0]["input"] == ["what did bob say"]
 
     def test_queries_are_e5_instruction_wrapped_when_the_prefix_is_on(self) -> None:
-        """★ The asymmetric seam: only the query side, only when asked."""
+        """The asymmetric seam: only the query side, only when asked."""
         client = self.client("unused")
         embed = lightrag_adapter.make_embedding_func(client, model="e5", query_prefix=True)
         assert self.run(embed(["what did bob say"], context="query")) == [[0.5, 0.25]]
@@ -1765,10 +1765,10 @@ class TestSessionProtocol:
     def test_the_adapter_session_implements_the_whole_protocol(self, tmp_path: Path) -> None:
         """Structural conformance — every caller drives the seam, not the adapter.
 
-        The protocol widened at stage 2 (resume/export/delete/statuses), so
-        this is what tells a *re-entering* engine what it owes: the harness,
-        the build runner, the query path, and the graph view all reach an
-        adapter only through these names.
+        The protocol is more than build and query (resume/export/delete/
+        statuses), so this is what tells a *re-entering* engine what it owes:
+        the harness, the build runner, the query path, and the graph view all
+        reach an adapter only through these names.
         """
         session = new_session(tmp_path)
         try:

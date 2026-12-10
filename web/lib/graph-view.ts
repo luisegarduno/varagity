@@ -1,5 +1,5 @@
 /**
- * Pure transforms behind the graph view (spec_graphrag §4.4).
+ * Pure transforms behind the graph view.
  *
  * The export endpoint hands back entities and relations; sigma needs
  * positioned, coloured, sized node/edge *attributes*. Everything in between
@@ -10,9 +10,9 @@
  * Two honesty rules shape the module:
  *
  * * **Colour is entity type, not community.** LightRAG builds no community
- *   tier at all (ADR-017), so grouping by type is the real structure the
- *   engine extracted rather than a clustering invented in the browser. The
- *   legend names the types it drew for exactly that reason.
+ *   tier at all, so grouping by type is the real structure the engine
+ *   extracted rather than a clustering invented in the browser. The legend
+ *   names the types it drew for exactly that reason.
  * * **Seed positions are deterministic.** The layout runs from a fixed
  *   circular seed, so the same graph draws the same picture on every reload
  *   — a randomized seed would make "did the graph change?" unanswerable by

@@ -8,7 +8,7 @@ import {
 } from "./helpers";
 
 /**
- * A graph-targeted chat turn end to end (spec_graphrag §4.2, §4.3):
+ * A graph-targeted chat turn end to end:
  * composer selector → `ChatRequest.corpus="graph"` → evidence-before-prose
  * with the graph's own units (entities, relations, cited transcript days)
  * → a grounded, cited answer written by *our* generation path, not the
@@ -40,7 +40,6 @@ test("graph turn: selector, graph evidence, day-grain footer", async ({
 
   await gotoFreshConversation(page);
 
-  // ── Point the next question at the graph ────────────────────────────
   const graphOption = page.getByRole("button", { name: "Answer from Messages" });
   await expect(graphOption).toBeEnabled();
   await graphOption.click();
@@ -49,7 +48,6 @@ test("graph turn: selector, graph evidence, day-grain footer", async ({
     page.getByRole("button", { name: "Answer from Documents" }),
   ).toHaveAttribute("aria-pressed", "false");
 
-  // ── Ask ─────────────────────────────────────────────────────────────
   const composer = page.getByLabel("Question");
   await composer.fill(QUESTION);
   await composer.press("Enter");
@@ -60,7 +58,6 @@ test("graph turn: selector, graph evidence, day-grain footer", async ({
     timeout: GENERATION_TIMEOUT,
   });
 
-  // ── The evidence is the graph's, in the graph's units ───────────────
   const evidence = mobile
     ? page.locator("[data-slot=drawer-popup]")
     : page.getByRole("complementary", { name: "How this answer was built" });
@@ -71,7 +68,7 @@ test("graph turn: selector, graph evidence, day-grain footer", async ({
 
   // The corpus badge is on the turn either way; which one it is says
   // whether the graph answered or the turn degraded to the document
-  // corpus (ADR-017 — a degrade is reported, never hidden).
+  // corpus (a degrade is reported, never hidden).
   const degraded = evidence.getByText("graph → documents", { exact: true });
   if ((await degraded.count()) > 0) {
     testInfo.annotations.push({
@@ -104,7 +101,7 @@ test("graph turn: selector, graph evidence, day-grain footer", async ({
     evidence.getByText(/Graph evidence is day-grain/),
   ).toBeVisible();
 
-  // ── Citation chips (model-dependent, as in chat-flow) ───────────────
+  // Citation chips are model-dependent: an answer may carry none.
   const matchedChips = page.locator('[data-citation="matched"]');
   if ((await matchedChips.count()) > 0) {
     await matchedChips.first().click();
@@ -121,8 +118,8 @@ test("graph turn: selector, graph evidence, day-grain footer", async ({
     });
   }
 
-  // ── The selector stays where the conversation left it ───────────────
-  // Derived from the transcript, never persisted separately (decision #20).
+  // The selector stays where the conversation left it: derived from the
+  // transcript, never persisted separately.
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Answer from Messages" }),

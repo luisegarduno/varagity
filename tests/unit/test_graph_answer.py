@@ -1,8 +1,8 @@
-"""Unit tests for the shared graph answer synthesis (ADR-017 retrieval-only).
+"""Unit tests for the shared graph answer synthesis.
 
 The engine finds evidence; this module writes the answer. What matters here
 is therefore not an engine at all: that the rendered context is *complete*
-(facts and transcript excerpts, decision #6), *bounded* (llama.cpp hard-500s
+(facts and transcript excerpts), *bounded* (llama.cpp hard-500s
 at the window), and that a synthesis failure is a scored miss rather than an
 exception escaping into a harness run or a chat turn.
 """
@@ -129,7 +129,7 @@ class TestExcerptsBlock:
         assert excerpts_block([], max_chars=1000) == ""
 
     def test_packing_drops_from_the_tail_rather_than_overflowing(self) -> None:
-        """★ The budget is the window: a dropped tail beats a hard 500."""
+        """The budget is the window: a dropped tail beats a hard 500."""
         one = excerpts_block([excerpt(text="x" * 100)], max_chars=1000)
         both = excerpts_block(
             [excerpt(text="x" * 100), excerpt(text="y" * 100)], max_chars=len(one) + 10
@@ -159,13 +159,13 @@ class TestExcerptsBlock:
 
 class TestSynthesisContext:
     def test_facts_only_renders_the_fact_headed_section(self) -> None:
-        """The fact-shaped engine's context — unchanged in spirit from Graphiti."""
+        """Facts alone render under the facts header, with no excerpts section."""
         assert synthesis_context(evidence(), max_chars=1000) == (
             "FACTS:\n- Bob prefers mechanical keyboards"
         )
 
     def test_facts_and_excerpts_are_both_grounded_on(self) -> None:
-        """★ Decision #6: the shipped path sees the whole retrieval payload."""
+        """The shipped path sees the whole retrieval payload."""
         rendered = synthesis_context(evidence(), [excerpt()], max_chars=1000)
         assert rendered.startswith("FACTS:\n- Bob prefers mechanical keyboards")
         assert "TRANSCRIPT EXCERPTS:\n[Hardware Talk (2016-03-04)]" in rendered
@@ -202,7 +202,7 @@ class TestGraphAnswerContext:
     """The streamed path's renderer — same diet, chunk-RAG block shape."""
 
     def test_transcripts_render_as_citable_source_blocks(self) -> None:
-        """★ The label is the citation contract: chips resolve to cards by it."""
+        """The label is the citation contract: chips resolve to cards by it."""
         rendered = graph_answer_context(retrieval(excerpts=[excerpt()]), max_chars=1000)
         assert rendered.splitlines() == [
             "GRAPH FACTS (relations extracted from the transcripts below):",
@@ -252,7 +252,7 @@ class TestGraphAnswerContext:
         assert len(rendered) <= max_chars
 
     def test_it_grounds_on_exactly_what_the_harness_measures(self) -> None:
-        """★ Same facts, same passages — only the block shape differs."""
+        """Same facts, same passages — only the block shape differs."""
         payload = retrieval(excerpts=[excerpt(), excerpt(text="second", span="2016-03-05")])
         streamed = graph_answer_context(payload, max_chars=4000)
         scored = synthesis_context(payload.evidence, payload.excerpts, max_chars=4000)
@@ -299,7 +299,7 @@ class TestSynthesize:
         assert "synthesis failed" in caplog.text
 
     def test_a_reasoning_stage_never_reaches_the_answer(self) -> None:
-        """★ The same trap as condense/HyDE: generate() does not strip <think>."""
+        """The same trap as condense/HyDE: generate() does not strip <think>."""
         llm = ScriptedLLM("<think>weighing facts</think>Bob likes ARM.")
         assert synthesize(llm, "q", "FACTS:\n- x") == "Bob likes ARM."
 

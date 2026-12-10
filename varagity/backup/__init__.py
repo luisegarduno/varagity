@@ -1,4 +1,4 @@
-"""Corpus backups: one zip bundle per backup, in each corpus's reserved folder (ADR-019).
+"""Corpus backups: one zip bundle per backup, in each corpus's reserved folder.
 
 ``docker compose down -v`` deletes every processed byte — the chunk rows,
 their contextual blurbs and embeddings, the BM25 index, the extracted

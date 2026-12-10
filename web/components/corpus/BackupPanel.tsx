@@ -131,7 +131,7 @@ function RestoreSteps({ view }: { view: BackupView }) {
 }
 
 /**
- * The "Export & restore" panel (ADR-019) — presentational, like
+ * The "Export & restore" panel — presentational, like
  * `IngestPanel`: the corpus tab's `useBackupRun` owns the stream and the
  * bundle list, and this renders them.
  *
