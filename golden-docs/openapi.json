@@ -400,7 +400,7 @@
         "type": "object"
       },
       "BundleMember": {
-        "description": "One data member of a bundle, as its manifest records it.\n\nAttributes:\n    name: The member's path inside the zip.\n    size_bytes: Its uncompressed size.\n    sha256: The hex sha256 of its uncompressed bytes \u2014 what a restore\n        verifies before it touches a store.",
+        "description": "One data member of a bundle, as its manifest records it.\n\nAttributes:\n    sha256: The hex sha256 of its uncompressed bytes \u2014 what a restore\n        checks as it loads the member, before any of the restore takes\n        effect.",
         "properties": {
           "name": {
             "title": "Name",
@@ -954,7 +954,7 @@
         "type": "object"
       },
       "EngineFormat": {
-        "description": "Which engine wrote a graph's working directory, in which version of its files.\n\nA graph backup is the workdir verbatim (ADR-019), so it is only as\nportable as the engine's on-disk format: a bundle records this beside\nits files, and a restore holds it to the running engine's. The engine\nreports its own format (``varagity.graph.base.GraphEngine.storage_format``)\n\u2014 the registry is pluggable, so nothing outside an adapter names a\nlibrary.\n\nAttributes:\n    name: The engine's registry name \u2014 what ``GRAPH_ENGINE`` selects, and\n        the name of its working directory (``lightrag``).\n    package: The distribution whose code reads and writes the files\n        (``lightrag-hku``).\n    version: That distribution's installed version (``1.5.4``).",
+        "description": "Which engine wrote a graph's working directory, in which version of its files.\n\nA graph backup is the workdir verbatim, so it is only as portable as\nthe engine's on-disk format: a bundle records this beside its files, and\na restore holds it to the running engine's.\n\nAttributes:\n    name: The engine's registry name, which also names its working\n        directory (``lightrag``).\n    package: The distribution whose code reads and writes the files\n        (``lightrag-hku``).",
         "properties": {
           "name": {
             "title": "Name",

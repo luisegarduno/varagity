@@ -1,19 +1,15 @@
-"""Message-source protocol and registry (spec_graphrag §5.2, §10.2; the spec §5.1 pattern).
+"""Message-source protocol and registry.
 
 Each message-source module defines one implementation decorated with
 ``@register("name")``; unlike the chat/retriever registries (settings-field
 selection), sources are chosen by **structural dispatch** — the parser
 precedent (``varagity.ingest.loader._BUCKET_PARSERS``): a file is routed to
 the first source whose ``MessageSource.matches`` accepts it, so there is
-no ``config.py`` vocabulary tuple to keep in lockstep. v1 registers only
-``imessage``; adding a platform later is one new module plus its import line
-in ``varagity.graph.sources``, zero caller edits.
+no ``config.py`` vocabulary tuple to keep in lockstep.
 
 A message source produces **structured messages** (speaker, timestamp,
 thread, per-message identity) — not prose for chunking — so the family lives
-under ``varagity.graph``, not ``varagity.ingest``. The models are
-pydantic (not dataclasses) because the fixture generator, eval results, and
-stage-2 wire payloads all serialize them.
+under ``varagity.graph``, not ``varagity.ingest``.
 """
 
 from datetime import datetime
@@ -30,8 +26,7 @@ class Tapback(BaseModel):
     """One folded reaction on a message (a sentiment signal, not a message).
 
     Tapback rows in ``chat.db`` never become standalone
-    ``SourceMessage`` records — they fold onto the message they react to
-    (spec_graphrag §10.1).
+    ``SourceMessage`` records — they fold onto the message they react to.
 
     Attributes:
         kind: The reaction, one of ``loved`` | ``liked`` | ``disliked`` |
@@ -45,7 +40,7 @@ class Tapback(BaseModel):
 
 
 class SourceMessage(BaseModel):
-    """One normalized message from any message source (spec_graphrag §10.2).
+    """One normalized message from any message source.
 
     Attributes:
         guid: Stable per-message identity — ``message.guid`` for iMessage,
@@ -60,12 +55,12 @@ class SourceMessage(BaseModel):
         sender_name: Mapped display name (``GRAPH_HANDLE_NAMES``), falling
             back to the raw handle; the owner label when ``is_from_me``.
         is_from_me: Whether the owner sent it (``message.is_from_me`` — the
-            structural ego marker that Q3-class attribution needs).
+            structural ego marker that attributing the owner's own words
+            needs).
         timestamp: Send time as a timezone-aware UTC datetime (both Apple
             epoch eras decoded to the same wall clock).
         text: The decoded message body; never empty (rows with no
             recoverable text are skipped at parse time, not emitted blank).
-        tapbacks: Reactions folded onto this message (empty when none).
     """
 
     guid: str
@@ -89,8 +84,6 @@ class MessageBatch(BaseModel):
     document's is.
 
     Attributes:
-        doc_id: Stable id of the source file (see ``batch_for_path``).
-        relative_path: POSIX path of the file relative to the graph root.
         messages: Every parsed message, oldest first.
     """
 
@@ -103,37 +96,23 @@ class MessageBatch(BaseModel):
 class MessageSource(Protocol):
     """Parses one file format into ``SourceMessage`` objects.
 
-    ``runtime_checkable`` mirrors ``varagity.chat.base.ChatEngine``:
-    the protocol will appear in stage-2 Prefect flow signatures, and Prefect
-    builds a pydantic parameter schema from the annotations at decoration
-    time, which requires types usable with ``isinstance``.
+    ``runtime_checkable`` so the registry tests can ``isinstance``-check a
+    source against it.
     """
 
     def matches(self, path: Path) -> bool:
         """Report whether this source can parse ``path`` (a cheap probe).
 
-        Args:
-            path: Candidate file.
-
-        Returns:
-            ``True`` if the file is this source's format. Must never raise —
-            a probe that can't read the file returns ``False``.
+        Must never raise — a probe that can't read the file returns
+        ``False``.
         """
         ...
 
     def parse(self, path: Path, *, verbose: int = 0) -> list[SourceMessage]:
         """Parse ``path`` into normalized messages, oldest first.
 
-        Called only after ``matches`` has accepted ``path``.
-
-        Args:
-            path: File to parse (its format already confirmed by
-                ``matches``).
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            Every recoverable message, oldest first (unrecoverable rows are
-            counted and skipped, never emitted with empty text).
+        Called only after ``matches`` has accepted ``path``. Unrecoverable
+        rows are counted and skipped, never emitted with empty text.
         """
         ...
 
@@ -149,12 +128,6 @@ def find_message_source(path: Path) -> MessageSource | None:
     Structural dispatch (the ``_BUCKET_PARSERS`` precedent): a file with no
     matching source returns ``None`` rather than raising, so callers can
     count-and-skip an unsupported drop-in the way ingest discovery does.
-
-    Args:
-        path: Candidate file.
-
-    Returns:
-        The matching source, or ``None`` when no registered source claims it.
     """
     for source in MESSAGE_SOURCE_REGISTRY.values():
         if source.matches(path):
@@ -173,13 +146,8 @@ def batch_for_path(path: Path, root: Path, *, verbose: int = 0) -> MessageBatch:
     name, exactly as ``varagity.ingest.loader._ingest_file`` does.
 
     Args:
-        path: File to parse (must be claimed by a registered source).
         root: Corpus root the ``doc_id`` is relativized against (call sites
             pass ``settings.GRAPH_DOCS_PATH``).
-        verbose: Validated console verbosity (0–2).
-
-    Returns:
-        The parsed batch: identity plus its messages.
 
     Raises:
         ValueError: If no registered source matches ``path``.

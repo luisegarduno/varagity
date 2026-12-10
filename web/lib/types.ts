@@ -1241,10 +1241,9 @@ export interface components {
          * @description One data member of a bundle, as its manifest records it.
          *
          *     Attributes:
-         *         name: The member's path inside the zip.
-         *         size_bytes: Its uncompressed size.
          *         sha256: The hex sha256 of its uncompressed bytes — what a restore
-         *             verifies before it touches a store.
+         *             checks as it loads the member, before any of the restore takes
+         *             effect.
          */
         BundleMember: {
             /** Name */
@@ -1596,19 +1595,15 @@ export interface components {
          * EngineFormat
          * @description Which engine wrote a graph's working directory, in which version of its files.
          *
-         *     A graph backup is the workdir verbatim (ADR-019), so it is only as
-         *     portable as the engine's on-disk format: a bundle records this beside
-         *     its files, and a restore holds it to the running engine's. The engine
-         *     reports its own format (``varagity.graph.base.GraphEngine.storage_format``)
-         *     — the registry is pluggable, so nothing outside an adapter names a
-         *     library.
+         *     A graph backup is the workdir verbatim, so it is only as portable as
+         *     the engine's on-disk format: a bundle records this beside its files, and
+         *     a restore holds it to the running engine's.
          *
          *     Attributes:
-         *         name: The engine's registry name — what ``GRAPH_ENGINE`` selects, and
-         *             the name of its working directory (``lightrag``).
+         *         name: The engine's registry name, which also names its working
+         *             directory (``lightrag``).
          *         package: The distribution whose code reads and writes the files
          *             (``lightrag-hku``).
-         *         version: That distribution's installed version (``1.5.4``).
          */
         EngineFormat: {
             /** Name */

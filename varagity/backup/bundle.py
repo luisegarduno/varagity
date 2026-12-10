@@ -1,4 +1,4 @@
-"""The backup bundle: one zip per backup, its manifest written last (ADR-019).
+"""The backup bundle: one zip per backup, its manifest written last.
 
 A bundle is an ordinary ``.zip`` in a corpus root's reserved
 ``varagity-exports/`` folder. Its data members stream in first, each hashed
@@ -147,10 +147,9 @@ class BundleMember(BaseModel):
     """One data member of a bundle, as its manifest records it.
 
     Attributes:
-        name: The member's path inside the zip.
-        size_bytes: Its uncompressed size.
         sha256: The hex sha256 of its uncompressed bytes — what a restore
-            verifies before it touches a store.
+            checks as it loads the member, before any of the restore takes
+            effect.
     """
 
     name: str
@@ -161,19 +160,14 @@ class BundleMember(BaseModel):
 class BundleManifest(BaseModel):
     """``bundle.json``: what a bundle holds and what it was made under.
 
-    Every later phase judges bundles against this record — a restore checks
-    compatibility against it and derives the stale flag from it — so it
-    carries the export-time facts no row records.
+    A restore checks compatibility against it and derives the stale flag
+    from it, so it carries the export-time facts no row records.
 
     Attributes:
-        format: Always ``"varagity-backup"``.
-        version: The bundle layout version (``BUNDLE_VERSION``).
-        corpus: Which corpus the bundle backs up.
         created_at: When the export's snapshot was taken (UTC).
         embedding_model: ``EMBEDDING_MODEL`` at export — the store checks
             only vector size, so the model name is the only guard against
             restoring vectors from another embedding space.
-        embedding_dim: ``EMBEDDING_DIM`` at export.
         stale: The corpus's stale flag at export (``_corpus_stale`` or
             ``_graph_stale``).
         counts: What the bundle holds — rag: ``documents``, ``chunks``;
@@ -181,9 +175,8 @@ class BundleManifest(BaseModel):
             ``relations`` the graph reported (each only when known).
         ingest_settings: The reingest-affecting settings at export, in
             env-string form (rag only; ``None`` for a corpus without them).
-        engine: The graph engine's file format at export — the workdir is
-            copied verbatim, so it is only as portable as the engine version
-            that wrote it (graph only; ``None`` for the RAG corpus).
+        engine: The graph engine's file format at export (graph only;
+            ``None`` for the RAG corpus).
         members: Every data member with its size and sha256, in write order.
     """
 
@@ -253,27 +246,16 @@ class BundleVerdict:
 
     @property
     def restorable(self) -> bool:
-        """Whether nothing the inspection could see refuses the bundle.
-
-        Returns:
-            ``True`` when there is no problem (the restore still hashes it).
-        """
+        """Whether nothing the inspection could see refuses the bundle (a restore still hashes)."""
         return self.problem is None
 
     @property
     def reason(self) -> str | None:
-        """The problem, worded for a person.
-
-        Returns:
-            The refusal's message, or ``None`` for a restorable bundle.
-        """
+        """The problem, worded for a person (``None`` for a restorable bundle)."""
         return None if self.problem is None else str(self.problem)
 
     def manifest_or_raise(self) -> BundleManifest:
         """Return the manifest of a restorable bundle, or raise its problem.
-
-        Returns:
-            The manifest.
 
         Raises:
             BundleInvalid: If the bundle is not a sound bundle.
@@ -288,14 +270,7 @@ class BundleVerdict:
 
 @dataclass(frozen=True)
 class WrittenBundle:
-    """A bundle ``write_bundle`` published.
-
-    Attributes:
-        name: The bundle's file name.
-        path: Where it now lives.
-        size_bytes: Its size on disk.
-        manifest: The manifest sealed into it.
-    """
+    """A bundle ``write_bundle`` published."""
 
     name: str
     path: Path
@@ -308,13 +283,8 @@ class BundleListing:
     """One bundle file found in an exports folder.
 
     Attributes:
-        name: The file name.
-        path: Its resolved path.
-        size_bytes: Its size on disk.
-        modified_at: Its mtime (UTC).
         mtime_ns: Its mtime in nanoseconds — with ``size_bytes``, the
             identity a remembered restore failure is keyed by.
-        verdict: The cheap inspection's verdict for the listing's corpus.
     """
 
     name: str
@@ -328,35 +298,20 @@ class BundleListing:
     def manifest(self) -> BundleManifest | None:
         """The bundle's manifest.
 
-        Returns:
-            The manifest, or ``None`` when the file isn't a readable
-            varagity bundle (copied in by hand, damaged, another format …).
+        ``None`` when the file isn't a readable varagity bundle (copied in
+        by hand, damaged, another format …).
         """
         return self.verdict.manifest
 
 
 def corpus_root(corpus: Corpus) -> Path:
-    """The configured root directory of one corpus.
-
-    Args:
-        corpus: The corpus.
-
-    Returns:
-        ``DOCS_PATH`` for ``rag``, ``GRAPH_DOCS_PATH`` for ``graph``.
-    """
+    """The configured root directory of one corpus: ``DOCS_PATH`` or ``GRAPH_DOCS_PATH``."""
     settings = get_settings()
     return Path(settings.DOCS_PATH if corpus == "rag" else settings.GRAPH_DOCS_PATH)
 
 
 def exports_dir(corpus: Corpus) -> Path:
-    """The reserved folder a corpus's bundles live in.
-
-    Args:
-        corpus: The corpus.
-
-    Returns:
-        ``<corpus root>/varagity-exports`` (it may not exist yet).
-    """
+    """The reserved folder a corpus's bundles live in (it may not exist yet)."""
     return corpus_root(corpus) / EXPORTS_DIRNAME
 
 
@@ -369,7 +324,6 @@ def display_path(corpus: Corpus, name: str | None = None) -> str:
     reads right from the checkout root in both host and container mode.
 
     Args:
-        corpus: The corpus.
         name: A bundle file name; ``None`` names the folder itself.
 
     Returns:
@@ -385,13 +339,9 @@ def display_path(corpus: Corpus, name: str | None = None) -> str:
 def is_bundle_name(name: str) -> bool:
     """Report whether a file name is a listable, servable bundle name.
 
-    Args:
-        name: A bare file name (no directories).
-
-    Returns:
-        ``True`` for a visible ``*.zip`` name — never a hidden file, so an
-        in-flight ``.{name}.partial`` (or anything else dot-prefixed) is
-        never listed or served.
+    Only a visible ``*.zip`` name — never a hidden file, so an in-flight
+    ``.{name}.partial`` (or anything else dot-prefixed) is never listed or
+    served.
     """
     return (
         bool(name)
@@ -408,14 +358,6 @@ def is_graph_file_name(name: str) -> bool:
     The graph bundle's member rule (and the rule for the engine folder those
     members sit under), shared by the export — which must never write a
     member the restore's verdict would refuse — and the verdict itself.
-
-    Args:
-        name: A bare file (or folder) name.
-
-    Returns:
-        ``True`` for a visible name of at most 255 ASCII letters, digits,
-        ``_``, ``.`` and ``-`` — every name an engine writes, and never one
-        that could be a path, a hidden file, ``.`` or ``..``.
     """
     return _GRAPH_FILE_NAME.fullmatch(name) is not None
 
@@ -424,15 +366,8 @@ def bundle_name(directory: Path, corpus: Corpus, *, now: datetime | None = None)
     """Choose the file name for a new bundle — never one already taken.
 
     ``varagity-<corpus>-<UTC yyyymmdd-HHMM>.zip``; a repeat within the same
-    minute gets a ``-2``, ``-3``, … suffix rather than replacing a backup.
-
-    Args:
-        directory: The exports folder the bundle will land in.
-        corpus: The corpus being backed up.
-        now: The export's instant (defaults to now); rendered in UTC.
-
-    Returns:
-        A name free in ``directory`` (also free of an in-flight partial).
+    minute gets a ``-2``, ``-3``, … suffix rather than replacing a backup
+    (or an in-flight partial).
     """
     stamp = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y%m%d-%H%M")
     base = f"varagity-{corpus}-{stamp}"
@@ -445,16 +380,7 @@ def bundle_name(directory: Path, corpus: Corpus, *, now: datetime | None = None)
 
 
 def _taken(directory: Path, name: str) -> bool:
-    """Report whether a bundle name is occupied (by a file or a partial).
-
-    Args:
-        directory: The exports folder.
-        name: The candidate bundle name.
-
-    Returns:
-        ``True`` when anything — even a dangling symlink — holds the name or
-        its partial's name.
-    """
+    """Report whether anything — even a dangling symlink — holds a bundle name or its partial's."""
     return (directory / name).exists(follow_symlinks=False) or (
         directory / f".{name}{PARTIAL_SUFFIX}"
     ).exists(follow_symlinks=False)
@@ -466,13 +392,6 @@ def sweep_partials(directory: Path, corpus: Corpus) -> int:
     Safe because only one export per corpus runs at a time (the corpus gate),
     and only this corpus's prefix is touched — another corpus's export into
     the same folder is never disturbed.
-
-    Args:
-        directory: The exports folder.
-        corpus: The corpus whose partials to sweep.
-
-    Returns:
-        How many partials were removed.
     """
     removed = 0
     if not directory.is_dir():
@@ -489,31 +408,16 @@ def sweep_partials(directory: Path, corpus: Corpus) -> int:
 
 
 class MemberSink:
-    """The write end of one bundle member, hashing and counting as it goes.
-
-    Attributes:
-        size_bytes: Bytes written so far (uncompressed).
-    """
+    """The write end of one bundle member, hashing and counting as it goes."""
 
     def __init__(self, raw: IO[bytes]) -> None:
-        """Wrap a zip member's write stream.
-
-        Args:
-            raw: The stream ``ZipFile.open(..., "w")`` returned.
-        """
+        """Wrap a zip member's write stream."""
         self._raw = raw
         self._hash = hashlib.sha256()
         self.size_bytes = 0
 
     def write(self, data: bytes | bytearray | memoryview) -> int:
-        """Append bytes to the member.
-
-        Args:
-            data: The next slice of the member's content.
-
-        Returns:
-            The number of bytes written.
-        """
+        """Append bytes to the member."""
         self._raw.write(data)
         self._hash.update(data)
         size = len(data)
@@ -521,11 +425,7 @@ class MemberSink:
         return size
 
     def hexdigest(self) -> str:
-        """The sha256 of everything written so far.
-
-        Returns:
-            The hex digest.
-        """
+        """The hex sha256 of everything written so far."""
         return self._hash.hexdigest()
 
 
@@ -536,19 +436,12 @@ class BundleWriter:
     ``with`` block exits cleanly.
 
     Attributes:
-        corpus: The corpus being backed up.
         created_at: The export's instant — the name's stamp and the
             manifest's ``created_at``.
     """
 
     def __init__(self, archive: zipfile.ZipFile, corpus: Corpus, created_at: datetime) -> None:
-        """Bind the writer to its open partial archive.
-
-        Args:
-            archive: The partial zip, open for writing.
-            corpus: The corpus being backed up.
-            created_at: The export's instant (UTC).
-        """
+        """Bind the writer to its open partial archive."""
         self._archive = archive
         self.corpus = corpus
         self.created_at = created_at
@@ -561,16 +454,11 @@ class BundleWriter:
 
     @contextmanager
     def member(self, name: str, *, compress: bool = True) -> Iterator[MemberSink]:
-        """Stream one data member into the bundle.
+        """Stream one data member into the bundle; its size and sha256 are recorded on exit.
 
         Args:
-            name: The member's path inside the zip.
             compress: Deflate it (text) or store it as-is (already-dense
                 bytes like a float32 matrix, which deflate can't shrink).
-
-        Yields:
-            The sink to write the member's bytes to; its size and sha256 are
-            recorded for the manifest when the block exits.
 
         Raises:
             ValueError: If the name is the manifest's or already used.
@@ -604,19 +492,6 @@ class BundleWriter:
     ) -> BundleManifest:
         """Write ``bundle.json`` as the bundle's last member.
 
-        Args:
-            embedding_model: ``EMBEDDING_MODEL`` at export.
-            embedding_dim: ``EMBEDDING_DIM`` at export.
-            stale: The corpus's stale flag at export.
-            counts: What the bundle holds.
-            ingest_settings: The reingest-affecting settings at export, if
-                the corpus has them.
-            engine: The graph engine's file format, if the corpus is the
-                graph.
-
-        Returns:
-            The manifest, as written.
-
         Raises:
             RuntimeError: If the manifest is already sealed.
         """
@@ -644,19 +519,12 @@ class BundleWriter:
 
     @property
     def manifest(self) -> BundleManifest | None:
-        """The sealed manifest (``None`` until ``seal`` runs).
-
-        Returns:
-            The manifest, or ``None``.
-        """
+        """The sealed manifest (``None`` until ``seal`` runs)."""
         return self._manifest
 
     @property
     def result(self) -> WrittenBundle:
-        """The published bundle.
-
-        Returns:
-            What ``write_bundle`` moved into place.
+        """The bundle ``write_bundle`` moved into place.
 
         Raises:
             RuntimeError: If the bundle was not (yet) published.
@@ -666,11 +534,7 @@ class BundleWriter:
         return self._result
 
     def _publish(self, result: WrittenBundle) -> None:
-        """Record the published bundle (called by ``write_bundle``).
-
-        Args:
-            result: The bundle now in place.
-        """
+        """Record the published bundle (called by ``write_bundle``)."""
         self._result = result
 
 
@@ -685,15 +549,8 @@ def write_bundle(
     block exits cleanly *and* the writer was sealed, the partial is synced
     and renamed into place with ``os.replace`` — same directory, so the
     rename is atomic and a listing sees the whole bundle or nothing. Any
-    exception, or an unsealed writer, deletes the partial instead.
-
-    Args:
-        directory: The exports folder (created if missing).
-        corpus: The corpus being backed up.
-        created_at: The export's instant (defaults to now).
-
-    Yields:
-        The writer to fill; read ``BundleWriter.result`` after the block.
+    exception, or an unsealed writer, deletes the partial instead. Read
+    ``BundleWriter.result`` after the block.
 
     Raises:
         RuntimeError: If the block exits without sealing the manifest (the
@@ -736,34 +593,18 @@ def _fsync(path: Path) -> None:
 
     A backup's whole job is surviving the bad day; a rename that lands
     before the bytes do would publish an empty bundle after a power loss.
-
-    Args:
-        path: The file to sync.
     """
     with path.open("rb") as handle:
         os.fsync(handle.fileno())
 
 
 def _unreadable(error: BaseException) -> BundleInvalid:
-    """The refusal for a file zipfile can't open at all.
-
-    Args:
-        error: What zipfile (or the filesystem) raised.
-
-    Returns:
-        The ``BundleInvalid`` to raise or record.
-    """
+    """The refusal for a file zipfile can't open at all."""
     return BundleInvalid(f"Not a readable zip file ({error}).")
 
 
 def _manifest_bytes(archive: zipfile.ZipFile) -> bytes:
     """Read the raw ``bundle.json`` member — the only member this opens.
-
-    Args:
-        archive: The open bundle.
-
-    Returns:
-        The manifest's bytes.
 
     Raises:
         BundleInvalid: If there is no manifest, it is implausibly large, or
@@ -787,12 +628,6 @@ def _parse_manifest(raw: bytes) -> BundleManifest:
     The version is judged *before* the full schema: a bundle written by a
     later layout may not validate as this one, and "another version" is the
     honest verdict for it, not "not a manifest".
-
-    Args:
-        raw: The ``bundle.json`` bytes.
-
-    Returns:
-        The validated manifest.
 
     Raises:
         BundleIncompatible: If it is a varagity manifest of another version.
@@ -824,12 +659,6 @@ def read_manifest(path: Path) -> BundleManifest:
     The zip's central directory locates ``bundle.json``; no other member is
     opened, so listing a folder of large bundles stays cheap.
 
-    Args:
-        path: The bundle file.
-
-    Returns:
-        The validated manifest.
-
     Raises:
         BundleInvalid: If the file is not a readable zip, has no
             ``bundle.json``, or its manifest is not a varagity manifest.
@@ -851,15 +680,9 @@ def read_manifest(path: Path) -> BundleManifest:
 def _unsafe(info: zipfile.ZipInfo) -> str | None:
     """Say why a zip entry is unsafe to treat as a bundle member, if it is.
 
-    Nothing here is extracted by name yet, but a restore must never act on a
-    member that could land outside its target: the rule set is the classic
-    zip-slip list, applied to every entry, listed in the manifest or not.
-
-    Args:
-        info: One entry of the zip's central directory.
-
-    Returns:
-        The problem in a few words, or ``None`` for a safe entry.
+    A restore must never act on a member that could land outside its
+    target, so the rule set is the classic zip-slip list, applied to every
+    entry, listed in the manifest or not.
     """
     name = info.filename
     if "\\" in name:
@@ -881,8 +704,6 @@ class _MemberRule:
     """What one corpus's bundle may and must hold besides its manifest.
 
     Attributes:
-        allows: Whether a data member may have this name.
-        required: Names every bundle of the corpus must record.
         folders: Directory entries tolerated and ignored — a bundle re-zipped
             by hand (``zip -r``) carries one for its member folder, and an
             empty directory entry holds nothing to verify.
@@ -898,12 +719,6 @@ def graph_folder(manifest: BundleManifest) -> str:
 
     Shared by the verdict's member rule and the restore, which extracts
     ``<folder>/<file>`` into the workdir as ``<file>``.
-
-    Args:
-        manifest: The graph bundle's manifest.
-
-    Returns:
-        The engine's registry name (``lightrag``).
 
     Raises:
         BundleInvalid: If the manifest records no engine, or one whose name
@@ -922,14 +737,9 @@ def graph_folder(manifest: BundleManifest) -> str:
 def _member_rule(manifest: BundleManifest, corpus: Corpus) -> _MemberRule:
     """The member allowlist a bundle of ``corpus`` is held to.
 
-    Args:
-        manifest: The bundle's (already validated) manifest.
-        corpus: The corpus being restored.
-
-    Returns:
-        RAG: exactly its three members, all required. Graph: flat files with
-        safe names under ``<engine>/``, none individually required (a
-        workdir holds only the namespaces its engine has written).
+    RAG: exactly its three members, all required. Graph: flat files with
+    safe names under ``<engine>/``, none individually required (a workdir
+    holds only the namespaces its engine has written).
 
     Raises:
         BundleInvalid: If a graph manifest names no usable engine folder.
@@ -947,11 +757,6 @@ def _member_rule(manifest: BundleManifest, corpus: Corpus) -> _MemberRule:
 
 def _check_members(infos: list[zipfile.ZipInfo], manifest: BundleManifest, corpus: Corpus) -> None:
     """Hold the zip's entries to the manifest and to the corpus's allowlist.
-
-    Args:
-        infos: The zip's central directory.
-        manifest: The bundle's (already validated) manifest.
-        corpus: The corpus being restored.
 
     Raises:
         BundleInvalid: For an unsafe, duplicated, unexpected, missing or
@@ -1010,10 +815,6 @@ def _check_rag_layout(manifest: BundleManifest, matrix_bytes: int) -> None:
     size means its rows can't line up with ``chunks.jsonl``'s lines, which
     a restore would only discover after loading part of it.
 
-    Args:
-        manifest: The bundle's manifest.
-        matrix_bytes: ``embeddings.f32``'s size in the zip.
-
     Raises:
         BundleInvalid: If the counts are missing or the matrix has the wrong
             size.
@@ -1032,9 +833,6 @@ def _check_rag_layout(manifest: BundleManifest, matrix_bytes: int) -> None:
 
 def _check_compatible(manifest: BundleManifest) -> None:
     """Refuse a bundle from another embedding space than this stack's.
-
-    Args:
-        manifest: The bundle's manifest.
 
     Raises:
         BundleIncompatible: On an embedding model or dimension mismatch.
@@ -1059,9 +857,6 @@ def running_engine_format() -> EngineFormat:
     from package metadata, so the engine library is never imported), which
     keeps the backup code from hardcoding any library's name or version.
 
-    Returns:
-        ``GRAPH_ENGINE``'s registered engine's format.
-
     Raises:
         KeyError: If ``GRAPH_ENGINE`` names no registered engine (the config
             validator makes this unreachable).
@@ -1079,14 +874,8 @@ def _major_minor(version: str) -> tuple[int, int] | str:
 
     A patch release keeps an engine's file format; a minor bump is where
     LightRAG has changed what its files hold — and the files are copied
-    verbatim, so a mismatch is refused rather than opened and trusted.
-
-    Args:
-        version: An installed distribution's version (``1.5.4``).
-
-    Returns:
-        ``(major, minor)``, or the whole string when it has no numeric
-        ``major.minor`` prefix (compared verbatim then).
+    verbatim, so a mismatch is refused rather than opened and trusted. A
+    version with no numeric ``major.minor`` prefix is compared whole.
     """
     match = re.match(r"(\d+)\.(\d+)", version)
     return (int(match[1]), int(match[2])) if match else version
@@ -1099,10 +888,6 @@ def _check_engine(manifest: BundleManifest) -> None:
     file format decides: the engine must be the one ``GRAPH_ENGINE`` selects,
     from the same package, at the same major and minor version. A mismatch
     is refused, never converted.
-
-    Args:
-        manifest: The graph bundle's manifest (members already checked, so
-            it records an engine).
 
     Raises:
         BundleInvalid: If the manifest records no engine.
@@ -1138,13 +923,6 @@ def _inspect_archive(archive: zipfile.ZipFile, corpus: Corpus) -> BundleVerdict:
     sound (members, sizes), and only then whether *this stack* can take it
     (embedding model and dimension; for a graph bundle, then the engine
     that wrote its files).
-
-    Args:
-        archive: The open bundle.
-        corpus: The corpus being restored.
-
-    Returns:
-        The verdict.
     """
     try:
         manifest = _parse_manifest(_manifest_bytes(archive))
@@ -1176,15 +954,8 @@ def inspect_bundle(path: Path, corpus: Corpus) -> BundleVerdict:
     against this stack's (``running_engine_format``). What it can't see
     is a member damaged *inside* an intact zip with unchanged sizes: the
     restore's verifying streams (``open_bundle``) — or
-    ``verify_bundle``, standalone — hash for that.
-
-    Args:
-        path: The bundle file.
-        corpus: The corpus it would restore.
-
-    Returns:
-        The verdict (it never raises for a bad file — the problem rides
-        the verdict).
+    ``verify_bundle``, standalone — hash for that. It never raises for a
+    bad file: the problem rides the verdict.
     """
     try:
         with zipfile.ZipFile(path) as archive:
@@ -1199,18 +970,10 @@ class MemberStream:
     Every byte handed to the reader passes through ``read`` or
     ``readline``, so once the member is drained the digest covers it
     whole; ``verify`` then holds it to the manifest's record.
-
-    Attributes:
-        name: The member's name.
     """
 
     def __init__(self, raw: IO[bytes], record: BundleMember) -> None:
-        """Wrap a member's decompressing read stream.
-
-        Args:
-            raw: The stream ``ZipFile.open(name)`` returned.
-            record: What the manifest recorded for the member.
-        """
+        """Wrap a member's decompressing read stream, held to the manifest's ``record``."""
         self.name = record.name
         self._raw = raw
         self._record = record
@@ -1218,15 +981,7 @@ class MemberStream:
         self._size = 0
 
     def _failure(self, error: BaseException) -> BundleError:
-        """Classify a read failure as damage or as an unreadable bundle.
-
-        Args:
-            error: What reading the member raised.
-
-        Returns:
-            ``BundleDamaged`` for a CRC or deflate failure (the bytes
-            changed), ``BundleInvalid`` otherwise.
-        """
+        """Classify a read failure: damage (CRC or deflate — the bytes changed), else unreadable."""
         if isinstance(error, _DAMAGED_MEMBER):
             return BundleDamaged(
                 f"{self.name} could not be read ({error}) — the bundle is damaged."
@@ -1234,26 +989,13 @@ class MemberStream:
         return BundleInvalid(f"{self.name} could not be read ({error}).")
 
     def _take(self, data: bytes) -> bytes:
-        """Count and hash bytes on their way to the reader.
-
-        Args:
-            data: What the underlying stream returned.
-
-        Returns:
-            The same bytes.
-        """
+        """Count and hash bytes on their way to the reader."""
         self._hash.update(data)
         self._size += len(data)
         return data
 
     def read(self, size: int = -1) -> bytes:
         """Read up to ``size`` bytes (all that is left when negative).
-
-        Args:
-            size: The most bytes to return.
-
-        Returns:
-            The bytes; ``b""`` at the end of the member.
 
         Raises:
             BundleDamaged: If the member's bytes fail the zip's own checks.
@@ -1268,9 +1010,6 @@ class MemberStream:
     def readline(self) -> bytes:
         """Read one line, newline included.
 
-        Returns:
-            The line; ``b""`` at the end of the member.
-
         Raises:
             BundleDamaged: If the member's bytes fail the zip's own checks.
             BundleInvalid: If the member can't be read for another reason.
@@ -1282,11 +1021,7 @@ class MemberStream:
         return self._take(data)
 
     def __iter__(self) -> Iterator[bytes]:
-        """Iterate the member's lines (a JSONL member's records).
-
-        Yields:
-            Each line, newline included.
-        """
+        """Iterate the member's lines (a JSONL member's records)."""
         while line := self.readline():
             yield line
 
@@ -1306,19 +1041,10 @@ class MemberStream:
 
 
 class BundleSource:
-    """An open bundle whose members are read through verifying streams.
-
-    Attributes:
-        manifest: The manifest the members are checked against.
-    """
+    """An open bundle whose members are read through verifying streams."""
 
     def __init__(self, archive: zipfile.ZipFile, manifest: BundleManifest) -> None:
-        """Bind the open zip to the manifest it is held to.
-
-        Args:
-            archive: The open bundle.
-            manifest: Its (already inspected) manifest.
-        """
+        """Bind the open zip to the (already inspected) manifest it is held to."""
         self._archive = archive
         self._records = {member.name: member for member in manifest.members}
         self.manifest = manifest
@@ -1329,15 +1055,9 @@ class BundleSource:
 
         Several members may be open at once (zipfile reads each through its
         own position in the shared file), which is how a restore reads the
-        chunk lines and their vectors side by side.
-
-        Args:
-            name: The member's name.
-
-        Yields:
-            The member's verifying stream. When the ``with`` block exits
-            cleanly, whatever the reader left is drained and the member's
-            size and sha256 are checked against the manifest.
+        chunk lines and their vectors side by side. When the ``with`` block
+        exits cleanly, whatever the reader left is drained and the member's
+        size and sha256 are checked against the manifest.
 
         Raises:
             BundleInvalid: If the manifest records no such member, or the zip
@@ -1364,12 +1084,8 @@ def open_bundle(path: Path, manifest: BundleManifest) -> Iterator[BundleSource]:
     """Open a bundle to read its members against its manifest.
 
     Args:
-        path: The bundle file.
         manifest: Its manifest (from ``inspect_bundle`` or
             ``verify_bundle``).
-
-    Yields:
-        The open bundle.
 
     Raises:
         BundleInvalid: If the file can't be opened as a zip.
@@ -1390,13 +1106,6 @@ def verify_bundle(path: Path, corpus: Corpus) -> BundleManifest:
     as it loads (through ``open_bundle``'s verifying streams, so it
     reads the bundle only once); this is the standalone form, for a caller
     that wants the full verdict without a restore.
-
-    Args:
-        path: The bundle file.
-        corpus: The corpus it would restore.
-
-    Returns:
-        The bundle's manifest, now fully verified.
 
     Raises:
         BundleIncompatible: If this stack must not restore the bundle.
@@ -1421,15 +1130,7 @@ def list_bundles(directory: Path, corpus: Corpus) -> list[BundleListing]:
     symlink pointing elsewhere is not a bundle this folder holds). A visible
     zip that isn't a readable bundle is still listed — with no manifest and
     its reason — because the user put it there and the panel should say what
-    it is.
-
-    Args:
-        directory: The exports folder (a missing folder lists nothing).
-        corpus: The corpus the folder belongs to (what each bundle is judged
-            against).
-
-    Returns:
-        One listing per bundle file, newest mtime first.
+    it is. A missing folder lists nothing.
     """
     if not directory.is_dir():
         return []

@@ -9,7 +9,7 @@ import {
 } from "./helpers";
 
 /**
- * `/graph` — the whole extracted graph, drawn offline (spec_graphrag §4.4):
+ * `/graph` — the whole extracted graph, drawn offline:
  * it renders, it is searchable, a node opens its source days, and the
  * export cap announces itself rather than implying it drew everything.
  *
@@ -59,7 +59,7 @@ test("graph view: renders the canvas, the legend, and the entity count", async (
 
   if (!isMobileProject(testInfo)) {
     // The legend groups entity *types* — LightRAG has no communities, and
-    // the copy says so rather than implying clusters (ADR-017). Exact: the
+    // the copy says so rather than implying clusters. Exact: the
     // page description also contains the phrase mid-sentence.
     await expect(page.getByText("entity type", { exact: true })).toBeVisible();
   }

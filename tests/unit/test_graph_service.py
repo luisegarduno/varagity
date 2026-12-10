@@ -217,7 +217,7 @@ class TestSessionLifecycle:
     def test_concurrent_first_callers_still_open_one_session(
         self, registered: Any, tmp_path: Path
     ) -> None:
-        """★ Two sessions over one workdir would break the single-writer rule."""
+        """Two sessions over one workdir would break the single-writer rule."""
         resolved, engine = service(registered, tmp_path)
         start = threading.Barrier(4)
         seen: list[Any] = []
@@ -295,7 +295,7 @@ class TestWriteLock:
     def test_a_second_build_is_refused_rather_than_queued(
         self, registered: Any, tmp_path: Path
     ) -> None:
-        """★ The caller wants a 409, not a request that blocks for a day."""
+        """The caller wants a 409, not a request that blocks for a day."""
         entered = threading.Event()
         resolved, engine = service(registered, tmp_path, before_build=entered)
         builder = threading.Thread(target=lambda: resolved.build([]))
@@ -318,7 +318,7 @@ class TestWriteLock:
     def test_reads_are_answered_while_a_build_holds_the_lock(
         self, registered: Any, tmp_path: Path
     ) -> None:
-        """★ Decision #10: the graph stays usable during its own backfill."""
+        """The graph stays usable during its own backfill."""
         entered = threading.Event()
         resolved, engine = service(registered, tmp_path, before_build=entered)
         resolved.session()  # open before the build parks inside it
@@ -328,7 +328,7 @@ class TestWriteLock:
             assert entered.wait(timeout=5)
             assert resolved.query("who is Bob?", mode="mix").answer == "ok"
             # The chat path's read — a graph question mid-backfill is the
-            # whole reason reads take no lock (decision #10).
+            # whole reason reads take no lock.
             assert resolved.retrieve("who is Bob?", mode="mix").mode == "mix"
             assert resolved.stats() == GraphStats(entities=4, relations=3, communities=None)
             assert resolved.document_statuses() == {"processed": 9}
@@ -367,13 +367,13 @@ class TestWriteLock:
     def test_an_unopenable_engine_surfaces_as_a_degradable_error(
         self, registered: Any, tmp_path: Path
     ) -> None:
-        """The chat route turns this into ADR-017's per-turn degrade."""
+        """The chat route turns this into a per-turn degrade."""
         resolved, _ = service(registered, tmp_path, fail_open=True)
         with pytest.raises(GraphUnavailable):
             resolved.retrieve("q")
 
     def test_writing_is_the_lock_every_write_takes(self, registered: Any, tmp_path: Path) -> None:
-        """★ A backup export holds it to keep the workdir still (ADR-019)."""
+        """A backup export holds it to keep the workdir still."""
         resolved, engine = service(registered, tmp_path)
         with resolved.writing():
             assert resolved.building is True
@@ -439,7 +439,7 @@ class TestSingleton:
     def test_the_service_is_created_once_per_process(
         self, settings_env: Any, registered: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """★ One owner of the workdir — a second would break the single-writer rule."""
+        """One owner of the workdir — a second would break the single-writer rule."""
         registered()
         settings_env(GRAPH_STORAGE_PATH=str(tmp_path))
         monkeypatch.setattr(graph_service, "_default_service", None)
@@ -459,8 +459,6 @@ class TestCloseUnderTheOpenLock:
         resolved.close()
         assert held == [True]
 
-
-# ── the restore's swap (ADR-019) ───────────────────────────────────────────
 
 LABEL = "graph.txt"
 
@@ -509,7 +507,7 @@ class TestReplaceWorkdir:
     def test_the_restored_folder_takes_the_workdirs_place(
         self, registered: Any, tmp_path: Path
     ) -> None:
-        """★ Closed, swapped, reopened on the restored files — and nothing left beside it."""
+        """Closed, swapped, reopened on the restored files — and nothing left beside it."""
         resolved, _, opened = swap_service(registered, tmp_path)
         make_graph(resolved.workdir, "live")
         first = resolved.session()
@@ -537,7 +535,7 @@ class TestReplaceWorkdir:
     def test_the_renames_run_under_both_locks(
         self, registered: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """★ No build can start, and no lazy open can land on a half-swapped folder."""
+        """No build can start, and no lazy open can land on a half-swapped folder."""
         resolved, _, _ = swap_service(registered, tmp_path)
         make_graph(resolved.workdir, "live")
         resolved.session()
@@ -564,7 +562,7 @@ class TestReplaceWorkdir:
     def test_a_lazy_open_waits_out_the_swap_and_gets_the_restored_graph(
         self, registered: Any, tmp_path: Path
     ) -> None:
-        """★ A status poll mid-swap is held off, then opens the restored graph."""
+        """A status poll mid-swap is held off, then opens the restored graph."""
         closing = threading.Event()
         release = threading.Event()
 
@@ -597,7 +595,7 @@ class TestReplaceWorkdir:
     def test_a_restored_graph_that_will_not_open_puts_the_previous_one_back(
         self, registered: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """★ The previous graph returns and reopens; the restored folder goes back to staging."""
+        """The previous graph returns and reopens; the restored folder goes back to staging."""
         resolved, engine, opened = swap_service(registered, tmp_path, refuse=frozenset({"broken"}))
         make_graph(resolved.workdir, "live")
         resolved.session()
@@ -741,7 +739,7 @@ def construct(registered: Any, root: Path) -> tuple[GraphService, FakeEngine]:
 
 
 class TestHealAtConstruction:
-    """A crash mid-swap is finished by the next process's construction (ADR-019)."""
+    """A crash mid-swap is finished by the next process's construction."""
 
     def test_a_crash_between_the_renames_brings_the_previous_graph_back(
         self, registered: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture

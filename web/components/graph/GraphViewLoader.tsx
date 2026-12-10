@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /**
- * The repo's **first** `next/dynamic` with `ssr: false`, and deliberately so.
+ * The repo's **only** `next/dynamic` with `ssr: false`, and deliberately so.
  *
  * sigma renders in WebGL: importing it evaluates modules that reach for
  * `window`, so the graph view cannot be prerendered. `/map`'s

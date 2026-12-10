@@ -25,8 +25,8 @@ function percent(done: number, total: number): number {
 }
 
 /**
- * The graph build's controls and live progress (spec_graphrag §5.2) — the
- * `IngestPanel` shape over the build-status SSE.
+ * The graph build's controls and live progress — the `IngestPanel` shape
+ * over the build-status SSE.
  *
  * Two things make this panel different from the ingest one, and both are
  * the subject matter rather than the styling: a full backfill runs for

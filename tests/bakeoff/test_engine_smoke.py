@@ -1,9 +1,9 @@
-"""Graph-engine smoke build + query against the live stack (spec_graphrag §8).
+"""Graph-engine smoke build + query against the live stack.
 
 Local only, like ``-m integration`` and ``-m e2e``: this layer needs
 llama.cpp + infinity running, so CI never selects it (the default ``addopts``
-deselect the marker). The engine library itself is a main dependency since
-ADR-017, so a plain sync is enough:
+deselect the marker). The engine library itself is a main dependency, so a
+plain sync is enough:
 
     uv run pytest -m bakeoff --no-cov
 
@@ -11,8 +11,8 @@ The engine builds a graph over the first few dozen scripted fixture messages
 and answers one golden question. The assertions are deliberately about
 plumbing, not recall — an engine that produces *an* answer with well-formed
 evidence has its endpoints, embedding dimensions, storage, ``<think>``
-handling, and (since stage 2) its **threaded session and manifest upsert**
-wired correctly. Recall is scored by ``eval graph``; the numbers live in
+handling, and its **threaded session and manifest upsert** wired
+correctly. Recall is scored by ``eval graph``; the numbers live in
 ADR-017.
 
 The wall clock is printed (run with ``-s`` to see it): that figure is the
@@ -136,7 +136,7 @@ def test_engine_builds_a_graph_and_answers(
     assert export.nodes, "the graph exported no nodes to draw"
     assert all(node.id for node in export.nodes)
 
-    # ★ The stage-2 sidecars: the build's durable record of what it indexed.
+    # The sidecars: the build's durable record of what it indexed.
     manifest = load_manifest(workdir)
     assert manifest.docs, "the build wrote no manifest"
     assert manifest.message_guid_count() == len(smoke_batch.messages)

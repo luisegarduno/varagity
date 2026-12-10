@@ -1,7 +1,7 @@
-"""Unit tests for the message-source registry and the iMessage parser (spec_graphrag §10.1).
+"""Unit tests for the message-source registry and the iMessage parser.
 
 Each test builds a throwaway ``chat.db`` in ``tmp_path`` with raw SQL (only
-the columns the parser reads) — the technique Phase 2's fixture generator
+the columns the parser reads) — the technique ``varagity.eval.graph_fixtures``
 generalizes. Selection is structural (``find_message_source``), so there is
 no config vocabulary tuple to guard; a registry-enumeration test (the chunker
 precedent) pins the vocabulary instead.
@@ -128,7 +128,7 @@ class TestRegistry:
         assert isinstance(MESSAGE_SOURCE_REGISTRY["imessage"], MessageSource)
 
     def test_registry_enumeration_pins_the_vocabulary(self) -> None:
-        """The chunker-style guard: only ``imessage`` in v1."""
+        """The chunker-style guard: ``imessage`` is the only source today."""
         assert sorted(MESSAGE_SOURCE_REGISTRY) == ["imessage"]
 
     def test_get_message_source_returns_the_registered_instance(self) -> None:
@@ -453,7 +453,7 @@ class TestAttributedBody:
     """Decode of NULL-``text`` rows whose body lives in the typedstream blob.
 
     The two round-trip tests use a real ``attributedBody`` blob captured from
-    the owner's export during the R3 gate
+    the owner's own export
     (``tests/fixtures/graph/attributed_body_sample.bin``, innocuous
     owner-reviewed content). Besides the text, the blob carries an Apple
     data-detector attribute run (an embedded keyed-archiver plist for the

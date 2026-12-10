@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 /**
- * `/graph` — the extracted message graph (spec_graphrag §4.4).
+ * `/graph` — the extracted message graph.
  *
  * A Server Component so the route keeps its metadata; the view itself is
  * WebGL and loads client-only through {@link GraphViewLoader}.

@@ -1,51 +1,39 @@
-"""The LightRAG adapter — the shipped graph engine (spec_graphrag §8; ADR-017).
+"""The LightRAG adapter — the shipped graph engine.
 
-LightRAG is the document-shaped engine with the cleanest injection points:
-a custom async ``llm_model_func`` and an ``EmbeddingFunc(embedding_dim=1024)``
-are first-class constructor arguments, so this is an engine where the
-``<think>``-strip template applies **fully** — every extraction, gleaning, and
-answer completion passes through ``varagity.models.llm.clean_response``
-before LightRAG parses it. A reasoning model's unstripped ``<think>`` block
-breaks its delimiter grammar silently, which is exactly the trap the condense
-and HyDE features already paid for.
+A custom async ``llm_model_func`` and an ``EmbeddingFunc(embedding_dim=1024)``
+are LightRAG constructor arguments, so every extraction, gleaning, and answer
+completion passes through ``varagity.models.llm.clean_response`` before
+LightRAG parses it: a reasoning model's unstripped ``<think>`` block breaks
+its delimiter grammar silently.
 
 Storage is the file-based default (``NetworkXStorage`` + ``NanoVectorDBStorage``
-+ JSON KV/doc-status) inside the session's working directory (ADR-017 pinned
-all four classes): LightRAG's Postgres graph plane needs the Apache AGE
-extension, which is a different image than this stack runs.
++ JSON KV/doc-status) inside the session's working directory: LightRAG's
+Postgres graph plane needs the Apache AGE extension, which is a different
+image than this stack runs.
 
-**One process, one writer, queries live throughout.** The session drives a
-private event loop on a daemon thread and submits every engine call with
+**Queries stay live during a build.** The session drives a private event
+loop on a daemon thread and submits every engine call with
 ``asyncio.run_coroutine_threadsafe``, so a chat query is answered while a
 multi-day backfill is still extracting — which is how LightRAG's own server
-behaves, and why ``varagity.graph.service.GraphService`` keeps exactly
-one session per process (stage-2 decisions #10/#11). The engine's storages
-are single-writer per workspace by explicit invariant, so nothing outside
-this process may write the workdir; that is the reason there is no CLI graph
-build.
+behaves. ``varagity.graph.service`` keeps the one session per process.
 
-**Builds are diffing upserts, not appends.** LightRAG's enqueue stage drops
-a re-submitted ``doc_id`` in *any* status, so a re-exported ``chat.db`` whose
-newest thread-day grew would silently keep the stale transcript.
-``varagity.graph.manifest`` records what was indexed; ``_LightRAGSession.build``
-deletes the genuinely changed documents before re-enqueueing them and pays
-extraction for nothing else. Enqueue and process are separate engine calls,
-and process re-selects every in-flight/failed document at the top of each
-batch — so a killed build resumes by calling ``_LightRAGSession.resume``.
+**Builds are diffing upserts, not appends**: ``_LightRAGSession.build``
+diffs each render against ``varagity.graph.manifest``'s record of what was
+indexed. Enqueue and process are separate engine calls, and process
+re-selects every in-flight/failed document at the top of each batch — so a
+killed build resumes by calling ``_LightRAGSession.resume``.
 
-Two more things this adapter owns, both recorded rather than hidden (spec §6):
+Two more things this adapter owns:
 
-* **e5's asymmetric prefix rides ``GRAPH_QUERY_PREFIX``.** The bake-off ran
-  unprefixed (a recorded stage-1 deviation) because LightRAG appeared to call
-  one embedding function for passages and queries alike. It does not:
-  ``EmbeddingFunc(supports_asymmetric=True)`` forwards a
-  ``context="document"|"query"`` keyword to the hook
+* **e5's asymmetric prefix rides ``GRAPH_QUERY_PREFIX``.** LightRAG does
+  tell passages from queries: ``EmbeddingFunc(supports_asymmetric=True)``
+  forwards a ``context="document"|"query"`` keyword to the hook
   (``lightrag/utils.py:596-602``), and the pinned vector store passes it on
   every search (``kg/nano_vector_db_impl.py:429-431``; also
   ``operate.py:4382`` for the dual-level keyword embeddings). Passages stay
   unprefixed either way — which is *correct* under e5 discipline — so the
-  setting was measurable on the already-built bake-off graph without
-  re-embedding anything, and the acceptance gate shipped it **on**.
+  setting could be measured on an already-built graph without re-embedding
+  anything, and it ships **on**.
   ``varagity.models.embeddings.format_query`` stays the single owner of
   the query format.
 * **Concurrency knobs are pinned through ``os.environ``.** They are read at
@@ -54,16 +42,16 @@ Two more things this adapter owns, both recorded rather than hidden (spec §6):
   variables is the mechanism rather than a smell (varagity's own config is
   still read only through ``varagity.config.get_settings``).
 
-Answer composition is **ours, not the engine's** (ADR-017's retrieval-only
-decision). ``_LightRAGSession.retrieve`` is that half on its own: one
-``aquery_data`` call returning structured entities/relations/chunks with no
-LLM answer stage. The app streams its answer over it
+Answer composition is **ours, not the engine's** (the retrieval-only
+design ``varagity.graph.answer`` describes). ``_LightRAGSession.retrieve``
+is that half on its own: one ``aquery_data`` call returning structured
+entities/relations/chunks with no LLM answer stage. The app streams its answer over it
 (``varagity.pipeline.graph_flow.graph_query_stream_flow``), and a
 ``<base>+synthesis`` mode composes the same retrieval with
 ``varagity.graph.answer``'s non-streaming writer — which is what the
 ``eval graph`` harness scores, so the harness keeps guarding the shipped
-path. Unsuffixed modes keep the bake-off's engine-composed path verbatim, so
-ADR-017's numbers stay reproducible.
+path. Unsuffixed modes keep the bake-off's engine-composed path
+(``_LightRAGSession.query``).
 """
 
 import asyncio
@@ -125,14 +113,14 @@ logger = logging.getLogger(__name__)
 ENGINE_NAME = "lightrag"
 
 # The distribution that owns the workdir's file format. A graph backup is the
-# workdir verbatim (ADR-019), so it records this package's installed version
+# workdir verbatim, so it records this package's installed version
 # — read from its metadata, which costs no import of the library itself.
 ENGINE_PACKAGE = "lightrag-hku"
 
 # LightRAG's own query modes: local / global / hybrid / naive / mix. `hybrid`
 # fuses its dual-level (entity + relation) keyword retrieval and is the
-# adapter's primary; `--mode global` is the recorded extra pass the
-# aggregation questions get (stage-1 decision #13). The *shipped* query mode
+# adapter's primary; `eval graph --mode global` is the extra pass the
+# aggregation questions get. The *shipped* query mode
 # is a setting (`GRAPH_QUERY_MODE`, defaulting to `mix` — the acceptance
 # gate's winner); this constant stays what the bake-off ran, so its numbers
 # stay reproducible.
@@ -141,11 +129,10 @@ PRIMARY_MODE = "hybrid"
 # The engine's accepted base modes — the vocabulary `GRAPH_QUERY_MODE` is
 # validated against. `varagity/config.py` hard-codes the same tuple (it
 # cannot import this module: the adapter reads settings), and a regression
-# test pins the two together, exactly as the retriever and chat-engine
-# registries are pinned to their validators.
+# test pins the two together.
 QUERY_MODES = ("local", "global", "hybrid", "naive", "mix")
 
-# Mode suffix selecting ADR-017's retrieval-only design: `hybrid+synthesis`
+# Mode suffix selecting the retrieval-only design: `hybrid+synthesis`
 # retrieves with `hybrid` and lets varagity.graph.answer write the answer.
 # A bare `synthesis` means "the session's primary base mode, synthesized".
 _SYNTHESIS_SUFFIX = "+synthesis"
@@ -184,8 +171,7 @@ _EMBEDDING_TIMEOUT_S = 600.0
 # than a lost multi-hour index.
 _INSERT_BATCH = 20
 
-# LightRAG's enqueue stage drops a re-submitted doc_id in any status — the
-# behavior an upsert wants — but records each drop as a content-less FAILED
+# LightRAG records each re-submitted doc_id it drops as a content-less FAILED
 # doc-status row under this id prefix ("File name already exists"), which its
 # process pass then preserves forever. See `_purge_dup_stubs`.
 _DUP_STUB_PREFIX = "dup-"
@@ -210,7 +196,7 @@ _ALL_NODES_LABEL = "*"
 # this separator (`lightrag.constants.GRAPH_FIELD_SEP`) — `file_path` holds
 # every document an entity was extracted from. Hardcoded rather than
 # imported: the registry (and therefore this module) must stay free of the
-# engine library, which only `session()` may touch (stage-1 decision #8).
+# engine library, which only `session()` may touch.
 _FIELD_SEP = "<SEP>"
 
 # LightRAG's placeholder for material indexed without a file path. Never a
@@ -219,7 +205,7 @@ _UNKNOWN_SOURCE = "unknown_source"
 
 # Read by LightRAG at import time, so they are pinned before the lazy import.
 # Storage classes are pinned to the file-based defaults so a stray environment
-# on the machine cannot silently redirect the bake-off at a real database.
+# on the machine cannot silently redirect the engine at a real database.
 _ENV_PINS: dict[str, str] = {
     "MAX_ASYNC_LLM": "1",
     "MAX_PARALLEL_INSERT": "1",
@@ -249,19 +235,10 @@ def fit_max_tokens(messages: Sequence[Mapping[str, Any]], cap: int, context_toke
     instead of stopping gracefully, and LightRAG's extraction prompts are
     large.
 
-    Args:
-        messages: The chat messages about to be sent (string contents are
-            counted).
-        cap: The requested generation cap.
-        context_tokens: The served model's context window
-            (``LLM_CONTEXT_TOKENS``).
-
-    Returns:
-        The cap, reduced to fit. A prompt that leaves no room at all still
-        gets ``_MIN_TOKENS``: that request is already lost, and a floor
-        keeps the failure legible in the engine's own error rather than in a
-        zero-token request. A caller asking for less than the floor still
-        gets what it asked for.
+    A prompt that leaves no room at all still gets ``_MIN_TOKENS``: that
+    request is already lost, and a floor keeps the failure legible in the
+    engine's own error rather than in a zero-token request. A caller asking
+    for less than the floor still gets what it asked for.
     """
     used = sum(
         count_tokens(content)
@@ -284,17 +261,8 @@ def make_llm_func(
     """Build the async completion callable LightRAG drives every LLM stage with.
 
     Args:
-        client: An async OpenAI-compatible client pointed at llama.cpp.
         model: Model name to send (llama.cpp echoes it — provenance, not
             routing).
-        temperature: Sampling temperature.
-        context_tokens: The served model's context window, for the clamp.
-
-    Returns:
-        A coroutine function with LightRAG's expected signature
-        (``prompt``, optional ``system_prompt``/``history_messages``, plus
-        whatever keyword arguments the calling stage passes) returning
-        ``<think>``-stripped text.
     """
 
     async def llm_model_func(
@@ -320,8 +288,7 @@ def make_llm_func(
             temperature=temperature,
         )
         # Mandatory: LightRAG parses delimiter-grammar records straight out of
-        # this string, and an unstripped reasoning stage breaks that silently
-        # (the condense/HyDE precedent, spec_graphrag §7).
+        # this string, and an unstripped reasoning stage breaks that silently.
         return clean_response(response.choices[0].message.content or "")
 
     return llm_model_func
@@ -342,14 +309,8 @@ def make_embedding_func(
     before this function ever sees it, so the flag has to reach both.
 
     Args:
-        client: An async OpenAI-compatible client pointed at infinity.
-        model: Served embedding model name.
         query_prefix: Whether to apply e5's query-side instruction wrapper
             (``GRAPH_QUERY_PREFIX``).
-
-    Returns:
-        A coroutine function mapping texts to their 1024-dim vectors, in
-        order, accepting LightRAG's optional ``context`` keyword.
     """
 
     async def embed(texts: Sequence[str], context: str | None = None) -> list[list[float]]:
@@ -369,15 +330,12 @@ def evidence_from_context(context: Any, index: Mapping[str, Sequence[str]]) -> G
     on version and mode), so the mapping is alias-tolerant and every unknown
     shape degrades to ``raw`` plus empty lists rather than raising — a
     normalizer that throws would turn an answered question into a harness
-    crash.
+    crash. LightRAG has no community layer, so ``communities`` is always
+    empty.
 
     Args:
         context: Whatever ``aquery(..., only_need_context=True)`` returned.
         index: ``doc_key`` → message guids, for provenance recovery.
-
-    Returns:
-        The normalized evidence. LightRAG has no community layer, so
-        ``communities`` is always empty.
     """
     raw = _as_mapping(context)
     walked = context if raw is None else raw
@@ -406,24 +364,18 @@ def retrieval_from_query_data(
     ``aquery_data`` is the structured retrieval API: it forces
     ``only_need_context`` internally and returns
     ``{"status", "data": {"entities", "relationships", "chunks",
-    "references"}, "metadata"}`` with **no answer call**, which is exactly
-    what ADR-017's retrieval-only design needs. A failure payload carries an
-    empty ``data``, and — like every normalizer here — an unknown shape
-    degrades to empty lists rather than raising.
+    "references"}, "metadata"}`` with **no answer call**, which is what
+    the retrieval-only design needs. A failure payload carries an empty
+    ``data``, and — like every normalizer here — an unknown shape degrades
+    to empty lists rather than raising. The transcript passages come back
+    in the engine's relevance order, one per document
+    (``_dedupe_excerpts``).
 
     Args:
-        payload: Whatever ``aquery_data`` returned (or ``None``).
         index: ``doc_key`` → message guids, for provenance recovery.
         names: ``doc_key`` → display name, for labelling chunk-grain hits
             with the same thread name doc-grain hits render (``None``
             degrades to the header-parse fallback inside ``_excerpt``).
-
-    Returns:
-        The evidence (entities/relations; LightRAG has no community layer)
-        and the retrieved transcript passages, in the engine's own relevance
-        order — one per transcript document: ``mix`` mode reaches the same
-        document through more than one arm, and the best-ranked hit wins
-        (``_dedupe_excerpts``).
     """
     raw = _as_mapping(payload)
     data = _data_section(raw)
@@ -457,14 +409,9 @@ def export_from_knowledge_graph(graph: Any) -> GraphExport:
     ``file_path`` provenance the drill-down joins on
     (``_doc_keys``), and counts each node's edges **within the returned
     slice** — an export is capped and degree-ordered, so a slice-local degree
-    is the honest number for the picture being drawn.
-
-    Args:
-        graph: Whatever ``get_knowledge_graph`` returned (or ``None``).
-
-    Returns:
-        The export. An unknown shape degrades to an empty one rather than
-        raising — the same rule the evidence normalizers follow.
+    is the honest number for the picture being drawn. An unknown shape
+    degrades to an empty export rather than raising, as the evidence
+    normalizers do.
     """
     nodes = _attr(graph, "nodes") or []
     edges = _attr(graph, "edges") or []
@@ -521,10 +468,7 @@ class LightRAGEngine:
         repo's two sidecars), so the distribution's version *is* the
         format's version. Read through ``importlib.metadata`` — the
         registry must stay free of the engine library, which only
-        ``session`` may import (stage-1 decision #8).
-
-        Returns:
-            ``lightrag`` / ``lightrag-hku`` / the installed version.
+        ``session`` may import.
 
         Raises:
             importlib.metadata.PackageNotFoundError: If ``lightrag-hku`` is
@@ -539,22 +483,14 @@ class LightRAGEngine:
 
     @contextmanager
     def session(self, workdir: Path) -> Iterator[GraphSession]:
-        """Open a LightRAG session storing everything under ``workdir``.
-
-        Args:
-            workdir: The engine's working directory (created if absent).
-
-        Yields:
-            The open session; storages are initialized on entry and finalized
-            on exit.
-        """
+        """Open a LightRAG session storing everything under ``workdir`` (created if absent)."""
         settings = get_settings()
         _pin_env()
-        # Lazy even though lightrag is a main dependency now (stage-1
-        # decision #8): the registry stays free to import, so unit tests and
-        # CI never pay for the engine — numpy included, since LightRAG's
-        # EmbeddingFunc expects an array and numpy is not a declared
-        # dependency of this project, only a transitive one.
+        # Lazy even though lightrag is a main dependency: the registry stays
+        # free to import, so unit tests and CI never pay for the engine —
+        # numpy included, since LightRAG's EmbeddingFunc expects an array and
+        # numpy is not a declared dependency of this project, only a
+        # transitive one.
         import numpy as np
         from lightrag import LightRAG, QueryParam
         from lightrag.kg.shared_storage import finalize_share_data, initialize_pipeline_status
@@ -630,25 +566,18 @@ class _LightRAGSession:
             rag: The ``LightRAG`` instance (injected so the session's logic is
                 testable against a double, with only ``LightRAGEngine.session``
                 touching the real library).
-            query_param: LightRAG's ``QueryParam`` class, called with
-                ``mode=`` / ``only_need_context=``.
+            query_param: LightRAG's ``QueryParam`` class, injected likewise.
             workdir: The engine's working directory — where the manifest and
                 summary sidecars live. It is read here (the manifest becomes
                 the provenance index, so a re-opened session can still map
                 citations back to messages) and written by every method that
                 changes the graph.
-            mode: Primary query mode for this session.
             llm: Chat client for ``+synthesis`` answers; ``None`` builds one
                 on first use, so a session that only ever runs engine-composed
                 modes never opens the connection.
-            share_finalizer: LightRAG's ``finalize_share_data`` (injected by
-                ``LightRAGEngine.session``, the only importer of the
-                library). The library parks doc statuses, pipeline state, and
-                update flags in **process-global** module dicts that survive
-                ``finalize_storages()`` — without this reset at close, a
-                close→wipe→reopen cycle (the reingest path) re-attaches to
-                ghost statuses and the enqueue dedup silently vetoes the
-                entire rebuild. ``None`` (tests) skips the reset.
+            share_finalizer: LightRAG's ``finalize_share_data``, injected
+                likewise; ``close`` must call it last (see there). ``None``
+                (tests) skips the reset.
         """
         self._rag = rag
         self._query_param = query_param
@@ -675,12 +604,6 @@ class _LightRAGSession:
     def run[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
         """Run one coroutine on the session's loop and wait for it.
 
-        Args:
-            coroutine: The coroutine to drive.
-
-        Returns:
-            Whatever it returned.
-
         Raises:
             RuntimeError: If the session is already closed (its loop is gone,
                 so the call could never complete).
@@ -700,7 +623,7 @@ class _LightRAGSession:
         """Upsert the batches' merged messages as thread transcripts.
 
         The diff against the workdir manifest is what makes this an upsert
-        rather than an append (stage-2 decision #9):
+        rather than an append:
 
         * **unchanged** documents are skipped — the expensive part of a
           build is extraction, and their content already produced entities;
@@ -719,21 +642,17 @@ class _LightRAGSession:
 
         Enqueue and process are separate engine calls, and process re-selects
         every in-flight or failed document, so **a killed build resumes by
-        calling this again** (or ``resume``, which skips the render).
+        calling this again** (or ``resume``, which skips the render). A
+        failed enqueue chunk or delete is recorded in the report, and the
+        rest of the corpus still indexes.
 
         Args:
-            batches: Parsed source files (guid-merged before rendering).
-            verbose: Validated console verbosity (0–2).
             prune_removed: Whether this render is the whole corpus. A bounded
                 build (message cap, date floor) must pass ``False``: its
                 render is deliberately partial, and pruning on its say-so
                 would delete the rest of the archive — only its re-span
                 casualties (fully re-rendered removed keys) are pruned on
                 its behalf.
-
-        Returns:
-            The build report; a failed enqueue chunk or delete is recorded
-            and the rest of the corpus still indexes.
         """
         messages = merge_batches(batches)
         docs = thread_transcripts(messages)
@@ -777,15 +696,10 @@ class _LightRAGSession:
 
         LightRAG's process pass re-selects every document in a pending,
         parsing, analyzing, processing, or failed state, so this is the whole
-        of resume: no corpus, no diff, no re-enqueue.
-
-        Args:
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The report. ``messages_seen`` is the corpus the manifest accounts
-            for — nothing was handed to the engine this time, so reporting a
-            hand-off count would be a lie.
+        of resume: no corpus, no diff, no re-enqueue. The report's
+        ``messages_seen`` is the corpus the manifest accounts for — nothing
+        was handed to the engine this time, so a hand-off count would be a
+        lie.
         """
         started = time.perf_counter()
         failures = self._process()
@@ -797,14 +711,7 @@ class _LightRAGSession:
         )
 
     def document_statuses(self) -> dict[str, int]:
-        """Count the engine's documents by processing status.
-
-        Returns:
-            Status name → document count (LightRAG's own vocabulary:
-            ``pending``, ``processing``, ``processed``, ``failed``, …), or an
-            empty mapping when the engine would not say — the progress
-            sampler treats that as "no news", never as "zero documents".
-        """
+        """Count the engine's documents by processing status (LightRAG's own vocabulary)."""
         try:
             statuses = self.run(self._rag.get_processing_status())
         except Exception:
@@ -815,16 +722,12 @@ class _LightRAGSession:
         return {str(name): int(count) for name, count in statuses.items()}
 
     def delete_documents(self, doc_keys: Sequence[str]) -> int:
-        """Remove documents (and their derived graph elements) from the graph.
+        """Remove documents (and their derived graph elements); returns how many deleted.
 
         Args:
-            doc_keys: The transcript keys to delete. Unknown keys are handed
-                to the engine anyway — it answers "not found" harmlessly, and
-                filtering against the manifest would make a manifest drift
-                permanent.
-
-        Returns:
-            How many deletes the engine accepted.
+            doc_keys: Unknown keys are handed to the engine anyway — it
+                answers "not found" harmlessly, and filtering against the
+                manifest would make a manifest drift permanent.
 
         Raises:
             RuntimeError: If the session is closed.
@@ -842,17 +745,15 @@ class _LightRAGSession:
     ) -> GraphExport:
         """Read a renderable slice of the graph out of the engine.
 
+        An empty export when the graph would not answer: a view that cannot
+        draw is better than a 500.
+
         Args:
             label: Entity name to centre the slice on; ``"*"`` takes the
                 whole graph, degree-ordered.
             max_depth: Hops to walk out from ``label`` (ignored for ``"*"``).
-            max_nodes: Node cap. The engine clamps it to its own
-                ``max_graph_nodes`` ceiling and reports ``is_truncated`` when
-                it bites.
-
-        Returns:
-            The slice, or an empty export when the graph would not answer (a
-            view that cannot draw is better than a 500).
+            max_nodes: The engine clamps it to its own ``max_graph_nodes``
+                ceiling and reports ``is_truncated`` when it bites.
         """
         try:
             graph = self.run(
@@ -870,22 +771,17 @@ class _LightRAGSession:
 
         One ``aquery_data`` call: LightRAG forces ``only_need_context``
         internally and hands back structured entities, relations, and
-        chunks, which is exactly ADR-017's retrieval-only design. Both
-        answer paths are built on this — ``query``'s non-streaming
-        synthesis and the API's streamed generation — so the ``eval graph``
-        harness and a chat turn ground on the same payload.
+        chunks, which is the retrieval-only design. Both answer paths are
+        built on this — ``query``'s non-streaming synthesis and the API's
+        streamed generation — so the ``eval graph`` harness and a chat turn
+        ground on the same payload. A failed retrieval comes back empty —
+        an unanswerable turn, never a raise.
 
         Args:
-            question: The search query, verbatim.
             mode: LightRAG query mode, with or without the ``+synthesis``
                 suffix (retrieval is the same either way — the suffix only
                 names who writes the answer); ``None`` uses the session's
                 primary.
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The normalized evidence and transcript excerpts, both empty when
-            retrieval failed — an unanswerable turn, never a raise.
         """
         used = mode or self._mode
         evidence, excerpts = retrieval_from_query_data(
@@ -896,7 +792,7 @@ class _LightRAGSession:
     def query(self, question: str, *, mode: str | None = None, verbose: int = 0) -> GraphAnswer:
         """Answer one question, with either the engine's pipeline or ours.
 
-        A ``<base>+synthesis`` mode runs ADR-017's shipped design:
+        A ``<base>+synthesis`` mode runs the shipped design:
         ``retrieve`` (structured, no engine answer call) and a grounded
         answer written by ``varagity.graph.answer`` over the entities,
         relations, **and** transcript excerpts it returned.
@@ -904,17 +800,11 @@ class _LightRAGSession:
         An unsuffixed mode keeps the bake-off's engine-composed path
         verbatim: retrieval runs twice, once for LightRAG's own answer and
         once with ``only_need_context=True`` for the evidence (the second
-        pass costs retrieval only). ADR-017's numbers stay reproducible.
+        pass costs retrieval only), so ADR-017's numbers stay reproducible.
 
         Args:
-            question: The question, verbatim.
             mode: LightRAG query mode, optionally ``+synthesis``-suffixed;
                 ``None`` uses the session's primary.
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The answer with its normalized evidence, recorded under the full
-            mode string that produced it.
         """
         used = mode or self._mode
         base = self._base_mode(used)
@@ -950,11 +840,8 @@ class _LightRAGSession:
         makes this cheap enough for a status poll and a metrics scrape. A
         workdir without one (a graph built before the sidecar existed, or one
         mutated behind this adapter's back) falls back to asking the graph.
-
-        Returns:
-            Entity/relation counts, or ``None`` for each if neither source
-            would say. ``communities`` is always ``None``: LightRAG builds no
-            community layer at all (R1), which is itself an ADR-017 datum.
+        ``communities`` is always ``None``: LightRAG builds no community
+        layer.
         """
         summary = load_summary(self._workdir)
         if summary is not None:
@@ -1028,12 +915,7 @@ class _LightRAGSession:
             logger.warning("LightRAG loop drain failed", exc_info=True)
 
     def _graph_stats(self) -> GraphStats:
-        """Count the graph's nodes and edges from LightRAG's graph storage.
-
-        Returns:
-            Entity/relation counts, or ``None`` for each if the storage would
-            not say.
-        """
+        """Count the graph's nodes and edges from LightRAG's graph storage (``None`` if unsaid)."""
         entities = relations = None
         try:
             graph = self.run(
@@ -1048,14 +930,9 @@ class _LightRAGSession:
     def _enqueue(self, docs: Sequence[TranscriptDoc]) -> list[str]:
         """Hand documents to LightRAG's durable pending queue, in chunks.
 
-        Args:
-            docs: The transcripts to (re-)index. Each is enqueued under its
-                ``doc_key`` as both document id and ``file_path`` — the id
-                makes the upsert recognizable, the path is what a retrieved
-                chunk carries back as provenance.
-
-        Returns:
-            Human-readable failures, one per failed chunk.
+        Each is enqueued under its ``doc_key`` as both document id and
+        ``file_path`` — the id makes the upsert recognizable, the path is
+        what a retrieved chunk carries back as provenance.
         """
         failures: list[str] = []
         for start in range(0, len(docs), _INSERT_BATCH):
@@ -1080,10 +957,8 @@ class _LightRAGSession:
         build's enqueue (and any residue an earlier run left) are gone
         before the pass — and before anything samples document statuses.
 
-        Returns:
-            A single-entry failure list if the pass raised, else empty. The
-            pass is all-or-nothing from here; per-document failures live in
-            the engine's doc-status store, where the next pass retries them.
+        The pass is all-or-nothing from here: per-document failures live in
+        the engine's doc-status store, where the next pass retries them.
         """
         self._purge_dup_stubs()
         try:
@@ -1097,7 +972,7 @@ class _LightRAGSession:
         """Sweep LightRAG's ``dup-*`` dedup receipts out of the doc-status store.
 
         The enqueue stage drops a re-submitted ``doc_id`` in any status —
-        exactly what the manifest-diffed upsert wants — but 1.5.4 records
+        the manifest diff deletes a changed one first — but 1.5.4 records
         each drop as a content-less ``dup-``-prefixed FAILED row, and its
         process pass excludes those stubs from work without ever deleting
         them ("preserved for manual review"). Left alone they accumulate
@@ -1135,9 +1010,6 @@ class _LightRAGSession:
         deleted document partly supported, and a failure on one key must not
         strand the rest of a re-index.
 
-        Args:
-            doc_keys: The transcript keys to remove.
-
         Returns:
             ``doc_key`` → failure text, for the keys that would not delete.
             The caller needs the *keys*, not just the messages: a document
@@ -1154,11 +1026,7 @@ class _LightRAGSession:
         return failures
 
     def _remember(self, manifest: WorkdirManifest) -> None:
-        """Adopt a new manifest: persist it, re-derive the provenance indexes.
-
-        Args:
-            manifest: The manifest describing what the graph now holds.
-        """
+        """Adopt a new manifest: persist it, re-derive the provenance indexes."""
         self._manifest = manifest
         self._index = manifest.guid_index()
         self._names = manifest.thread_name_index()
@@ -1180,24 +1048,12 @@ class _LightRAGSession:
         )
 
     def _base_mode(self, mode: str) -> str:
-        """Resolve the engine mode a query string actually retrieves with.
-
-        Args:
-            mode: The caller's mode, optionally ``+synthesis``-suffixed.
-
-        Returns:
-            The base engine mode: the caller's when it named one, else the
-            session's primary (a bare ``"synthesis"`` names none).
-        """
+        """Resolve the engine mode a query retrieves with: the caller's, else the session's."""
         base = _split_mode(mode)[0]
         return base or _split_mode(self._mode)[0] or PRIMARY_MODE
 
     def _llm_client(self) -> LLMClient:
-        """Return the session's chat client, building it on first use.
-
-        Returns:
-            The client used for ``+synthesis`` answers.
-        """
+        """Return the session's chat client for ``+synthesis``, building it on first use."""
         if self._llm is None:
             self._llm = LLMClient()
         return self._llm
@@ -1205,14 +1061,8 @@ class _LightRAGSession:
     def _query_data(self, question: str, mode: str) -> Any:
         """Retrieve structured evidence, tolerating retrieval failure.
 
-        Args:
-            question: The question, verbatim.
-            mode: The base query mode (no ``+synthesis`` suffix).
-
-        Returns:
-            LightRAG's ``aquery_data`` payload, or ``None`` if it could not be
-            retrieved — which synthesizes to the honest "no facts" answer
-            rather than taking the run down.
+        ``None`` on failure synthesizes to the honest "no facts" answer
+        rather than taking the run down.
         """
         try:
             return self.run(self._rag.aquery_data(question, param=self._query_param(mode=mode)))
@@ -1221,16 +1071,7 @@ class _LightRAGSession:
             return None
 
     def _context(self, question: str, mode: str) -> Any:
-        """Retrieve the context behind an answer, tolerating retrieval failure.
-
-        Args:
-            question: The question, verbatim.
-            mode: The query mode used for the answer.
-
-        Returns:
-            LightRAG's context payload, or ``None`` if it could not be
-            retrieved (the answer still stands; the evidence is empty).
-        """
+        """Retrieve the context behind an answer; ``None`` on failure (the answer still stands)."""
         try:
             return self.run(
                 self._rag.aquery(
@@ -1248,16 +1089,7 @@ def _pin_env() -> None:
 
 
 def _removed_note(prune_removed: bool, *, removed: int, respanned: int) -> str:
-    """Phrase the build log's removed-keys disposition.
-
-    Args:
-        prune_removed: Whether the render covered the whole corpus.
-        removed: How many manifest keys the render did not mention.
-        respanned: How many of them are re-span casualties (bounded runs).
-
-    Returns:
-        The parenthetical for the build-diff log line.
-    """
+    """Phrase the build log's removed-keys disposition."""
     if prune_removed:
         return "pruning removed"
     if respanned:
@@ -1268,14 +1100,9 @@ def _removed_note(prune_removed: bool, *, removed: int, respanned: int) -> str:
 def _split_mode(mode: str) -> tuple[str, bool]:
     """Split a query mode into its base engine mode and the synthesis flag.
 
-    Args:
-        mode: A mode name, optionally ``+synthesis``-suffixed
-            (``"hybrid+synthesis"``), or the bare ``"synthesis"``.
-
-    Returns:
-        ``(base_mode, wants_synthesis)``. The base is ``""`` when the caller
-        named no mode of its own (``"synthesis"`` / ``"+synthesis"``), which
-        the session reads as "my primary mode".
+    The base is ``""`` when the caller named no mode of its own
+    (``"synthesis"`` / ``"+synthesis"``), which the session reads as "my
+    primary mode".
     """
     stem = mode.strip()
     if stem == _SYNTHESIS_BARE:
@@ -1288,12 +1115,8 @@ def _split_mode(mode: str) -> tuple[str, bool]:
 def _as_mapping(context: Any) -> dict[str, Any] | None:
     """Coerce LightRAG's context payload into a mapping, if it is one.
 
-    Args:
-        context: The raw context (mapping, JSON string, prose, or ``None``).
-
-    Returns:
-        The mapping, a single-key ``{"context": …}`` wrapper for a non-JSON
-        string, or ``None`` when there is nothing to keep.
+    A non-JSON string is wrapped as ``{"context": …}``; ``None`` means there
+    is nothing to keep.
     """
     if isinstance(context, Mapping):
         return dict(context)
@@ -1309,13 +1132,8 @@ def _as_mapping(context: Any) -> dict[str, Any] | None:
 def _data_section(raw: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """Descend into an ``aquery_data`` payload's ``data`` envelope.
 
-    Args:
-        raw: The payload mapping, or ``None``.
-
-    Returns:
-        The ``data`` sub-mapping when the payload is enveloped, the payload
-        itself when the sections sit at the top level (the ``aquery`` context
-        shape), or ``None``.
+    A payload whose sections sit at the top level (the ``aquery`` context
+    shape) is returned as is.
     """
     if raw is None:
         return None
@@ -1324,16 +1142,7 @@ def _data_section(raw: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
 
 
 def _section(raw: Mapping[str, Any] | None, *names: str) -> list[Mapping[str, Any]]:
-    """Read the first present list-of-mappings section from a context payload.
-
-    Args:
-        raw: The context mapping, or ``None``.
-        *names: Candidate key names, most likely first.
-
-    Returns:
-        The section's mapping items (non-mapping entries are skipped), or an
-        empty list when no candidate key holds a list.
-    """
+    """Read the first present list-of-mappings section from a context payload."""
     if raw is None:
         return []
     for name in names:
@@ -1348,13 +1157,6 @@ def _attr(item: Any, name: str) -> Any:
 
     ``get_knowledge_graph`` returns pydantic models, but a JSON round-trip
     (a cached export, a test fixture) returns dicts of the same shape.
-
-    Args:
-        item: The record, or ``None``.
-        name: Field name.
-
-    Returns:
-        The field's value, or ``None`` when the record has no such field.
     """
     if isinstance(item, Mapping):
         return item.get(name)
@@ -1373,12 +1175,6 @@ def _doc_keys(properties: Mapping[str, Any]) -> list[str]:
     Reads the raw field rather than ``_text``, deliberately: this is the
     one consumer for which the separator *is* the data, and `_text`
     normalizes it away.
-
-    Args:
-        properties: The node's free-form property mapping.
-
-    Returns:
-        The distinct document keys, first-seen order.
     """
     packed = properties.get("file_path")
     if not isinstance(packed, str) or not packed.strip():
@@ -1399,14 +1195,6 @@ def _text(item: Mapping[str, Any], *names: str) -> str | None:
     that must not reach anything a person (or the synthesis prompt) reads,
     so it is normalized to a single space here, at the one seam every
     description passes through.
-
-    Args:
-        item: One entity/relation record.
-        *names: Candidate field names, most likely first.
-
-    Returns:
-        The trimmed, separator-normalized value, or ``None`` when no
-        candidate holds text.
     """
     for name in names:
         value = item.get(name)
@@ -1419,14 +1207,7 @@ def _text(item: Mapping[str, Any], *names: str) -> str | None:
 
 
 def _entity(item: Mapping[str, Any]) -> GraphEntity | None:
-    """Map one LightRAG entity record.
-
-    Args:
-        item: The record.
-
-    Returns:
-        The entity, or ``None`` when it carries no usable name.
-    """
+    """Map one LightRAG entity record (``None`` when it carries no usable name)."""
     name = _text(item, "entity_name", "entity", "name", "id")
     if name is None:
         return None
@@ -1438,14 +1219,7 @@ def _entity(item: Mapping[str, Any]) -> GraphEntity | None:
 
 
 def _relation(item: Mapping[str, Any]) -> GraphRelation | None:
-    """Map one LightRAG relationship record.
-
-    Args:
-        item: The record.
-
-    Returns:
-        The relation, or ``None`` when either endpoint is missing.
-    """
+    """Map one LightRAG relationship record (``None`` when either endpoint is missing)."""
     source = _text(item, "src_id", "source", "src", "entity1")
     target = _text(item, "tgt_id", "target", "tgt", "entity2")
     if source is None or target is None:
@@ -1477,15 +1251,8 @@ def _excerpt(
     both grains; the header parse and the id stay as fallbacks for a
     workdir indexed before the manifest recorded names.
 
-    Args:
-        item: One ``chunks`` record.
-        index: ``doc_key`` → message guids.
-        names: ``doc_key`` → display name
-            (``varagity.graph.manifest.WorkdirManifest.thread_name_index``).
-
-    Returns:
-        The excerpt, or ``None`` when the chunk carries no text (a passage
-        with nothing in it cannot ground anything).
+    ``None`` when the chunk carries no text: a passage with nothing in it
+    cannot ground anything.
     """
     text = _text(item, "content", "text", "chunk")
     if text is None:
@@ -1513,12 +1280,6 @@ def _dedupe_excerpts(excerpts: Iterable[TranscriptExcerpt]) -> list[TranscriptEx
     a dropped duplicate contributes only its thread name, and only when
     the kept hit could not resolve one past the thread id (a manifest-less
     workdir, where a chunk-grain hit has no header to parse).
-
-    Args:
-        excerpts: Mapped excerpts, in the engine's relevance order.
-
-    Returns:
-        One excerpt per document, first-hit order.
     """
     kept: dict[str, TranscriptExcerpt] = {}
     for excerpt in excerpts:

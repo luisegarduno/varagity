@@ -1,4 +1,4 @@
-"""Unit tests for the graph bundle — the engine's workdir, verbatim (ADR-019).
+"""Unit tests for the graph bundle — the engine's workdir, verbatim.
 
 The workdir is laid out with the file names LightRAG 1.5.4 actually writes,
 plus the repo's two sidecars written by their real writers; the service is
@@ -122,7 +122,7 @@ def members_of(path: Path) -> dict[str, bytes]:
 
 class TestExport:
     def test_zips_exactly_the_workdirs_files(self, built: GraphService, stack: Path) -> None:
-        """★ Verbatim: every engine file and both sidecars, byte for byte, under lightrag/."""
+        """Verbatim: every engine file and both sidecars, byte for byte, under lightrag/."""
         workdir = built.workdir
         (workdir / "kv_store_doc_status.json.tmp.4242.139.1731000000000").write_bytes(b"half")
         (workdir / "varagity_manifest.json.4242.tmp").write_bytes(b"half")
@@ -251,7 +251,7 @@ class TestTheWriteLock:
     def test_refuses_while_a_build_holds_the_write_lock(
         self, built: GraphService, stack: Path
     ) -> None:
-        """★ No copy of a workdir a build is changing — and no bundle left behind."""
+        """No copy of a workdir a build is changing — and no bundle left behind."""
         with built.writing(), pytest.raises(GraphBuildInProgress):
             export(built, stack)
         assert not stack.exists() or list(stack.iterdir()) == []
@@ -259,7 +259,7 @@ class TestTheWriteLock:
     def test_holds_the_lock_while_it_copies_and_reads_keep_answering(
         self, built: GraphService, stack: Path
     ) -> None:
-        """★ No build can start mid-copy; graph chat answers throughout."""
+        """No build can start mid-copy; graph chat answers throughout."""
         seen: list[Any] = []
 
         def during(stage: str, current: int | None, total: int | None) -> None:
@@ -277,7 +277,7 @@ class TestTheWriteLock:
     def test_the_stale_flag_is_read_after_the_copy_under_the_lock(
         self, built: GraphService, stack: Path
     ) -> None:
-        """★ A source deleted mid-export flags the graph stale, so the bundle must say so.
+        """A source deleted mid-export flags the graph stale, so the bundle must say so.
 
         The delete route sets the flag without taking any lock. Read before
         the copy, the flag would record a graph still holding the deleted
@@ -411,9 +411,6 @@ def test_a_real_workdir_lists_by_name_whatever_the_creation_order(tmp_path: Path
     ]
 
 
-# ── the graph restore (phase 4) ────────────────────────────────────────────
-
-
 def snapshot(workdir: Path) -> dict[str, bytes]:
     """Every file in a workdir, by name — what a restore must reproduce byte for byte."""
     return {path.name: path.read_bytes() for path in sorted(workdir.iterdir()) if path.is_file()}
@@ -446,7 +443,7 @@ class TestRestore:
     def test_brings_the_exported_workdir_back_byte_for_byte(
         self, built: GraphService, exported: tuple[Path, dict[str, bytes]], engine: FakeEngine
     ) -> None:
-        """★ No model call, no re-extraction — the files the graph was, verbatim."""
+        """No model call, no re-extraction — the files the graph was, verbatim."""
         bundle, before = exported
         workdir = built.workdir
         (workdir / "kv_store_full_docs.json").write_bytes(b'{"changed": "after the backup"}')
@@ -535,7 +532,7 @@ class TestRestoreRefusals:
         tmp_path: Path,
         entry: str,
     ) -> None:
-        """★ Zip-slip never reaches the disk: refused before the staging folder exists."""
+        """Zip-slip never reaches the disk: refused before the staging folder exists."""
         bundle, before = exported
         with zipfile.ZipFile(bundle, "a") as archive:
             archive.writestr(entry, b"{}")
@@ -548,7 +545,7 @@ class TestRestoreRefusals:
     def test_a_member_damaged_after_verification_never_goes_live(
         self, built: GraphService, exported: tuple[Path, dict[str, bytes]]
     ) -> None:
-        """★ Each member's sha256 is checked again as it is extracted."""
+        """Each member's sha256 is checked again as it is extracted."""
         bundle, before = exported
         name = "lightrag/kv_store_doc_status.json"
         with zipfile.ZipFile(bundle) as archive:

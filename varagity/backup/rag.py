@@ -1,4 +1,4 @@
-"""The RAG bundle: every ``documents`` and ``chunks`` row, with its vector (ADR-019).
+"""The RAG bundle: every ``documents`` and ``chunks`` row, with its vector.
 
 A RAG backup is the smallest thing that restores the chunk corpus with no
 model call: the rows pgvector holds (contextual blurbs included) and their
@@ -113,12 +113,7 @@ class BM25RebuildFailed(RuntimeError):
     """
 
     def __init__(self, message: str, manifest: BundleManifest | None = None) -> None:
-        """Word the failure and keep the manifest of the rows that did commit.
-
-        Args:
-            message: What failed, and how to repair it.
-            manifest: The restored bundle's manifest.
-        """
+        """Word the failure and keep the manifest of the rows that did commit."""
         super().__init__(message)
         self.manifest = manifest
 
@@ -128,7 +123,6 @@ class RagExport:
     """What one RAG export wrote.
 
     Attributes:
-        bundle: The published bundle (name, path, size, manifest).
         wall_clock_s: Seconds from snapshot to publish.
     """
 
@@ -137,31 +131,19 @@ class RagExport:
 
     @property
     def counts(self) -> dict[str, int]:
-        """The bundle's row counts (``documents``, ``chunks``).
-
-        Returns:
-            The manifest's counts.
-        """
+        """The bundle's row counts (``documents``, ``chunks``)."""
         return dict(self.bundle.manifest.counts)
 
 
 class _BufferedSink:
-    """Batches small writes into ~1 MiB slices for one bundle member.
-
-    Args:
-        sink: The member to write to.
-    """
+    """Batches small writes into ~1 MiB slices for one bundle member."""
 
     def __init__(self, sink: MemberSink | IO[bytes]) -> None:
         self._sink = sink
         self._buffer = bytearray()
 
     def write(self, data: bytes) -> None:
-        """Queue bytes, flushing once a slice is full.
-
-        Args:
-            data: The next bytes of the member.
-        """
+        """Queue bytes, flushing once a slice is full."""
         self._buffer += data
         if len(self._buffer) >= _FLUSH_BYTES:
             self.flush()
@@ -174,13 +156,7 @@ class _BufferedSink:
 
 
 class _Progress:
-    """Throttled ``(stage, current, total)`` reporting for one counted stage.
-
-    Args:
-        report: The export's or restore's progress callback.
-        stage: The stage being counted.
-        total: Its denominator.
-    """
+    """Throttled ``(stage, current, total)`` reporting for one counted stage."""
 
     def __init__(self, report: Callable[..., None], stage: str, total: int) -> None:
         self._report = report
@@ -190,38 +166,21 @@ class _Progress:
         report(stage, 0, total)
 
     def tick(self, done: int) -> None:
-        """Report ``done`` rows when it lands on a frame boundary.
-
-        Args:
-            done: Rows finished so far.
-        """
+        """Report ``done`` rows when it lands on a frame boundary."""
         if done % self._step == 0 or done == self._total:
             self._report(self._stage, done, self._total)
 
 
 def _json_line(record: Mapping[str, Any]) -> bytes:
-    """Encode one JSONL line (compact, UTF-8, newline-terminated).
-
-    Args:
-        record: The row as a JSON object.
-
-    Returns:
-        The encoded line.
-    """
+    """Encode one JSONL line (compact, UTF-8, newline-terminated)."""
     return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
 def document_record(row: CorpusDocumentRow, docs_root: Path) -> dict[str, Any]:
     """Render one ``documents`` row as its ``documents.jsonl`` object.
 
-    Args:
-        row: The snapshot row.
-        docs_root: The resolved ``DOCS_PATH`` the relative path is taken
-            against.
-
-    Returns:
-        Every column, plus ``relative_path`` (``None`` when the source lives
-        outside the corpus directory).
+    Every column, plus ``relative_path`` (``None`` when the source lives
+    outside the corpus directory).
     """
     return {
         "doc_id": row.doc_id,
@@ -237,12 +196,8 @@ def document_record(row: CorpusDocumentRow, docs_root: Path) -> dict[str, Any]:
 def chunk_record(row: CorpusChunkRow) -> dict[str, Any]:
     """Render one ``chunks`` row as its ``chunks.jsonl`` object.
 
-    Args:
-        row: The snapshot row.
-
-    Returns:
-        Every column except the embedding (which rides ``embeddings.f32``,
-        at the same row index).
+    Every column except the embedding, which rides ``embeddings.f32`` at
+    the same row index.
     """
     return {
         "chunk_id": row.chunk_id,
@@ -265,14 +220,6 @@ def vector_bytes(vector: Vector, dim: int, chunk_id: str) -> bytes:
     little-endian row the bundle stores, on any host, without a decimal
     round trip — the bits are the stored bits.
 
-    Args:
-        vector: The stored vector.
-        dim: The dimension the bundle declares (``EMBEDDING_DIM``).
-        chunk_id: The owning chunk (for the error message).
-
-    Returns:
-        ``dim × 4`` bytes.
-
     Raises:
         ValueError: If the vector's dimension isn't ``dim`` — the matrix
             would no longer be rectangular, and the manifest would lie.
@@ -292,17 +239,7 @@ def vector_bytes(vector: Vector, dim: int, chunk_id: str) -> bytes:
 def _write_documents(
     bundle: BundleWriter, snapshot: CorpusSnapshot, docs_root: Path, report: ProgressCallback
 ) -> int:
-    """Write ``documents.jsonl``.
-
-    Args:
-        bundle: The bundle being filled.
-        snapshot: The corpus snapshot.
-        docs_root: The resolved ``DOCS_PATH``.
-        report: The progress callback.
-
-    Returns:
-        Documents written.
-    """
+    """Write ``documents.jsonl``; returns the documents written."""
     progress = _Progress(report, "documents", snapshot.document_count)
     written = 0
     with bundle.member(DOCUMENTS_MEMBER) as member:
@@ -330,13 +267,6 @@ def _write_chunks(
     One pass over one snapshot is what makes row *i* of the matrix the
     vector of line *i* — by construction, not by re-sorting.
 
-    Args:
-        bundle: The bundle being filled.
-        snapshot: The corpus snapshot.
-        dim: ``EMBEDDING_DIM``.
-        spool: A temporary file receiving the matrix rows.
-        report: The progress callback.
-
     Returns:
         Chunks written, and a tally of every embedding model the rows'
         metadata names (a drifted corpus is worth a warning).
@@ -359,12 +289,7 @@ def _write_chunks(
 
 
 def _write_embeddings(bundle: BundleWriter, spool: IO[bytes]) -> None:
-    """Copy the spooled matrix into ``embeddings.f32`` (stored, not deflated).
-
-    Args:
-        bundle: The bundle being filled.
-        spool: The temporary file ``_write_chunks`` filled.
-    """
+    """Copy the spooled matrix into ``embeddings.f32`` (stored, not deflated)."""
     spool.seek(0)
     with bundle.member(EMBEDDINGS_MEMBER, compress=False) as member:
         while block := spool.read(_COPY_BYTES):
@@ -382,18 +307,9 @@ def export_rag(
     """Export the whole chunk corpus into a new bundle in ``dest``.
 
     Args:
-        dest: The exports folder (``<DOCS_PATH>/varagity-exports``).
-        store: The vector store to snapshot.
         ingest_settings: The reingest-affecting settings at export, in
             env-string form — the runner reads them, so this package never
             imports the API layer.
-        stale: The corpus-stale flag at export.
-        on_progress: Called with ``(stage, current, total)`` as the export
-            moves through ``snapshot`` → ``documents`` → ``chunks`` →
-            ``finalize``.
-
-    Returns:
-        The published bundle and how long it took.
 
     Raises:
         NothingToExport: If the snapshot holds no documents.
@@ -452,13 +368,7 @@ def export_rag(
 
 
 def _ignore(stage: str, current: int | None, total: int | None) -> None:
-    """The do-nothing progress callback.
-
-    Args:
-        stage: Ignored.
-        current: Ignored.
-        total: Ignored.
-    """
+    """The do-nothing progress callback."""
 
 
 def _warn_on_model_drift(models: Counter[str], declared: str) -> None:
@@ -467,10 +377,6 @@ def _warn_on_model_drift(models: Counter[str], declared: str) -> None:
     The manifest records ``EMBEDDING_MODEL``, which is what a restore checks;
     rows embedded under another model (an env change with no reingest) are
     exported faithfully but deserve a loud line in the log.
-
-    Args:
-        models: Chunks per ``metadata.embedding_model``.
-        declared: The model the manifest declares.
     """
     others = {model: count for model, count in models.items() if model != declared}
     if others:
@@ -483,9 +389,6 @@ def _warn_on_model_drift(models: Counter[str], declared: str) -> None:
             listed,
             declared,
         )
-
-
-# ── restore ────────────────────────────────────────────────────────────────
 
 
 class _DocumentLine(BaseModel):
@@ -519,11 +422,6 @@ class RagRestore:
     """What one RAG restore did.
 
     Attributes:
-        bundle_name: The restored bundle's file name.
-        size_bytes: The bundle's size on disk.
-        manifest: Its manifest.
-        documents: ``documents`` rows written.
-        chunks: ``chunks`` rows written.
         bm25_indexed: Chunks the rebuilt BM25 index holds.
         wall_clock_s: Seconds from validation to a searchable index.
         stale: The corpus-stale flag the restore left — derived from the
@@ -541,11 +439,7 @@ class RagRestore:
 
     @property
     def counts(self) -> dict[str, int]:
-        """What the restore wrote (``documents``, ``chunks``, ``bm25``).
-
-        Returns:
-            The row counts, plus the chunks the BM25 index now holds.
-        """
+        """What the restore wrote: the row counts, plus the chunks the BM25 index now holds."""
         return {"documents": self.documents, "chunks": self.chunks, "bm25": self.bm25_indexed}
 
 
@@ -558,15 +452,6 @@ def restored_source(source: str, relative_path: str | None, docs_root: Path) -> 
     way ingest builds it, ``(DOCS_PATH / relative_path).resolve()``. A
     document exported from outside the corpus has no relative path and
     keeps its original absolute ``source``.
-
-    Args:
-        source: The ``source`` recorded at export.
-        relative_path: Its path relative to the exporting ``DOCS_PATH``, or
-            ``None``.
-        docs_root: The resolved ``DOCS_PATH`` of the restoring stack.
-
-    Returns:
-        The ``source`` to restore.
 
     Raises:
         BundleInvalid: If the relative path is absolute, empty, or climbs
@@ -586,15 +471,12 @@ def restored_source(source: str, relative_path: str | None, docs_root: Path) -> 
 def ingest_drift(manifest: BundleManifest, current: Mapping[str, str]) -> list[str]:
     """Name the reingest-affecting settings a RAG bundle differs from this stack on.
 
+    A setting recorded on only one side counts as differing, and a bundle
+    that recorded no settings differs on all of them.
+
     Args:
-        manifest: The bundle's manifest.
         current: This stack's reingest-affecting settings, in env-string
             form (``varagity.api.backup_runner.current_ingest_settings``).
-
-    Returns:
-        The differing setting names, sorted — a setting recorded on only one
-        side counts as differing, and a bundle that recorded no settings
-        differs on all of them.
     """
     recorded = manifest.ingest_settings
     if recorded is None:
@@ -610,14 +492,6 @@ def derive_corpus_stale(manifest: BundleManifest, current: Mapping[str, str]) ->
     Stale when the bundle was stale at export, or when the settings its
     rows were made under differ from this stack's — the same "the corpus
     may not match the current settings" the flag always means.
-
-    Args:
-        manifest: The restored bundle's manifest.
-        current: This stack's reingest-affecting settings, in env-string
-            form.
-
-    Returns:
-        Whether the restored corpus is stale.
     """
     return manifest.stale or bool(ingest_drift(manifest, current))
 
@@ -627,13 +501,6 @@ def vector_from_bytes(raw: bytes, dim: int) -> Vector:
 
     The inverse of ``vector_bytes``: one byte swap turns the row into
     pgvector's big-endian payload, on any host.
-
-    Args:
-        raw: ``dim × 4`` bytes of ``embeddings.f32``.
-        dim: The vector's dimension.
-
-    Returns:
-        The vector.
     """
     values = array("f")
     values.frombytes(raw)
@@ -645,15 +512,6 @@ def _parse_line[LineT: (_DocumentLine, _ChunkLine)](
     model: type[LineT], line: bytes, member: str, number: int
 ) -> LineT:
     """Validate one JSONL line of a bundle member.
-
-    Args:
-        model: The line's shape.
-        line: The raw line.
-        member: The member it came from (for the message).
-        number: Its 1-based line number.
-
-    Returns:
-        The validated line.
 
     Raises:
         BundleInvalid: If the line isn't a row of that shape.
@@ -674,15 +532,6 @@ def _document_rows(
     Fills ``sources`` (``doc_id`` → restored ``source``) as it goes, which
     the chunk stream reads — ``ContextualVectorDB.replace_corpus``
     consumes this stream whole before it starts on the chunks.
-
-    Args:
-        source: The open bundle.
-        docs_root: The resolved ``DOCS_PATH``.
-        sources: Filled with each document's restored ``source``.
-        expected: The document count the manifest records.
-
-    Yields:
-        One row per line.
 
     Raises:
         BundleInvalid: For a malformed line, a count that disagrees with the
@@ -723,16 +572,6 @@ def _chunk_rows(
     Line *i* takes row *i* of the matrix — the alignment the export wrote by
     construction — and its ``metadata.source`` takes its document's
     restored ``source``.
-
-    Args:
-        source: The open bundle.
-        sources: ``doc_id`` → restored ``source`` (the document stream's).
-        dim: The vectors' dimension.
-        expected: The chunk count the manifest records.
-        progress: The ``load`` stage's throttled ticks.
-
-    Yields:
-        One row per line, with its vector.
 
     Raises:
         BundleInvalid: For a malformed line, a chunk of no restored
@@ -810,17 +649,6 @@ def restore_rag(
        leaving the previous corpus untouched.
     4. ``bm25`` — the index is recreated and refilled from the restored
        rows.
-
-    Args:
-        bundle: The bundle file.
-        store: The vector store to replace (its connection holds the lock).
-        bm25: The BM25 store to rebuild.
-        docs_root: The restoring stack's ``DOCS_PATH`` (re-rooting target).
-        on_progress: Called with ``(stage, current, total)`` per stage; the
-            ``load`` and ``bm25`` stages count chunks.
-
-    Returns:
-        What was restored, and how long it took.
 
     Raises:
         BundleInvalid: If the bundle is unsound or damaged (nothing was

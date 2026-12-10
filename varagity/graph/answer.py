@@ -1,11 +1,9 @@
-"""Grounded answer synthesis over graph evidence (spec_graphrag §7; ADR-017).
+"""Grounded answer synthesis over graph evidence.
 
 ADR-017 chose LightRAG **retrieval-only**: the engine finds the evidence and
 *this repo* writes the answer, so a graph answer obeys the same grounding
 discipline as a chunk-RAG one. This module is that seam, shared by every
-engine adapter rather than reimplemented per engine — it started as the
-Graphiti adapter's private synthesis (the fact-shaped candidate had no answer
-pipeline of its own) and was generalized when it became the shipped design.
+engine adapter rather than reimplemented per engine.
 
 Two renderers, one diet: ``synthesis_context`` grounds the harness's
 non-streaming ``synthesize`` (and the adapter's ``+synthesis`` modes),
@@ -18,8 +16,8 @@ Two rules run through it:
 
 * **The context is the whole retrieval payload**, not just relation facts:
   entities and relations answer "who/what", but the *transcript excerpts* are
-  where the archive actually says things (plan decision #6). An engine that
-  retrieves both and is scored on facts alone under-measures itself.
+  where the archive actually says things. An engine that retrieves both and
+  is scored on facts alone under-measures itself.
 * **Nothing here raises.** A failed synthesis returns ``""`` — a scored miss
   in the harness and a degrade-to-honest turn in the app, never a dead run.
   An empty context short-circuits to ``NO_EVIDENCE_ANSWER`` without
@@ -98,31 +96,13 @@ _ELLIPSIS = " […]"
 
 
 def answer_context_max_chars(context_tokens: int, generation_tokens: int) -> int:
-    """Size a grounding context so prompt + answer fits the context window.
-
-    Args:
-        context_tokens: The served model's context window
-            (``LLM_CONTEXT_TOKENS``).
-        generation_tokens: The generation cap the answer call will request.
-
-    Returns:
-        The character budget, never below ``_MIN_CONTEXT_CHARS``.
-    """
+    """Size a grounding context, in characters, so prompt + answer fits the context window."""
     budget = context_tokens - generation_tokens - _PROMPT_HEADROOM_TOKENS
     return max(_MIN_CONTEXT_CHARS, budget * _CHARS_PER_TOKEN)
 
 
 def synthesis_max_chars(context_tokens: int) -> int:
-    """Size the synthesis context so prompt + answer fits the context window.
-
-    Args:
-        context_tokens: The served model's context window
-            (``LLM_CONTEXT_TOKENS``).
-
-    Returns:
-        The character budget for ``synthesis_context``, never below
-        ``_MIN_CONTEXT_CHARS``.
-    """
+    """Size the synthesis context so prompt + answer fits the context window."""
     return answer_context_max_chars(context_tokens, SYNTHESIS_MAX_TOKENS)
 
 
@@ -132,14 +112,8 @@ def transcript_label(excerpt: TranscriptExcerpt) -> str:
     The one owner of the label, because it is matched three ways: the model
     cites it out of the prompt, the evidence panel keys its cards by it, and
     the persisted ``message_sources`` snapshot stores it. A day-grain label
-    is also the ADR-017 honesty line — the engines cannot attribute a single
-    message, so nothing here pretends to.
-
-    Args:
-        excerpt: The retrieved passage.
-
-    Returns:
-        ``"{thread_name} ({span})"``.
+    is also an honesty line — the engine cannot attribute a single message,
+    so nothing here pretends to.
     """
     return f"{excerpt.thread_name} ({excerpt.span})"
 
@@ -147,13 +121,8 @@ def transcript_label(excerpt: TranscriptExcerpt) -> str:
 def facts_block(evidence: GraphEvidence) -> str:
     """Render retrieved relations and communities as prompt facts.
 
-    Args:
-        evidence: The normalized evidence from a graph retrieval.
-
-    Returns:
-        One ``- fact`` line per relation (community summaries appended after
-        them), or ``""`` when the retrieval surfaced no describable edge —
-        which is what makes the synthesis call skippable.
+    ``""`` when the retrieval surfaced no describable edge — which is what
+    makes the synthesis call skippable.
     """
     lines = [
         f"- {relation.description or relation.label or ''}".rstrip()
@@ -177,14 +146,6 @@ def excerpts_block(excerpts: Sequence[TranscriptExcerpt], *, max_chars: int) -> 
     label is ``[{thread_name} ({span})]`` — the same
     ``transcript_label`` the shipped query path cites with, so the model
     learns one source format.
-
-    Args:
-        excerpts: Retrieved passages, most relevant first (the engine's
-            order is preserved: packing drops from the tail).
-        max_chars: Character budget for the whole block.
-
-    Returns:
-        The blocks, blank-line separated, never longer than ``max_chars``.
     """
     return _pack(
         excerpts,
@@ -201,13 +162,6 @@ def transcript_blocks(excerpts: Sequence[TranscriptExcerpt], *, max_chars: int) 
     ``SYNTHESIS_PROMPT``: same packing, same labels, but the chunk-RAG
     block shape, so a graph turn's citations, chips, and evidence-card
     matching all work through the machinery chunk turns already use.
-
-    Args:
-        excerpts: Retrieved passages, most relevant first.
-        max_chars: Character budget for the whole block.
-
-    Returns:
-        The blocks, blank-line separated, never longer than ``max_chars``.
     """
     return _pack(
         excerpts,
@@ -229,13 +183,8 @@ def _pack(
     Args:
         excerpts: Retrieved passages, most relevant first (packing drops
             from the tail, keeping the engine's relevance order).
-        max_chars: Character budget for the whole block.
         render: Renders one excerpt's block around a body; called with an
             empty body to measure the block's own overhead.
-
-    Returns:
-        The rendered blocks, blank-line separated, never longer than
-        ``max_chars``.
     """
     blocks: list[str] = []
     used = 0
@@ -267,14 +216,8 @@ def synthesis_context(
     and ``synthesize`` can skip the model call.
 
     Args:
-        evidence: Entities, relations, and communities the engine retrieved.
-        excerpts: Transcript passages the engine retrieved (empty for
-            fact-shaped engines, which have no document plane).
         max_chars: Character budget for the whole context — size it with
             ``synthesis_max_chars``.
-
-    Returns:
-        The context, never longer than ``max_chars``.
     """
     sections: list[str] = []
     used = 0
@@ -299,27 +242,22 @@ def synthesis_context(
 def graph_answer_context(retrieval: GraphRetrieval, *, max_chars: int) -> str:
     """Render one graph retrieval into the chunk-RAG grounding context.
 
-    ``synthesis_context``'s twin for the shipped streaming path
-    (stage-2 decision #5): the same diet — relation facts first, then as
-    many transcript passages as the budget holds — rendered in the shape
+    ``synthesis_context``'s twin for the shipped streaming path: the same
+    diet — relation facts first, then as many transcript passages as the
+    budget holds — rendered in the shape
     ``varagity.generation.answer.ANSWER_PROMPT`` expects, so a graph
     turn inherits the repo's grounding prompt, ``<think>`` splitting,
     citation contract, abort handling, and token accounting whole.
 
     The diets are deliberately identical: the ``eval graph`` harness scores
     ``synthesis_context``, and it can only keep guarding this path while
-    both ground on the same evidence.
+    both ground on the same evidence. A retrieval that surfaced nothing
+    renders to ``""``, which the grounding prompt turns into an honest "I
+    don't know", not a fabrication.
 
     Args:
-        retrieval: What the engine found (entities and relations plus the
-            transcript passages).
         max_chars: Character budget for the whole context — size it with
             ``answer_context_max_chars``.
-
-    Returns:
-        The context block, never longer than ``max_chars``, and ``""`` when
-        the retrieval surfaced nothing at all (which the grounding prompt
-        turns into an honest "I don't know", not a fabrication).
     """
     sections: list[str] = []
     used = 0
@@ -346,13 +284,6 @@ def synthesize(llm: LLMClient, question: str, context: str) -> str:
         question: The question, verbatim — never the condensed or otherwise
             rewritten form (the repo-wide rule: the original words drive the
             answer prompt).
-        context: The rendered grounding context, from
-            ``synthesis_context``.
-
-    Returns:
-        The ``<think>``-stripped answer; ``NO_EVIDENCE_ANSWER`` when the
-        context is empty (no model call), or ``""`` when the call failed —
-        a scored miss, never a raise.
     """
     if not context.strip():
         return NO_EVIDENCE_ANSWER
@@ -370,16 +301,7 @@ def synthesize(llm: LLMClient, question: str, context: str) -> str:
 
 
 def _truncate(text: str, limit: int) -> str:
-    """Cut text to a character limit, marking that something was dropped.
-
-    Args:
-        text: The text to fit.
-        limit: Maximum characters (a non-positive limit yields ``""``).
-
-    Returns:
-        The text, or its head plus an elision marker, never longer than
-        ``limit``.
-    """
+    """Cut text to a character limit, marking that something was dropped."""
     if limit <= 0:
         return ""
     if len(text) <= limit:

@@ -1,4 +1,4 @@
-"""The graph bundle: the engine's working directory, verbatim (ADR-019).
+"""The graph bundle: the engine's working directory, verbatim.
 
 A graph backup is the smallest thing that restores the message graph with no
 model call — and for the graph that is the whole working directory. Its
@@ -99,8 +99,6 @@ class GraphExportReport:
     """What one graph export wrote.
 
     Attributes:
-        bundle: The published bundle (name, path, size, manifest).
-        files: How many workdir files it holds.
         wall_clock_s: Seconds from the export's start (the write lock is
             taken at once) to the published bundle.
     """
@@ -111,11 +109,7 @@ class GraphExportReport:
 
     @property
     def counts(self) -> dict[str, int]:
-        """What the bundle holds, by the graph's own summary (see ``graph_counts``).
-
-        Returns:
-            The manifest's counts.
-        """
+        """What the bundle holds, by the graph's own summary (see ``graph_counts``)."""
         return dict(self.bundle.manifest.counts)
 
 
@@ -125,12 +119,6 @@ def is_temp_file(name: str) -> bool:
     LightRAG writes ``<file>.tmp.<pid>.<thread>.<ns>`` beside a file and
     renames it into place; the repo's sidecars use ``<file>.<pid>.tmp``. A
     leftover one is a crash's debris, never part of the graph.
-
-    Args:
-        name: A file name in the workdir.
-
-    Returns:
-        ``True`` for any name containing ``.tmp`` (the ``*.tmp*`` pattern).
     """
     return ".tmp" in name
 
@@ -138,14 +126,9 @@ def is_temp_file(name: str) -> bool:
 def _workdir_entries(workdir: Path) -> tuple[list[Path], list[tuple[str, str]]]:
     """Split a workdir into the files a bundle carries and the entries it can't.
 
-    Args:
-        workdir: The engine's working directory.
-
-    Returns:
-        The files to pack, in name order, and ``(name, why)`` for every
-        other entry an export must skip — a folder, a symlink, a name the
-        restore's verdict would refuse. Temp files are dropped silently:
-        they are expected, and never part of the graph.
+    Every skipped entry comes back with why — a folder, a symlink, a name
+    the restore's verdict would refuse — except temp files, which are
+    dropped silently: they are expected, and never part of the graph.
     """
     files: list[Path] = []
     skipped: list[tuple[str, str]] = []
@@ -180,13 +163,6 @@ def workdir_files(workdir: Path) -> list[Path]:
     What the export route's ``nothing_to_export`` check asks — the same
     rule the export applies, so the route and the run can never disagree on
     whether there is anything to back up.
-
-    Args:
-        workdir: The engine's working directory (a missing one holds none).
-
-    Returns:
-        The workdir's own files, in name order, temp files and anything a
-        bundle can't carry left out.
     """
     return _workdir_entries(workdir)[0]
 
@@ -196,15 +172,8 @@ def graph_counts(workdir: Path) -> dict[str, int]:
 
     The summary sidecar is the graph's size cache (what the status route and
     the gauges read) — never the graphml, which a count would have to parse.
-
-    Args:
-        workdir: The engine's working directory.
-
-    Returns:
-        ``thread_days`` (transcript documents) and ``messages`` (distinct
-        guids), plus ``entities`` and ``relations`` when the graph reported
-        them — or nothing at all when no build has written a summary yet (a
-        first build killed partway leaves files, but no summary).
+    Empty when no build has written a summary yet: a first build killed
+    partway leaves files, but no summary.
     """
     summary = load_summary(workdir)
     if summary is None:
@@ -221,10 +190,7 @@ class _ByteProgress:
     """Throttled byte counts for a copying stage — about ``_PROGRESS_FRAMES`` frames.
 
     Args:
-        report: The export's or restore's progress callback.
         total: The bytes the stage will copy (the files' sizes when listed).
-        stage: The stage being counted (an export's ``pack``, a restore's
-            ``extract``).
     """
 
     def __init__(self, report: Callable[..., None], total: int, stage: str = "pack") -> None:
@@ -238,11 +204,7 @@ class _ByteProgress:
         report(stage, 0, total)
 
     def advance(self, size: int) -> None:
-        """Count copied bytes, reporting when a frame boundary is crossed.
-
-        Args:
-            size: Bytes just copied.
-        """
+        """Count copied bytes, reporting when a frame boundary is crossed."""
         self._done += size
         if self._done >= self._next:
             self._emit()
@@ -275,9 +237,6 @@ def export_graph(
     an API restart would load.
 
     Args:
-        service: The process's graph service (its workdir, write lock, and
-            engine format).
-        dest: The exports folder (``<GRAPH_DOCS_PATH>/varagity-exports``).
         read_stale: Reads the graph-stale flag (the flow passes a Postgres
             read). Called once, after the last file is copied and before the
             manifest is sealed, so a source deleted mid-export is recorded;
@@ -285,9 +244,6 @@ def export_graph(
         on_progress: Called with ``(stage, current, total)`` as the export
             moves through ``snapshot`` (take the lock, list the files) →
             ``pack`` (bytes copied of the files' total) → ``finalize``.
-
-    Returns:
-        The published bundle and how long it took.
 
     Raises:
         varagity.graph.service.GraphBuildInProgress: If a build, resume or
@@ -360,18 +316,11 @@ def export_graph(
     return GraphExportReport(bundle=written, files=len(files), wall_clock_s=wall_clock_s)
 
 
-# ── restore ────────────────────────────────────────────────────────────────
-
-
 @dataclass(frozen=True)
 class GraphRestore:
     """What one graph restore did.
 
     Attributes:
-        bundle_name: The restored bundle's file name.
-        size_bytes: The bundle's size on disk.
-        manifest: Its manifest.
-        files: How many workdir files it restored.
         stats: The restored graph's size, as its freshly opened session
             reported it.
         wall_clock_s: Seconds from validation to an open graph.
@@ -389,12 +338,7 @@ class GraphRestore:
 
     @property
     def counts(self) -> dict[str, int]:
-        """What the restored graph holds, by the bundle's manifest (its size summary at export).
-
-        Returns:
-            ``thread_days``, ``messages`` and — when the graph reported them
-            at export — ``entities`` and ``relations``.
-        """
+        """What the restored graph holds, by the bundle's manifest (its size summary at export)."""
         return dict(self.manifest.counts)
 
 
@@ -425,16 +369,6 @@ def restore_graph(
 
     Whatever is left of the staging folder is removed however the restore
     ends; until the swap, the live graph is untouched.
-
-    Args:
-        service: The process's graph service (the workdir's single writer).
-        bundle: The bundle file.
-        run_id: The restore run's id (names the folders beside the workdir).
-        on_progress: Called with ``(stage, current, total)`` per stage;
-            ``extract`` counts bytes.
-
-    Returns:
-        What was restored, and how long it took.
 
     Raises:
         BundleInvalid: If the bundle is unsound or damaged (the live graph
@@ -512,10 +446,4 @@ def restore_graph(
 
 
 def _ignore(stage: str, current: int | None, total: int | None) -> None:
-    """The do-nothing progress callback.
-
-    Args:
-        stage: Ignored.
-        current: Ignored.
-        total: Ignored.
-    """
+    """The do-nothing progress callback."""

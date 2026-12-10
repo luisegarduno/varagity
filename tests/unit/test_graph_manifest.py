@@ -69,7 +69,7 @@ class TestDiff:
         assert diff.pending == []
 
     def test_a_grown_transcript_is_changed_not_new(self) -> None:
-        """★ The trap: same key, different content — a delete must precede it."""
+        """The trap: same key, different content — a delete must precede it."""
         manifest = WorkdirManifest().merged([doc(text="hello")], prune=True)
         diff = manifest.diff([doc(text="hello\nand it boots")])
         assert diff.changed == [doc().doc_key]
@@ -106,7 +106,7 @@ class TestRespanned:
     """Which removed keys a bounded build may prune: only proven re-span casualties."""
 
     def test_a_fully_covered_removed_key_is_a_respan_casualty(self) -> None:
-        """★ Growing a bounded window re-keys downstream docs.
+        """Growing a bounded window re-keys downstream docs.
 
         Full guid coverage proves every message the old key held is being
         re-indexed by this render, so deleting it loses nothing.
@@ -117,9 +117,9 @@ class TestRespanned:
         assert manifest.respanned(["t::1..2"], rerender) == ["t::1..2"]
 
     def test_partial_coverage_reads_as_out_of_window_and_keeps_the_key(self) -> None:
-        """★ A boundary-straddling key still holds un-rendered messages.
+        """A boundary-straddling key still holds un-rendered messages.
 
-        Deleting it would lose them — the exact erasure decision #9 forbids.
+        Deleting it would lose them — the exact erasure a bounded build must not make.
         """
         manifest = WorkdirManifest().merged([doc("t::1..2", guids=["g1", "g2"])], prune=True)
         assert manifest.respanned(["t::1..2"], [doc("t::2", guids=["g2"])]) == []
@@ -150,7 +150,7 @@ class TestMerge:
         assert set(manifest.merged([doc("a::1")], prune=True).docs) == {"a::1"}
 
     def test_a_bounded_render_keeps_what_it_did_not_mention(self) -> None:
-        """★ Decision #9: a partial render may not speak for the whole archive."""
+        """A partial render may not speak for the whole archive."""
         manifest = WorkdirManifest().merged([doc("a::1"), doc("b::1")], prune=True)
         assert set(manifest.merged([doc("a::1")], prune=False).docs) == {"a::1", "b::1"}
 
@@ -167,7 +167,7 @@ class TestMerge:
         assert original.docs == {}
 
     def test_a_retained_key_keeps_its_old_record_not_the_new_render(self) -> None:
-        """★ A document the engine would not delete is still stale in the graph.
+        """A document the engine would not delete is still stale in the graph.
 
         Writing the new hash would make the very next build call it
         unchanged — and the stale transcript would become permanent, which is
@@ -267,7 +267,7 @@ class TestPersistence:
     def test_a_foreign_schema_version_degrades_to_empty(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """★ Trusting fields that may mean something else would corrupt the graph."""
+        """Trusting fields that may mean something else would corrupt the graph."""
         save_manifest(
             tmp_path,
             WorkdirManifest(

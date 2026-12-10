@@ -1,13 +1,10 @@
-"""Rendering messages into what the graph engine eats (spec_graphrag §5.2, §10.2).
+"""Rendering messages into what the graph engine eats.
 
 Rendering lives here rather than in the adapter — pure functions over
 ``varagity.graph.sources.base.SourceMessage`` are where most adapter
 correctness actually is, and they are testable without the engine installed.
-The shipped engine is document-shaped (ADR-017), so messages become thread
-transcripts split on day boundaries (``thread_transcripts``). The
-episode-shaped rendering the bake-off's Graphiti seat ate went out with that
-adapter (stage-2 loser removal); git history has it if an episode-shaped
-engine ever re-enters the seam.
+The shipped engine is document-shaped, so messages become thread
+transcripts split on day boundaries (``thread_transcripts``).
 
 Upstream of it is ``merge_batches``, the upsert seam: source
 files overlap (a re-export of a grown ``chat.db`` is a superset of the older
@@ -23,7 +20,7 @@ owner's display label rides in on
 ``varagity.graph.sources.base.SourceMessage.sender_name``, which the
 parser already resolved from ``GRAPH_OWNER_ALIASES``. Re-deriving it at
 render time would let a settings change silently rewrite documents that the
-engines have already indexed under the same key.
+engine has already indexed under the same key.
 """
 
 import logging
@@ -37,9 +34,9 @@ from varagity.graph.sources.base import MessageBatch, SourceMessage
 
 logger = logging.getLogger(__name__)
 
-# Transcript size target. Both document-shaped engines chunk what they are
-# given before extraction, so this is about keeping *one* document inside the
-# extraction call's budget rather than about the engines' own chunk size:
+# Transcript size target. LightRAG chunks what it is given before
+# extraction, so this is about keeping *one* document inside the extraction
+# call's budget rather than about the engine's own chunk size:
 # ~8,000 characters is ~2,000 tokens, which leaves an extraction prompt, its
 # gleaning pass, and the completion comfortable room inside a 16,384-token
 # LLM_CONTEXT_TOKENS window (llama.cpp hard-500s at the window rather than
@@ -53,7 +50,7 @@ _MAX_PAYLOAD_DEPTH = 12
 
 
 class TranscriptDoc(BaseModel):
-    """One rendered thread transcript, as the document-shaped engines see it.
+    """One rendered thread transcript, as the engine sees it.
 
     Attributes:
         doc_key: Stable document identity, ``{thread_id}::{day-span}`` (one
@@ -62,8 +59,6 @@ class TranscriptDoc(BaseModel):
             thread-days rendered from an overlapping upload or a re-export
             of a grown database must land on the same key, and a file's
             ``doc_id`` changes with every byte added to it.
-        thread_id: The conversation this document came from.
-        thread_name: Human-facing thread label (the header's subject).
         text: The rendered transcript — a ``Thread:`` header line followed by
             one ``[YYYY-MM-DD HH:MM] Sender: text`` line per message, with
             folded reactions indented beneath the message they land on.
@@ -82,20 +77,15 @@ class TranscriptDoc(BaseModel):
 def merge_batches(batches: Sequence[MessageBatch]) -> list[SourceMessage]:
     """Guid-merge parsed source files into one ordered message stream.
 
-    The upsert seam (plan amendment, owner-approved 2026-07-25): overlapping
-    ``chat.db`` uploads and re-exports of a growing database share message
-    guids, so the union — not the concatenation — is what any engine should
-    index. First occurrence wins: batches are processed in the order given,
-    and a later batch's copy of an already-seen guid is dropped rather than
-    overwriting (a re-export's rows are the same rows; preferring the first
-    keeps a build reproducible regardless of upload order).
-
-    Args:
-        batches: Parsed source files, in caller order.
-
-    Returns:
-        Every distinct message, sorted by ``(timestamp, guid)`` — the same
-        stable order the parser emits, so equal input renders equally.
+    The upsert seam: overlapping ``chat.db`` uploads and re-exports of a
+    growing database share message guids, so the union — not the
+    concatenation — is what any engine should index. First occurrence wins:
+    batches are processed in the order given, and a later batch's copy of an
+    already-seen guid is dropped rather than overwriting (a re-export's rows
+    are the same rows; preferring the first keeps a build reproducible
+    regardless of upload order). The result is sorted by
+    ``(timestamp, guid)`` — the same stable order the parser emits, so equal
+    input renders equally.
     """
     merged: dict[str, SourceMessage] = {}
     duplicates = 0
@@ -125,19 +115,14 @@ def thread_transcripts(
     Days are the atom: consecutive days of one thread are packed into a
     document until the next day would push it past ``max_chars``, and a day
     is never split in two. That keeps ``TranscriptDoc.doc_key`` meaningful
-    and stable, and costs nothing in practice because both document-shaped
-    engines chunk documents themselves before extraction. A single day whose
-    messages exceed the cap therefore becomes one oversized document, logged
-    rather than silently truncated.
+    and stable, and costs nothing in practice because LightRAG chunks
+    documents itself before extraction. A single day whose messages exceed
+    the cap therefore becomes one oversized document, logged rather than
+    silently truncated.
 
     Args:
-        messages: Merged messages (any order; they are re-sorted here).
         max_chars: Size target per document, in characters, counted over the
             message lines (the header adds a short constant on top).
-
-    Returns:
-        One document per thread-day-span, threads in first-appearance order
-        and documents in chronological order within a thread.
 
     Raises:
         ValueError: If ``max_chars`` is not positive.
@@ -170,14 +155,7 @@ def thread_transcripts(
 
 
 def doc_guid_index(docs: Sequence[TranscriptDoc]) -> dict[str, list[str]]:
-    """Index transcript documents by key, for mapping citations back to messages.
-
-    Args:
-        docs: Rendered transcripts.
-
-    Returns:
-        ``doc_key`` → its message guids, in transcript order.
-    """
+    """Index transcript documents by key, for mapping citations back to messages."""
     return {doc.doc_key: list(doc.message_guids) for doc in docs}
 
 
@@ -193,17 +171,11 @@ def guids_in_payload(payload: Any, index: Mapping[str, Sequence[str]]) -> list[s
     a ``/path/to/key.txt``, and a ``key<SEP>key`` join all resolve.
 
     An engine that cites nothing simply yields ``[]`` — which is reported as
-    "no provenance", never as a zero score (criterion §8.2#4).
+    "no provenance", never as a zero score.
 
     Args:
-        payload: Anything the engine returned (mapping, sequence, model, or
-            string).
         index: ``doc_key`` → message guids, from ``doc_guid_index`` plus
             whatever aliases the adapter indexed its documents under.
-
-    Returns:
-        The cited messages' guids, deduplicated, in the order the keys were
-        encountered.
     """
     keys = list(index)
     matched: list[str] = []
@@ -226,13 +198,8 @@ def guids_in_payload(payload: Any, index: Mapping[str, Sequence[str]]) -> list[s
 def _by_thread(messages: Sequence[SourceMessage]) -> dict[str, list[SourceMessage]]:
     """Group messages by thread, chronologically within each thread.
 
-    Args:
-        messages: Merged messages (any order).
-
-    Returns:
-        ``thread_id`` → its messages, threads in first-appearance order of the
-        sorted stream (so the grouping is deterministic, not dict-insertion
-        luck).
+    Threads come in first-appearance order of the sorted stream, so the
+    grouping is deterministic, not dict-insertion luck.
     """
     grouped: dict[str, list[SourceMessage]] = {}
     for message in sorted(messages, key=lambda message: (message.timestamp, message.guid)):
@@ -241,14 +208,7 @@ def _by_thread(messages: Sequence[SourceMessage]) -> dict[str, list[SourceMessag
 
 
 def _by_day(messages: Sequence[SourceMessage]) -> dict[date, list[SourceMessage]]:
-    """Group one thread's chronological messages by calendar day (UTC).
-
-    Args:
-        messages: One thread's messages, already sorted oldest first.
-
-    Returns:
-        ``date`` → that day's messages, days in chronological order.
-    """
+    """Group one thread's chronological messages by calendar day (UTC)."""
     grouped: dict[date, list[SourceMessage]] = {}
     for message in messages:
         grouped.setdefault(message.timestamp.date(), []).append(message)
@@ -261,12 +221,6 @@ def _render_lines(messages: Sequence[SourceMessage]) -> str:
     Reactions are sorted by ``(kind, sender)`` rather than left in parse
     order, so the rendered text is a pure function of the message's content —
     the property that keeps an unchanged conversation upsert-identical.
-
-    Args:
-        messages: Messages to render, in order.
-
-    Returns:
-        The rendered block, newline-joined and without a trailing newline.
     """
     lines: list[str] = []
     for message in messages:
@@ -286,13 +240,6 @@ def _transcript_doc(thread_id: str, messages: Sequence[SourceMessage]) -> Transc
     in the thread: a document's text must depend only on its own messages, or
     a later message elsewhere in the thread would rewrite an already-indexed
     document under an unchanged key.
-
-    Args:
-        thread_id: The conversation the messages came from.
-        messages: The document's messages, chronological and non-empty.
-
-    Returns:
-        The rendered document.
     """
     thread_name = messages[0].thread_name or thread_id
     participants = ", ".join(sorted({message.sender_name for message in messages}))
@@ -309,15 +256,7 @@ def _transcript_doc(thread_id: str, messages: Sequence[SourceMessage]) -> Transc
 
 
 def _iter_strings(payload: Any, depth: int = 0) -> Iterator[str]:
-    """Walk any engine payload depth-first, yielding every string in it.
-
-    Args:
-        payload: Mapping, sequence, pydantic model, string, or scalar.
-        depth: Current recursion depth (the cap guards against cycles).
-
-    Yields:
-        Each string encountered, mapping keys included.
-    """
+    """Walk any engine payload depth-first, yielding every string in it, mapping keys included."""
     if depth > _MAX_PAYLOAD_DEPTH:
         return
     if isinstance(payload, str):
@@ -337,17 +276,11 @@ def _iter_strings(payload: Any, depth: int = 0) -> Iterator[str]:
 def _keys_in_text(text: str, keys: Sequence[str]) -> list[str]:
     """Find the document keys cited by one string from an engine payload.
 
-    Args:
-        text: A string from the payload.
-        keys: Every indexed document key.
-
-    Returns:
-        The keys this string cites. An exact match short-circuits; otherwise
-        keys are matched as substrings, dropping any key that is itself
-        contained in another matched key (one render never emits a key that
-        prefixes another, so such a pair means the index accumulated across
-        differently-packed builds — the longer, more specific key is the one
-        the engine actually indexed under).
+    An exact match short-circuits; otherwise keys are matched as substrings,
+    dropping any key that is itself contained in another matched key (one
+    render never emits a key that prefixes another, so such a pair means the
+    index accumulated across differently-packed builds — the longer, more
+    specific key is the one the engine actually indexed under).
     """
     if not text:
         return []

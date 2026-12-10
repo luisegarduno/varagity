@@ -61,25 +61,16 @@ interface Highlight {
 }
 
 /**
- * `/graph` — the whole extracted graph, drawn offline (spec_graphrag §4.4).
+ * `/graph` — the whole extracted graph, drawn offline.
  *
  * Client-only by construction: sigma renders in WebGL, so the module is
- * behind `next/dynamic`'s `ssr: false` (see `GraphViewLoader`) — the repo's
- * first, because the `/map` ref-callback trick can defer *work* but not a
- * library's module evaluation.
+ * behind `next/dynamic`'s `ssr: false` (see `GraphViewLoader`). What the
+ * colours and the seeded layout mean is `lib/graph-view.ts`'s business;
+ * ForceAtlas2 runs synchronously from that seed, before the first paint.
  *
- * Three deliberate choices worth knowing:
- *
- * * **Colour is entity type, not community.** LightRAG builds no community
- *   layer (ADR-017), so the legend groups what the extraction actually
- *   labelled; the copy says so rather than implying clusters.
- * * **The layout is settled before the first paint.** ForceAtlas2 runs
- *   synchronously from a deterministic seed (`lib/graph-view.ts`), so the
- *   same graph draws the same picture on every reload, and there is no
- *   animation to suppress under reduced motion.
- * * **Highlighting never re-renders React.** Hover/selection live in a ref
- *   that sigma's reducers read, and a `refresh()` repaints — a settings
- *   change would rebuild the entire Sigma instance on every mouse move.
+ * **Highlighting never re-renders React.** Hover/selection live in a ref
+ * that sigma's reducers read, and a `refresh()` repaints — a settings
+ * change would rebuild the entire Sigma instance on every mouse move.
  */
 export function GraphView() {
   const { resolvedTheme } = useTheme();
