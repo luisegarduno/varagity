@@ -151,4 +151,34 @@ describe("groupFields", () => {
     expect(groups[0][1].map((f) => f.name)).toContain("RETRIEVAL_METHOD");
     expect(groups[1][1].map((f) => f.name)).toEqual(["LLM_TEMPERATURE"]);
   });
+
+  it("renders the graph group last, after ingestion", () => {
+    const base = catalog();
+    const graphFields = [
+      {
+        name: "GRAPH_ENABLED",
+        value: true,
+        group: "graph",
+        overridden: false,
+        reingest_affecting: false,
+        choices: null,
+      },
+      {
+        name: "GRAPH_QUERY_MODE",
+        value: "mix",
+        group: "graph",
+        overridden: false,
+        reingest_affecting: false,
+        choices: ["global", "hybrid", "local", "mix", "naive"],
+      },
+    ];
+    const groups = groupFields(initForm(catalog({ settings: [...base.settings, ...graphFields] })));
+    expect(groups.map(([name]) => name)).toEqual([
+      "retrieval",
+      "generation",
+      "ingestion",
+      "graph",
+    ]);
+    expect(groups[3][1].map((f) => f.name)).toEqual(["GRAPH_ENABLED", "GRAPH_QUERY_MODE"]);
+  });
 });

@@ -96,7 +96,7 @@ export function willFlagStale(state: SettingsFormState): boolean {
 
 /** Group fields for rendering, in the drawer's order. */
 export function groupFields(state: SettingsFormState): [string, FormField[]][] {
-  const order = ["retrieval", "generation", "ingestion"];
+  const order = ["retrieval", "generation", "ingestion", "graph"];
   return order
     .map((group): [string, FormField[]] => [
       group,
