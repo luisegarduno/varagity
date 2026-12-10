@@ -52,11 +52,10 @@ export function HighlightedText({
 }
 
 /**
- * One evidence row (spec_v2 §4.6): rank + final score, the trace badges,
- * source provenance (file, page, the file's modified date, format, OCR
- * fallback), the contextual blurb, the expandable full chunk text with
- * query-term highlights, and a second disclosure with the chunk's raw
- * metadata record.
+ * One evidence row: rank + final score, the trace badges, source provenance
+ * (file, page, the file's modified date, format, OCR fallback), the
+ * contextual blurb, the expandable full chunk text with query-term
+ * highlights, and a second disclosure with the chunk's raw metadata record.
  * `className`/`style` pass through for the panel's arrival stagger.
  */
 export function ChunkCard({

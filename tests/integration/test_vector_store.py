@@ -181,7 +181,7 @@ class TestIdempotency:
 
 class TestIdentity:
     def test_unique_doc_original_index_enforced(self, store: ContextualVectorDB) -> None:
-        """Plan decision #9: the fusion identity is unique; collisions are ingest bugs."""
+        """The fusion identity is unique; collisions are ingest bugs."""
         _seed_document(store, "doceee000000000e", [_unit_vector(0)])
         colliding = _record("doceee000000000e", chunk_index=9, original_index=0, content="dup")
         with pytest.raises(psycopg.errors.UniqueViolation):
@@ -227,7 +227,7 @@ class TestDeletion:
 
 
 class TestFetchByIdentity:
-    """Hydration for the bm25/hybrid retrievers (spec §11.4)."""
+    """Hydration for the bm25/hybrid retrievers."""
 
     def test_returns_full_rows_keyed_by_identity(self, store: ContextualVectorDB) -> None:
         _seed_document(store, "dochyd000000000h", [_unit_vector(0), _unit_vector(1)])
@@ -252,7 +252,7 @@ class TestFetchByIdentity:
 
 
 class TestDocumentChunks:
-    """Reading-order chunk listing (the chunker sweep's fact scan, spec_v2 §7.4)."""
+    """Reading-order chunk listing (the chunker sweep's fact scan)."""
 
     def test_returns_chunks_in_reading_order(self, store: ContextualVectorDB) -> None:
         _seed_document(
@@ -269,7 +269,7 @@ class TestDocumentChunks:
 
 
 class TestCorpusCounts:
-    """The store-derived corpus gauges' queries (spec_v3 §6.1a).
+    """The store-derived corpus gauges' queries.
 
     These back the Ingestion dashboard's size panels, so they are asserted
     against real SQL — the ``chunking_strategy`` grouping in particular
@@ -371,8 +371,6 @@ class TestAtomicity:
         assert store.document_n_chunks("docggg000000000g") is None
         assert store.next_original_index() == 0  # no chunks landed either
 
-
-# ── analyze: how a freshly written table is searched ─────────────────────
 
 HNSW_INDEX = "chunks_embedding_hnsw"
 

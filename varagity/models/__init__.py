@@ -1,7 +1,9 @@
-"""Self-hosted model clients (spec §12).
+"""Self-hosted model clients.
 
-Both backing servers speak the OpenAI ``/v1`` surface, so the ``openai`` SDK
-pointed at local base URLs is the single client library. Obtain clients via
+llama.cpp and infinity both speak the OpenAI ``/v1`` surface, so the
+``openai`` SDK pointed at local base URLs is the client for chat and
+embeddings; infinity's ``/rerank`` and llama.cpp's ``/tokenize`` aren't SDK
+methods and go through ``httpx``. Obtain clients via
 ``varagity.models.registry.get_model``.
 """
 

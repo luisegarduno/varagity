@@ -1,18 +1,18 @@
-"""The ``condense_context`` chat engine (spec_v3 §4.5, §4.6).
+"""The ``condense_context`` chat engine.
 
 Rewrites a follow-up question into a standalone search query against the
 conversation history — one non-streaming LLM call before retrieval — while
 the answer prompt still gets the user's original words (the
 ``varagity.chat.base.PreparedQuery`` two-string split).
 
-Failure is a fallback, not an error (§4.6): a transient LLM failure (after
-the client's own ``tenacity`` retries), an empty result, or an absurdly
-long one all degrade to searching with the raw query at ``WARNING`` — a
-degraded search query still answers a lot of questions; a 500 answers
-none. ``CONDENSE_ENABLED=false`` is the kill switch, checked inside
-``CondenseContextEngine.prepare`` exactly as ``RERANK_ENABLED`` is
-checked inside the ``reranked`` retriever — deliberately orthogonal to
-engine selection.
+Failure is a fallback, not an error: a transient LLM failure (after the
+client's own retries), an empty result, or an absurdly long one all degrade
+to searching with the raw query at ``WARNING`` — a degraded search query
+still answers a lot of questions; a 500 answers none.
+``CONDENSE_ENABLED=false`` is the kill switch, checked inside
+``CondenseContextEngine.prepare`` exactly as ``RERANK_ENABLED`` is checked
+inside the ``reranked`` retriever — deliberately orthogonal to engine
+selection.
 """
 
 import logging
@@ -34,11 +34,7 @@ logger = logging.getLogger(__name__)
 class CondenseContextEngine:
     """Condense + Context: search with a history-resolved standalone query.
 
-    The LlamaIndex "Condense Plus Context" pattern adapted to the registry
-    convention: the condensed rewrite drives retrieval (both the query
-    embedding and BM25) while generation always receives the original
-    question — the user's own words and emphasis are never rewritten for
-    the answer prompt.
+    LlamaIndex's "Condense Plus Context" pattern, adapted to the registry.
     """
 
     def prepare(
@@ -58,16 +54,8 @@ class CondenseContextEngine:
         turns kept), whatever the caller loaded.
 
         Args:
-            query: The user's question, verbatim.
-            history: Prior turns, oldest first (empty on a first turn).
-            llm: Chat client; resolved via the model registry
+            llm: Resolved via the model registry
                 (``settings.CONDENSE_MODEL_TYPE``) when ``None``.
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The condensed split, or the identity split whenever no LLM
-            call was made (kill switch, first turn) or the call's outcome
-            was unusable (the §4.6 fallback).
         """
         settings = get_settings()
         identity = PreparedQuery(
@@ -86,20 +74,20 @@ class CondenseContextEngine:
         # CONDENSE_MODEL_TYPE is validated to the LLM aliases, so the
         # registry always resolves an LLMClient here; the cast (rather than
         # an isinstance gate) keeps duck-typed test doubles usable at this
-        # seam, matching the flows' injectable-fake convention.
+        # seam.
         client = (
             llm if llm is not None else cast("LLMClient", get_model(settings.CONDENSE_MODEL_TYPE))
         )
         started = time.perf_counter()
         try:
             # verbose=0: the sub-call renders nothing; v_condensed below is
-            # this stage's console output (the reranked-retriever pattern).
+            # this stage's console output.
             raw = client.generate(
                 [{"role": "user", "content": prompt}],
                 max_tokens=settings.CONDENSE_MAX_TOKENS,
                 verbose=0,
             )
-        except Exception:  # any failure falls back — the turn must not die here (§4.6)
+        except Exception:  # any failure falls back — the turn must not die here
             logger.warning("condense LLM call failed — searching with the raw query", exc_info=True)
             return identity
         latency_s = time.perf_counter() - started
@@ -107,7 +95,7 @@ class CondenseContextEngine:
         # Mandatory: generate() returns reasoning tags verbatim, and an
         # unstripped <think> block would go straight into the embedding
         # model — the single easiest way to silently destroy retrieval
-        # quality in this feature (spec_v3 §4.5).
+        # quality in this feature.
         condensed = clean_response(raw)
         # A completion-primed model may echo the prompt's trailing label
         # into its answer (the chat-engine eval caught it live); an echoed
@@ -135,19 +123,12 @@ class CondenseContextEngine:
 
     @staticmethod
     def _bounded(history: Sequence[Turn], limit: int) -> Sequence[Turn]:
-        """Keep the newest ``limit`` turns (order preserved).
+        """Keep the newest ``limit`` turns, oldest first; ``0`` keeps none.
 
         API callers already bound their history load in SQL with the same
         setting; this bound covers history-accumulating callers like the
-        CLI, whose in-memory list grows for the whole session.
-
-        Args:
-            history: Prior turns, oldest first.
-            limit: Maximum turns to keep; ``0`` keeps none (a negative
-                slice bound would wrap, so it is handled explicitly).
-
-        Returns:
-            The newest ``limit`` turns, oldest first.
+        CLI, whose in-memory list grows for the whole session. A
+        non-positive ``limit`` is handled before slicing, which would wrap.
         """
         if limit <= 0:
             return ()

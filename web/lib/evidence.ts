@@ -8,15 +8,15 @@
  * component downstream has a single contract, and a just-streamed turn
  * renders exactly like the same turn reloaded from history.
  *
- * A **graph** turn (spec_graphrag §4.3) rides the same two shapes: the
- * live event's `graph` payload, or the persisted `graph_evidence` column
- * plus the `kind: "graph_transcript"` source rows. Its cited transcript
- * days normalize into the same {@link EvidenceChunk} list the chunk
- * corpus fills, keyed by `doc_key` and sourced by the day label — so
- * citation matching, the panel's scroll-to-card, and the evidence
- * snapshot all work through machinery that already existed. A graph turn
- * that *degraded* to a chunk answer normalizes as exactly that: `corpus`
- * `"graph"`, `graph` null, ordinary chunks.
+ * A **graph** turn rides the same two shapes: the live event's `graph`
+ * payload, or the persisted `graph_evidence` column plus the
+ * `kind: "graph_transcript"` source rows. Its cited transcript days
+ * normalize into the same {@link EvidenceChunk} list the chunk corpus fills,
+ * keyed by `doc_key` and sourced by the day label — so citation matching,
+ * the panel's scroll-to-card, and the evidence snapshot all work through
+ * machinery that already existed. A graph turn that *degraded* to a chunk
+ * answer normalizes as exactly that: `corpus` `"graph"`, `graph` null,
+ * ordinary chunks.
  */
 import type {
   ChatMessage,
@@ -101,8 +101,8 @@ export interface GraphEvidenceRelation {
 
 /**
  * One cited transcript day. Day-grain, not message-grain: that is what
- * the engine can honestly attribute (ADR-017's priced regret), and the
- * panel says so rather than inventing per-message rows.
+ * the engine can honestly attribute, and the panel says so rather than
+ * inventing per-message rows.
  */
 export interface GraphEvidenceTranscript {
   /** The transcript document key — the join back to the graph corpus. */
@@ -138,9 +138,9 @@ export interface Evidence {
   /** The question that produced the answer (drives term highlighting). */
   query: string | null;
   /**
-   * The standalone search query the chat engine rewrote the turn into
-   * (spec_v3 §4.7) — the "Searched for: …" line. `null` whenever the
-   * search used the user's words verbatim.
+   * The standalone search query the chat engine rewrote the turn into — the
+   * "Searched for: …" line. `null` whenever the search used the user's words
+   * verbatim.
    */
   condensedQuery: string | null;
   /**
@@ -157,7 +157,7 @@ export interface Evidence {
    * The graph evidence, present only on a graph turn the engine actually
    * answered. `null` on a chunk turn *and* on a graph turn that degraded
    * — where `corpus` still says `"graph"` and the chunks say what really
-   * ran (ADR-017's degrade semantics, visible rather than papered over).
+   * ran (the degrade, visible rather than papered over).
    */
   graph: GraphEvidence | null;
   /**

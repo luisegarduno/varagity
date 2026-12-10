@@ -84,11 +84,11 @@ function EscapeToStop({ onStop }: { onStop: () => void }) {
 }
 
 /**
- * One conversation: transcript, streaming turn, composer — and the
- * evidence panel (spec_v2 §4.6), which follows the newest answer unless
- * the user focuses another one via its citations or sources affordance.
- * ≥lg the panel is a collapsible right rail (collapse persists via the
- * display prefs); below lg it opens as a bottom sheet.
+ * One conversation: transcript, streaming turn, composer — and the evidence
+ * panel, which follows the newest answer unless the user focuses another one
+ * via its citations or sources affordance. ≥lg the panel is a collapsible
+ * right rail (collapse persists via the display prefs); below lg it opens as
+ * a bottom sheet.
  */
 export function Conversation({ conversationId }: { conversationId: string }) {
   const { messages, turn, isStreaming, loadError, send, stop } =
@@ -99,9 +99,9 @@ export function Conversation({ conversationId }: { conversationId: string }) {
     useState<EvidenceScrollTarget | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   // null = nothing picked here yet, so the conversation's own history
-  // decides (stage-2 decision #20). Keeping the pick nullable is what lets
-  // this stay a derivation: the transcript can arrive — or grow by a turn —
-  // after mount with no state to sync and no effect to write.
+  // decides. Keeping the pick nullable is what lets this stay a derivation:
+  // the transcript can arrive — or grow by a turn — after mount with no
+  // state to sync and no effect to write.
   const [chosenCorpus, setChosenCorpus] = useState<TargetCorpus | null>(null);
 
   const railOpen = useSyncExternalStore(
@@ -131,7 +131,7 @@ export function Conversation({ conversationId }: { conversationId: string }) {
     settingValue(catalog, "RERANK_ENABLED") === true;
   // Optimistic while the catalog is in flight: the selector shouldn't
   // flicker disabled on every page load, and a graph turn sent against a
-  // disabled subsystem degrades honestly rather than failing (ADR-017).
+  // disabled subsystem degrades honestly rather than failing.
   const graphEnabled = settingValue(catalog, "GRAPH_ENABLED") !== false;
   const corpus = resolveCorpus(chosenCorpus, messages);
 

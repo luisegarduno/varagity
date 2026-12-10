@@ -86,7 +86,7 @@ class FakeBM25:
 
 class TestRegistry:
     def test_all_three_methods_registered(self) -> None:
-        """The full spec §10.1 vocabulary resolves."""
+        """The three base methods resolve."""
         assert {"semantic", "bm25", "hybrid"} <= set(RETRIEVER_REGISTRY)
         assert isinstance(get_retriever("semantic"), SemanticRetriever)
         assert isinstance(get_retriever("bm25"), BM25Retriever)
@@ -162,7 +162,7 @@ class TestSemanticRetriever:
 
 
 class TestFusionMath:
-    """Weighted reciprocal-rank fusion on synthetic ranked lists (spec §11.4)."""
+    """Weighted reciprocal-rank fusion on synthetic ranked lists."""
 
     A, B, C = ("docA", 0), ("docB", 1), ("docC", 2)
 
@@ -276,7 +276,7 @@ class TestHydrate:
             chunks = hydrate([(known, 0.5), (ghost, 0.4)], store)  # type: ignore[arg-type]
         assert [(c.doc_id, c.original_index) for c in chunks] == [known]
         assert chunks[0].score == 0.5  # caller's score attached
-        assert chunks[0].trace is None  # no traces given — the pre-v2 shape
+        assert chunks[0].trace is None  # no traces given
         assert any("missing from pgvector" in r.message for r in caplog.records)
 
     def test_attaches_traces_by_identity(self) -> None:
@@ -355,7 +355,7 @@ class TestHybridRetriever:
 
         result = retriever.retrieve("what powers Aurora?", k=2, verbose=0)
 
-        # Both arms over-retrieve k * OVERSAMPLE (spec §11.4).
+        # Both arms over-retrieve k * OVERSAMPLE.
         assert store.searches == [([0.5, -0.5, 0.25], 2 * OVERSAMPLE)]
         assert bm25.searches == [("what powers Aurora?", 2 * OVERSAMPLE)]
         assert embeddings.queries == ["what powers Aurora?"]
@@ -381,7 +381,7 @@ class TestHybridRetriever:
         assert result[0].score == pytest.approx(0.2)  # bm25 weight * 1/1
 
     def test_traces_carry_per_arm_ranks_through_hydration(self, pinned_weights: None) -> None:
-        """The spec_v2 §9.2 seam: fuse no longer discards the per-arm ranks."""
+        """Fusion keeps each arm's rank, through hydration, on the trace."""
         semantic_chunks = [_chunk(0, 0.99), _chunk(1, 0.55)]
         bm25 = FakeBM25([_hit(1, 9.0), _hit(2, 4.0)])
         # Hydration pool holds all three; the semantic *arm* returns only 0–1.

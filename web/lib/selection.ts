@@ -1,5 +1,5 @@
 /**
- * Multi-select bookkeeping for the corpus table (spec_v2 §4.2).
+ * Multi-select bookkeeping for the corpus table.
  *
  * The interesting part isn't the ticking — it's what happens when the table
  * changes *under* a live selection. A delete, an ingest, or another tab's

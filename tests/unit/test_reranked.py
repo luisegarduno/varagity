@@ -1,4 +1,4 @@
-"""Unit tests for the reranked retriever (spec_v2 §5.2) and apply_rerank.
+"""Unit tests for the reranked retriever and apply_rerank.
 
 The rerank length caps, each document's and the question's, are tested over
 ``word_tokenizer`` (``conftest.py``): one token per whitespace-separated
@@ -477,7 +477,7 @@ class TestRerankedRetriever:
         with caplog.at_level(logging.INFO):
             result = retriever.retrieve("q", k=3, verbose=0)
 
-        assert client.calls == []  # the cross-encoder was never called
+        assert client.calls == []
         assert [chunk.original_index for chunk in result] == [0, 1, 2]  # base order
         assert len(result) == 3  # the RERANK_TOP_N cut still applies
         assert all(chunk.trace is not None and chunk.trace.rerank_score is None for chunk in result)

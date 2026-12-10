@@ -1,4 +1,4 @@
-"""HyDE — Hypothetical Document Embeddings over a base retriever (ADR-016).
+"""HyDE — Hypothetical Document Embeddings over a base retriever.
 
 The Gao et al. (2022) pattern adapted to the registry convention: one
 non-streaming LLM call writes a *hypothetical answer passage* for the
@@ -20,16 +20,16 @@ reranker judges candidates against the user's *real* query, never the
 hypothetical (``hyde`` therefore refuses ``reranked`` as its own base —
 config-validated).
 
-Failure is a fallback, not an error (the condense-stage posture): a
-transient LLM failure (after the client's own ``tenacity`` retries), an
-empty cleaned passage, or an absurdly long one all degrade to the base
-method's raw-query retrieval at ``WARNING``. ``HYDE_ENABLED=false`` is the
-kill switch, checked inside the retriever exactly as ``RERANK_ENABLED`` is
-— deliberately orthogonal to method selection. The generated passage
-**must** pass through ``varagity.models.llm.clean_response``: llama.cpp
-emits ``<think>`` blocks and the non-streaming
-``varagity.models.llm.LLMClient.generate`` does not strip them — an
-unstripped one embedded as the search probe silently destroys retrieval.
+Failure is a fallback, not an error, as in the condense stage: a transient
+LLM failure (after the client's own retries), an empty cleaned passage, or
+an absurdly long one all degrade to the base method's raw-query retrieval
+at ``WARNING``. ``HYDE_ENABLED=false`` is the kill switch, checked inside
+the retriever exactly as ``RERANK_ENABLED`` is — deliberately orthogonal to
+method selection. The generated passage **must** pass through
+``varagity.models.llm.clean_response``: llama.cpp emits ``<think>`` blocks
+and the non-streaming ``varagity.models.llm.LLMClient.generate`` does not
+strip them — an unstripped one embedded as the search probe silently
+destroys retrieval.
 """
 
 import logging
@@ -58,22 +58,16 @@ QUESTION: {query}
 PASSAGE:"""
 
 # The completion-priming label the prompt ends with. Exposed so the
-# retriever can strip a model's echo of it from the passage (the
-# CONDENSE_QUERY_LABEL lesson — an echoed label would ride into the
-# embedding model as noise); a test asserts the template still ends with
-# it, so the two can't drift apart.
+# retriever can strip a model's echo of it from the passage (as with
+# CONDENSE_QUERY_LABEL, an echoed label would ride into the embedding model
+# as noise); a test asserts the template still ends with it, so the two
+# can't drift apart.
 HYDE_PASSAGE_LABEL = "PASSAGE:"
 
 
 @register("hyde")
 class HydeRetriever:
-    """LLM hypothetical passage → passage-mode embedding → base retriever.
-
-    The registry instantiates it without arguments (no I/O at import time);
-    the base retriever and model clients then resolve from settings per
-    call, so a config change needs no restart. Tests and the eval harness
-    inject their own instead.
-    """
+    """LLM hypothetical passage → passage-mode embedding → base retriever."""
 
     def __init__(
         self,
@@ -82,34 +76,13 @@ class HydeRetriever:
         llm: LLMClient | None = None,
         embeddings: EmbeddingsClient | None = None,
     ) -> None:
-        """Create the retriever.
-
-        Args:
-            base: Retriever the hypothetical-passage vector is handed to;
-                resolved from ``settings.HYDE_BASE_METHOD`` per call when
-                omitted.
-            llm: Chat client generating the passage; resolved via the model
-                registry (``settings.HYDE_MODEL_TYPE``) per call when
-                omitted.
-            embeddings: Embeddings client for the passage-mode encoding;
-                resolved via the model registry (``get_model("embedding")``)
-                per call when omitted.
-        """
+        """Create the retriever; omitted dependencies resolve from settings per call."""
         self._base = base
         self._llm = llm
         self._embeddings = embeddings
 
     def _base_retriever(self) -> Retriever:
-        """Resolve the composed base retriever (injected or from settings).
-
-        Returns:
-            The base retriever instance.
-
-        Raises:
-            KeyError: If ``settings.HYDE_BASE_METHOD`` names an unregistered
-                method (config validation makes this unreachable for
-                env-sourced settings).
-        """
+        """Resolve the composed base retriever: the injected one, or ``HYDE_BASE_METHOD``'s."""
         if self._base is not None:
             return self._base
         return get_retriever(get_settings().HYDE_BASE_METHOD)
@@ -117,29 +90,17 @@ class HydeRetriever:
     def _hypothetical(self, query: str, verbose: int) -> str | None:
         """Generate the hypothetical answer passage, or ``None`` to fall back.
 
-        One non-streaming LLM call, post-processed exactly like the
-        condense stage: ``<think>`` stages stripped
-        (``varagity.models.llm.clean_response``), a prompt-label echo
-        removed, then the empty/overlong guards. Every unusable outcome —
-        including a transport failure after the client's own retries —
-        returns ``None`` at ``WARNING`` so the caller degrades to the
-        base method's raw-query retrieval instead of failing the turn.
-
-        Args:
-            query: The search query (the chat engine's ``search_query`` —
-                already condensed when that stage ran).
-            verbose: Validated console verbosity (0–2).
-
-        Returns:
-            The cleaned passage, or ``None`` when no usable passage was
-            generated.
+        Post-processed like the condense stage: ``<think>`` stages stripped,
+        then the label echo, then the empty and overlong guards. Every
+        unusable outcome, a transport failure included, returns ``None`` at
+        ``WARNING`` so the turn degrades to raw-query retrieval instead of
+        failing.
         """
         settings = get_settings()
         prompt = HYDE_PROMPT.format(query=query)
         # HYDE_MODEL_TYPE is validated to the LLM aliases, so the registry
         # always resolves an LLMClient here; the cast (rather than an
-        # isinstance gate) keeps duck-typed test doubles usable at this
-        # seam, matching the flows' injectable-fake convention.
+        # isinstance gate) keeps duck-typed test doubles usable at this seam.
         client = (
             self._llm
             if self._llm is not None
@@ -148,7 +109,7 @@ class HydeRetriever:
         started = time.perf_counter()
         try:
             # verbose=0: the sub-call renders nothing; v_hyde below is this
-            # stage's console output (the reranked-retriever pattern).
+            # stage's console output.
             raw = client.generate(
                 [{"role": "user", "content": prompt}],
                 max_tokens=settings.HYDE_MAX_TOKENS,
@@ -171,9 +132,8 @@ class HydeRetriever:
                 settings.HYDE_MAX_CHARS,
             )
             return None
-        # The generation sub-stage's share of the embed stage ("is it
-        # earning its latency?" — the rerank sub-stage pattern); the flow's
-        # `embed` observation includes it.
+        # The generation sub-stage's own latency, to show whether it earns
+        # it; the flow's `embed` observation includes it.
         metrics.observe_query_stage("hyde", "hyde", time.perf_counter() - started)
         v_hyde(query, passage, verbose)
         return passage
@@ -187,17 +147,7 @@ class HydeRetriever:
         generated (the fallback), the base method's own query encoding is
         returned instead — retrieval then behaves exactly like the base.
 
-        Args:
-            query: The user's query, unformatted.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The passage-mode embedding of the hypothetical passage, or the
-            base retriever's query encoding on the degraded paths.
-
         Raises:
-            ValueError: If ``verbose`` is invalid.
             openai.APIError: If embedding still fails after retries.
         """
         settings = get_settings()
@@ -232,20 +182,11 @@ class HydeRetriever:
         base's ranking *is* the ranking.
 
         Args:
-            query: The user's query; searched verbatim by every non-dense
-                consumer.
-            k: Number of chunks to return.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed ``encode_query`` output (the
-                flow's embed stage — already the hypothetical passage's
-                vector); generated and encoded here when omitted.
-
-        Returns:
-            The base retriever's top-k chunks, best first.
+            query_vector: The flow's embed stage output, already the
+                hypothetical passage's vector; generated and encoded here
+                when omitted.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             openai.APIError: If embedding still fails after retries.
         """
         verbose = check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)

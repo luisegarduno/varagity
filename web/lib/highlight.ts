@@ -1,7 +1,6 @@
 /**
- * Client-side query-term highlighting for expanded chunk text
- * (spec_v2 §4.6): a plain string highlight, consistent with the
- * deferred-document-preview decision — no ingest-time offsets involved.
+ * Client-side query-term highlighting for expanded chunk text: a plain
+ * string match, with no ingest-time offsets involved.
  */
 
 /** One run of chunk text, highlighted or not; runs concatenate to the input. */

@@ -1,12 +1,10 @@
-"""Context prompt & grounded answer generation (spec §10.2).
+"""Context prompt & grounded answer generation.
 
 Each retrieved chunk is formatted with its provenance
 (``[SOURCE]/[CONTEXT]/[CONTENT]``), joined into ``formatted_context``, and
-fed to the LLM under the grounding prompt: answer from the context only,
-admit ignorance otherwise, cite sources. ``answer_query`` threads the
-whole query pipeline through the spec §10.1 state dict.
-``generate_answer_stream`` is ``generate_answer``'s streaming twin
-(spec_v2 §4.3): same prompt, but deltas flow to a callback as they arrive.
+fed to the LLM under the grounding prompt. ``generate_answer_stream`` is
+``generate_answer``'s streaming twin: same prompt, but deltas flow to a
+callback as they arrive.
 """
 
 from collections.abc import Callable
@@ -23,12 +21,11 @@ from varagity.models.stream import Kind, ThinkStreamSplitter
 from varagity.retrieval.base import Retriever, get_retriever
 from varagity.stores.records import RetrievedChunk
 
-# Per-chunk provenance block (spec §10.2, column-aligned as specified).
-# [CONTEXT] renders empty for chunks ingested without a situating blurb
-# (CONTEXTUALIZE off) — the format is stable either way.
+# Per-chunk provenance block, column-aligned. [CONTEXT] renders empty for
+# chunks ingested without a situating blurb (CONTEXTUALIZE off) — the format
+# is stable either way.
 _CHUNK_BLOCK = "[SOURCE]:  {source}\n[CONTEXT]: {context}\n[CONTENT]: {content}"
 
-# The grounding prompt (spec §10.2, verbatim).
 ANSWER_PROMPT = """You are Varagity, a retrieval-augmented assistant.
 Answer the user's QUESTION using ONLY the CONTEXT below.
 If the answer is not contained in the context, say you don't know — do not fabricate.
@@ -43,24 +40,18 @@ ANSWER:"""
 
 
 class QueryState(TypedDict):
-    """State threaded through the query pipeline (spec §10.1).
+    """State threaded through the query pipeline.
 
     Attributes:
-        query: The user's question.
-        prepared: The chat engine's two-string split (spec_v3 §4.2):
-            ``search_query`` drove retrieval while ``original_query``
-            (always ``query``) drove the answer prompt. The plain path
+        prepared: The chat engine's two-string split. The plain path
             (``answer_query``) never condenses and fills the identity
             split; the Prefect flows run the engine as its own tracked
             stage.
-        query_vector: The query embedding. ``None`` on the plain path
-            (``answer_query``), where the retrieval seam encapsulates
-            query encoding (bm25 has no vector at all); the Prefect
-            ``query_flow`` runs embedding as its own tracked stage and
-            fills it.
-        retrieved: The retrieved chunks with scores, best first.
-        formatted_context: The provenance-formatted context fed to the LLM.
-        answer: The generated, ``<think>``-stripped answer.
+        query_vector: ``None`` on the plain path (``answer_query``), where
+            the retrieval seam encapsulates query encoding (bm25 has no
+            vector at all); the Prefect ``query_flow`` runs embedding as its
+            own tracked stage and fills it.
+        answer: The generated answer, ``<think>`` stages stripped.
     """
 
     query: str
@@ -72,7 +63,7 @@ class QueryState(TypedDict):
 
 
 def format_source_block(*, source: str, context: str, content: str) -> str:
-    """Render one ``[SOURCE]/[CONTEXT]/[CONTENT]`` provenance block (spec §10.2).
+    """Render one ``[SOURCE]/[CONTEXT]/[CONTENT]`` provenance block.
 
     The single owner of the block format, because ``[SOURCE]`` is a
     contract, not a decoration: ``ANSWER_PROMPT`` tells the model to cite
@@ -86,26 +77,12 @@ def format_source_block(*, source: str, context: str, content: str) -> str:
     Args:
         source: The provenance label the answer should cite (a file path for
             chunk RAG; ``"{thread} ({span})"`` for a graph transcript day).
-        context: The situating blurb, or ``""`` when there is none.
-        content: The passage itself.
-
-    Returns:
-        The formatted block.
     """
     return _CHUNK_BLOCK.format(source=source, context=context, content=content)
 
 
 def format_context(chunks: list[RetrievedChunk]) -> str:
-    """Format retrieved chunks into the context block (spec §10.2).
-
-    Args:
-        chunks: The retrieved chunks, best first.
-
-    Returns:
-        One ``[SOURCE]/[CONTEXT]/[CONTENT]`` block per chunk, blank-line
-        separated. ``[CONTEXT]`` is empty for chunks without a situating
-        blurb (ingested with ``CONTEXTUALIZE`` off).
-    """
+    """Format retrieved chunks into the context block, one provenance block per chunk."""
     return "\n\n".join(
         format_source_block(
             source=str(chunk.metadata.get("source", "")),
@@ -124,27 +101,13 @@ def generate_answer(
     formatted_context: str | None = None,
     verbose: int | None = None,
 ) -> str:
-    """Generate a grounded, cited answer from retrieved chunks.
-
-    The prompt (spec §10.2) instructs the model to answer **only** from the
-    provided context, to say it doesn't know when the context lacks the
-    answer, and to cite the ``[SOURCE]`` of facts it uses.
+    """Generate a grounded, cited answer from retrieved chunks, ``<think>`` stages stripped.
 
     Args:
-        query: The user's question.
-        chunks: The retrieved chunks to ground the answer in.
-        llm: Chat client; resolved via the model registry when omitted.
         formatted_context: Pre-computed ``format_context`` output, if the
             caller already built it; formatted from ``chunks`` when omitted.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The answer, post-processed with
-        ``varagity.models.llm.clean_response``.
 
     Raises:
-        ValueError: If ``verbose`` is invalid.
         openai.APIError: If generation still fails after retries.
     """
     verbose = check_verbose(get_settings().DEFAULT_VERBOSE if verbose is None else verbose)
@@ -157,14 +120,14 @@ def generate_answer(
 
 
 class StreamedAnswer(TypedDict):
-    """Outcome of one streamed generation (spec_v2 §4.3).
+    """Outcome of one streamed generation.
 
     Attributes:
         answer: The final answer — ``clean_response`` over the accumulated
             raw text, so it is exact even when the streamed classification
             was best-effort (the orphaned-``</think>`` shape).
         reasoning: The captured ``<think>`` stream (``""`` when the model
-            emitted none) — persisted per spec_v2 §9.1.
+            emitted none).
         aborted: ``True`` when ``should_abort`` stopped generation early
             (client disconnect); ``answer`` then holds the partial text.
         usage: Server-reported token counts (``prompt_tokens``,
@@ -196,20 +159,15 @@ def generate_answer_stream(
 ) -> StreamedAnswer:
     """Generate a grounded answer, streaming deltas to a callback.
 
-    The streaming twin of ``generate_answer``: the same spec §10.2
-    grounding prompt, but each text delta is classified by
+    The streaming twin of ``generate_answer``: the same grounding prompt,
+    but each text delta is classified by
     ``varagity.models.stream.ThinkStreamSplitter`` and handed to
     ``on_delta`` as it arrives — reasoning deltas for a collapsible
     "reasoning" surface, answer deltas for the visible answer.
 
     Args:
-        query: The user's question.
-        chunks: The retrieved chunks to ground the answer in.
         on_delta: Called with ``(kind, text)`` per classified fragment, in
             stream order (``kind`` is ``"reasoning"`` or ``"answer"``).
-        llm: Chat client; resolved via the model registry when omitted.
-        formatted_context: Pre-computed ``format_context`` output, if the
-            caller already built it; formatted from ``chunks`` when omitted.
         should_abort: Polled between deltas; returning ``True`` stops
             generation (the underlying HTTP stream closes, which frees the
             model server) and marks the result ``aborted``.
@@ -217,14 +175,8 @@ def generate_answer_stream(
             they arrive — once per chunk, so a caller rendering them is
             expected to throttle. Silent on servers that report no
             ``timings``.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The completed ``StreamedAnswer``.
 
     Raises:
-        ValueError: If ``verbose`` is invalid.
         openai.APIError: If establishing the stream fails after retries, or
             the stream breaks mid-generation.
     """
@@ -299,26 +251,14 @@ def answer_query(
     verbose: int | None = None,
     on_retrieved: Callable[[list[RetrievedChunk]], None] | None = None,
 ) -> QueryState:
-    """Run the full query pipeline: retrieve → format → generate (spec §10.1).
+    """Run the full query pipeline: retrieve → format → generate.
 
     Args:
-        query: The user's question.
-        retriever: Retrieval method; resolved from
-            ``settings.RETRIEVAL_METHOD`` when omitted.
-        llm: Chat client; resolved via the model registry when omitted.
-        k: Chunks to retrieve; defaults to ``settings.TOP_K``.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-        on_retrieved: Optional hook called with the retrieved chunks before
-            generation — the CLI shows its matches table here (spec §10.1
-            step 4: display matches, *then* generate) without this module
-            owning any rendering.
-
-    Returns:
-        The completed ``QueryState``.
+        on_retrieved: Called with the retrieved chunks before generation, so
+            the CLI shows its matches table *before* the answer without this
+            module owning any rendering.
 
     Raises:
-        ValueError: If ``verbose`` is invalid.
         KeyError: If ``settings.RETRIEVAL_METHOD`` names an unregistered
             retrieval method.
         openai.APIError: If embedding/generation still fails after retries.

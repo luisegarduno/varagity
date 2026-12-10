@@ -1,4 +1,4 @@
-"""The ``simple`` chat engine: today's stateless behavior, verbatim (spec_v3 §4.2)."""
+"""The ``simple`` chat engine: search with the user's words, ignoring history."""
 
 from collections.abc import Sequence
 
@@ -10,9 +10,10 @@ from varagity.models.llm import LLMClient
 class SimpleChatEngine:
     """Pass-through engine: search with the user's words, ignore history.
 
-    Registering today's behavior as an engine of its own is what proves the
-    registry isn't a special case built for one implementation — ``simple``
-    is a peer of every engine that follows it, not the absence of one.
+    Registering the stateless behavior as an engine of its own keeps the
+    registry from being a special case built for one implementation —
+    ``simple`` is a peer of every engine that follows it, not the absence of
+    one.
     """
 
     def prepare(
@@ -23,19 +24,7 @@ class SimpleChatEngine:
         llm: LLMClient | None,
         verbose: int,
     ) -> PreparedQuery:
-        """Return the identity split: the query passes through unchanged.
-
-        Never calls a model — a ``simple`` turn costs no LLM round-trip.
-
-        Args:
-            query: The user's question, verbatim.
-            history: Prior turns; deliberately ignored.
-            llm: Chat client; deliberately ignored.
-            verbose: Validated console verbosity; nothing to render.
-
-        Returns:
-            ``search_query == original_query``, ``condensed=False``.
-        """
+        """Return the identity split, with no model call: a ``simple`` turn costs no round trip."""
         return PreparedQuery(
             search_query=query,
             original_query=query,

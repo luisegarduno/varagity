@@ -27,11 +27,7 @@ class ClosingContextMixin(ABC):
         """Release the underlying client or connection (idempotent)."""
 
     def __enter__(self) -> Self:
-        """Enter a context that closes the store on exit.
-
-        Returns:
-            This store.
-        """
+        """Enter a context that closes the store on exit."""
         return self
 
     def __exit__(
@@ -40,11 +36,5 @@ class ClosingContextMixin(ABC):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        """Close the store on context exit.
-
-        Args:
-            exc_type: Exception type, if the block raised.
-            exc: Exception instance, if the block raised.
-            tb: Traceback, if the block raised.
-        """
+        """Close the store on context exit."""
         self.close()

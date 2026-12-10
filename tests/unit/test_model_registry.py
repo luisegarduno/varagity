@@ -1,4 +1,4 @@
-"""Unit tests for the model factory (spec §15.2 "models/registry" row)."""
+"""Unit tests for the model factory."""
 
 import pytest
 
@@ -20,14 +20,14 @@ def test_default_returns_llm_client() -> None:
 
 
 def test_rerank_returns_rerank_client() -> None:
-    """v2 registers the infinity cross-encoder as model_type="rerank" (spec_v2 §5.4)."""
+    """The infinity cross-encoder is model_type="rerank"."""
     client = get_model("rerank")
     assert isinstance(client, RerankClient)
 
 
 @pytest.mark.parametrize("alias", ["reasoning", "tool"])
 def test_reasoning_and_tool_alias_the_default_server(alias: str) -> None:
-    """v1 serves one LLM; the aliases resolve to the same client (spec §21 #9)."""
+    """One LLM is served; the aliases resolve to the same client."""
     client = get_model(alias)
     assert isinstance(client, LLMClient)
 
@@ -56,12 +56,12 @@ def test_unknown_type_raises_listing_available(bad_type: str) -> None:
 
 
 def test_registered_model_types() -> None:
-    """v1's four types plus v2's rerank (spec_v2 §5.4)."""
+    """The five model types."""
     assert MODEL_TYPES == ("default", "embedding", "rerank", "reasoning", "tool")
 
 
 def test_llm_model_types_are_the_chat_capable_subset() -> None:
-    """The CHAT_MODEL_TYPE vocabulary (spec_v2 §4.7's model-type knob)."""
+    """The CHAT_MODEL_TYPE vocabulary."""
     from varagity.models.registry import LLM_MODEL_TYPES
 
     assert LLM_MODEL_TYPES == ("default", "reasoning", "tool")

@@ -1,11 +1,10 @@
 """``ElasticsearchBM25`` — the sparse (contextual BM25) store.
 
-Ported near-verbatim from the Anthropic cookbook's ``ElasticsearchBM25``
-(spec §11.3): an index with the spec §8.3 mapping — ``content`` and
-``contextualized_content`` analyzed with the built-in ``english`` analyzer
-under BM25 similarity, identity fields stored but not indexed — plus bulk
-indexing and a ``multi_match`` search over both text fields. Because chunks
-are contextualized before they reach this store,
+Ported near-verbatim from the Anthropic cookbook's ``ElasticsearchBM25``: an
+index whose ``content`` and ``contextualized_content`` are analyzed with the
+built-in ``english`` analyzer under BM25 similarity, identity fields stored
+but not indexed — plus bulk indexing and a ``multi_match`` search over both
+text fields. Because chunks are contextualized before they reach this store,
 the BM25 index is *contextual* from its first document.
 
 Identity fields are mapped ``"index": false`` but keep doc values, so
@@ -14,7 +13,7 @@ still work — just via a slower doc-values scan, which is fine at dev scale.
 
 Every field of an indexed document is a copy of a ``chunks`` column, so the
 whole index can be rebuilt from the stored rows with no model call —
-``ElasticsearchBM25.rebuild``, which a backup restore runs (ADR-019).
+``ElasticsearchBM25.rebuild``, which a backup restore runs.
 """
 
 import logging
@@ -35,8 +34,6 @@ from varagity.stores.records import ChunkRecord
 
 logger = logging.getLogger(__name__)
 
-# Spec §8.3: analyzed text fields under the english analyzer + BM25
-# similarity; identity fields stored but not indexed.
 _INDEX_SETTINGS: dict[str, Any] = {
     "analysis": {"analyzer": {"default": {"type": "english"}}},
     "similarity": {"default": {"type": "BM25"}},
@@ -53,16 +50,7 @@ _INDEX_MAPPINGS: dict[str, Any] = {
 
 
 def _is_transient(exc: BaseException) -> bool:
-    """Classify an Elasticsearch failure as retryable or permanent.
-
-    Args:
-        exc: The exception raised by the client.
-
-    Returns:
-        ``True`` for connection/timeout trouble, 429, and 5xx responses;
-        ``False`` for everything else (4xx like mapping errors are permanent
-        and surface immediately).
-    """
+    """Whether an Elasticsearch failure is transient, in this client's exception types."""
     if isinstance(exc, (ESConnectionError, ConnectionTimeout)):
         return True
     return isinstance(exc, ApiError) and (exc.status_code == 429 or exc.status_code >= 500)
@@ -116,7 +104,7 @@ class IndexableChunk(Protocol):
 
 
 class BM25Hit(BaseModel):
-    """One BM25 search result (the spec §11.3 return fields).
+    """One BM25 search result.
 
     Carries the fusion identity plus the indexed texts — not the full
     metadata record, which lives in pgvector; retrievers hydrate complete
@@ -147,14 +135,7 @@ class ElasticsearchBM25(ClosingContextMixin):
     """
 
     def __init__(self, *, url: str | None = None, index_name: str | None = None) -> None:
-        """Create the client (no I/O until the first operation).
-
-        Args:
-            url: Elasticsearch base URL; defaults to
-                ``settings.ELASTICSEARCH_URL``.
-            index_name: BM25 index name; defaults to
-                ``settings.BM25_INDEX_NAME``.
-        """
+        """Create the client (no I/O until the first call); omitted arguments come from settings."""
         settings = get_settings()
         self.index_name = index_name or settings.BM25_INDEX_NAME
         self._client = Elasticsearch(
@@ -169,11 +150,7 @@ class ElasticsearchBM25(ClosingContextMixin):
 
     @_es_retry
     def create_index(self) -> bool:
-        """Create the BM25 index if it doesn't exist (idempotent).
-
-        Returns:
-            ``True`` if the index was created, ``False`` if it already
-            existed.
+        """Create the BM25 index if it doesn't exist; ``True`` if this call created it.
 
         Raises:
             elastic_transport.ConnectionError: If Elasticsearch is still
@@ -195,9 +172,6 @@ class ElasticsearchBM25(ClosingContextMixin):
         chunk overwrites instead of duplicating — the sparse-side counterpart
         of the vector store's ``ON CONFLICT (chunk_id) DO UPDATE``.
 
-        Args:
-            records: The chunk metadata records to index.
-
         Returns:
             The number of successfully indexed documents.
 
@@ -215,14 +189,7 @@ class ElasticsearchBM25(ClosingContextMixin):
         return success
 
     def _action(self, chunk: IndexableChunk) -> dict[str, Any]:
-        """Build one chunk's bulk ``index`` action.
-
-        Args:
-            chunk: The chunk to index.
-
-        Returns:
-            The action, addressed by ``chunk_id``.
-        """
+        """Build one chunk's bulk ``index`` action, addressed by ``chunk_id``."""
         return {
             "_index": self.index_name,
             "_id": chunk.chunk_id,
@@ -243,8 +210,8 @@ class ElasticsearchBM25(ClosingContextMixin):
     ) -> int:
         """Recreate the index from scratch and stream every chunk into it.
 
-        A backup restore's second half (ADR-019): the index is deleted and
-        created anew with the spec mapping — so nothing of the previous
+        A backup restore's second half: the index is deleted and created
+        anew with this module's mapping — so nothing of the previous
         corpus survives, and no auto-created default mapping can either —
         then the chunks stream in through ``helpers.streaming_bulk`` (bounded
         memory however large the corpus) and a final refresh makes them
@@ -253,7 +220,6 @@ class ElasticsearchBM25(ClosingContextMixin):
         index.
 
         Args:
-            chunks: Every chunk the index should hold.
             on_indexed: Called with the running count after each indexed
                 chunk (the restore's progress ticks).
 
@@ -302,14 +268,8 @@ class ElasticsearchBM25(ClosingContextMixin):
         """Delete all of a document's chunks (``--reingest`` consistency).
 
         Keeps re-ingestion consistent across both stores: the vector store
-        deletes via FK cascade, this store via ``delete_by_query``.
-
-        Args:
-            doc_id: The document's stable id (deleting an unknown id is a
-                no-op).
-
-        Returns:
-            The number of chunks deleted.
+        deletes via FK cascade, this store via ``delete_by_query``. An
+        unknown id is a no-op; returns the number of chunks deleted.
 
         Raises:
             elastic_transport.ConnectionError: If Elasticsearch is still
@@ -324,15 +284,9 @@ class ElasticsearchBM25(ClosingContextMixin):
         One ``terms`` ``delete_by_query`` rather than a query per document:
         the whole set costs a single round trip and a single forced index
         refresh, which is what makes the corpus table's multi-select delete
-        (spec_v2 §4.2) cheap. The retry lives here, so the single-document
-        wrapper inherits it exactly once.
-
-        Args:
-            doc_ids: The documents' stable ids (unknown ids are no-ops; an
-                empty sequence skips the round trip entirely).
-
-        Returns:
-            The number of chunks deleted across all of them.
+        cheap. The retry lives here, so the single-document wrapper inherits
+        it exactly once. Unknown ids are no-ops, and an empty sequence skips
+        the round trip; returns the number of chunks deleted.
 
         Raises:
             elastic_transport.ConnectionError: If Elasticsearch is still
@@ -349,20 +303,13 @@ class ElasticsearchBM25(ClosingContextMixin):
 
     @_es_retry
     def search(self, query: str, k: int, verbose: int | None = None) -> list[BM25Hit]:
-        """BM25 top-k search via ``multi_match`` over both text fields.
+        """BM25 top-k search via ``multi_match`` over both text fields, best first.
 
         Args:
             query: The user's query, unformatted (Elasticsearch's ``english``
                 analyzer does its own normalization).
-            k: Number of hits to return.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The top-k hits, best first.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             elastic_transport.ConnectionError: If Elasticsearch is still
                 unreachable after retries.
         """

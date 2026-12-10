@@ -1,11 +1,11 @@
-"""Unit tests for the chat-engine registry and both engines (spec_v3 §4.2, §4.5).
+"""Unit tests for the chat-engine registry and both engines.
 
-The registry mirrors ``varagity.retrieval`` (spec §5.1): self-registration
-on package import, ``KeyError``-with-listing on unknown names, and the
-``@register`` decorator returning the class unchanged. ``simple`` is
-today's stateless behavior verbatim — the identity split, zero LLM calls.
-``condense_context`` rewrites follow-ups against history, with every
-failure mode a fallback to the raw query (§4.6), never a failed turn.
+The registry mirrors ``varagity.retrieval``: self-registration on package
+import, ``KeyError``-with-listing on unknown names, and the ``@register``
+decorator returning the class unchanged. ``simple`` is the stateless
+behavior — the identity split, zero LLM calls. ``condense_context``
+rewrites follow-ups against history, with every failure mode a fallback to
+the raw query, never a failed turn.
 """
 
 import dataclasses
@@ -162,7 +162,7 @@ class TestCondenseContextEngine:
         return CondenseContextEngine().prepare(FOLLOW_UP, history=history, llm=llm, verbose=0)
 
     def test_condenses_the_follow_up_and_keeps_the_original(self) -> None:
-        """★ The two-string split: search rewritten, original untouched."""
+        """The two-string split: search rewritten, original untouched."""
         llm = ScriptedLLM(STANDALONE)
         prepared = self.prepare(llm)
         assert prepared.search_query == STANDALONE
@@ -189,7 +189,7 @@ class TestCondenseContextEngine:
         assert llm.calls[0]["max_tokens"] == 128
 
     def test_think_block_is_stripped_before_the_search(self) -> None:
-        """★ The retrieval-poisoning case (spec_v3 §4.5).
+        """The retrieval-poisoning case.
 
         generate() returns reasoning tags verbatim, and an unstripped
         <think> stage would be embedded as the search query — silently
@@ -288,7 +288,7 @@ class TestCondenseContextEngine:
     def test_llm_failure_falls_back_and_warns_but_never_raises(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """§4.6: a degraded search query still answers; a 500 answers nothing."""
+        """A degraded search query still answers; a 500 answers nothing."""
         llm = ScriptedLLM(RuntimeError("model server fell over"))
         with caplog.at_level(logging.WARNING, logger="varagity.chat.condense"):
             prepared = self.prepare(llm)

@@ -1,4 +1,4 @@
-r"""Cross-encoder re-ranking over a base retriever (spec_v2 §5 — the ≈67% tier).
+r"""Cross-encoder re-ranking over a base retriever (the ≈67% tier).
 
 Re-ranking *composes* an existing retrieval method rather than replacing
 fusion: over-fetch a wide candidate pool (``RERANK_CANDIDATES``) from the
@@ -50,34 +50,18 @@ _CONTEXT_LABEL = "\n\nContext: "
 
 
 def rerank_document(chunk: RetrievedChunk, *, include_context: bool = True, max_tokens: int) -> str:
-    r"""Build the text the cross-encoder judges for one candidate.
-
-    The Anthropic cookbook's format: the original chunk first, then its
-    situating blurb behind a ``Context:`` label
-    (``f"{content}\n\nContext: {context}"``), so the cross-encoder judges
-    the chunk *and* where it sits in its document.
+    """Build the text the cross-encoder judges for one candidate: content, then its blurb.
 
     The text is held to ``max_tokens`` of the reranker's own tokens
     (``varagity.models.rerank.truncate_rerank_tokens``), or to that
     many characters, an approximation, while its tokenizer can't be
     loaded. Content leads, so the blurb is trimmed first and the chunk is
     cut only when the chunk alone is over the cap. A blurb with no room
-    left is dropped whole, label included.
+    left is dropped whole, label included, and so is an empty or blank one.
 
     Args:
-        chunk: A candidate from the base retriever.
-        include_context: Append the blurb when the chunk has one. ``False``
-            scores the bare ``content`` (the eval's plain-rerank baseline).
-        max_tokens: Ceiling on the returned text, in the reranker's tokens
-            (``settings.RERANK_MAX_DOC_TOKENS`` on the query path). Must be
-            non-negative.
-
-    Returns:
-        The document text to cross-encode: ``content``, then as much of the
-        blurb as fits under ``max_tokens``. Only ``content`` (cut to the
-        cap when it is longer) when the chunk has no blurb (ingested with
-        ``CONTEXTUALIZE`` off, or an empty or blank blurb),
-        ``include_context`` is off, or none of the blurb fits.
+        include_context: ``False`` scores the bare ``content``, the eval's
+            plain-rerank baseline.
 
     Raises:
         ValueError: If ``max_tokens`` is negative.
@@ -99,19 +83,10 @@ def apply_rerank(
     Each result's ``index`` points into ``candidates`` (which arrive
     best-first from the base retriever, so ``index + 1`` is the pre-rerank
     rank). The surviving chunk's ``score`` becomes the cross-encoder
-    relevance — the "final score" the provenance panel shows — while the
-    base retriever's fused score/ranks stay intact on the trace.
-
-    Args:
-        candidates: The base retriever's candidate pool, best first.
-        scored: Cross-encoder judgments for (a subset of) the candidates.
-
-    Returns:
-        The judged candidates, most relevant first, each with
-        ``rerank_score``, ``rerank_delta`` (pre-rank − post-rank: + moved
-        up, − moved down), and ``final_rank`` recorded on its trace. A
-        candidate without a base trace (an injected test fake) gets one
-        built from its pre-rerank score and rank.
+    relevance — the "final score" the evidence panel shows — while the
+    base retriever's fused score/ranks stay intact on the trace. A
+    candidate without a base trace (an injected test fake) gets one built
+    from its pre-rerank score and rank.
     """
     ordered = sorted(scored, key=lambda result: result.relevance_score, reverse=True)
     reranked: list[RetrievedChunk] = []
@@ -138,13 +113,7 @@ def apply_rerank(
 
 @register("reranked")
 class RerankedRetriever:
-    """Base retriever → cross-encoder rerank → top-N (spec_v2 §5.2).
-
-    The registry instantiates it without arguments (no I/O at import time);
-    the base retriever and rerank client then resolve from settings per
-    call, so fusion improvements flow through and a config change needs no
-    restart. Tests and the eval harness inject their own instead.
-    """
+    """Base retriever → cross-encoder rerank → top-N."""
 
     def __init__(
         self,
@@ -153,13 +122,9 @@ class RerankedRetriever:
         rerank: RerankClient | None = None,
         include_context: bool = True,
     ) -> None:
-        """Create the retriever.
+        """Create the retriever; omitted dependencies resolve from settings per call.
 
         Args:
-            base: Retriever producing the candidate pool; resolved from
-                ``settings.RERANK_BASE_METHOD`` per call when omitted.
-            rerank: Cross-encoder client; resolved via the model registry
-                (``get_model("rerank")``) per call when omitted.
             include_context: Cross-encode each candidate's blurb alongside
                 its content (``rerank_document``). ``False`` exists for
                 the eval's plain-content baseline.
@@ -169,34 +134,15 @@ class RerankedRetriever:
         self._include_context = include_context
 
     def _base_retriever(self) -> Retriever:
-        """Resolve the composed base retriever (injected or from settings).
-
-        Returns:
-            The base retriever instance.
-
-        Raises:
-            KeyError: If ``settings.RERANK_BASE_METHOD`` names an
-                unregistered method (config validation makes this
-                unreachable for env-sourced settings).
-        """
+        """Resolve the composed base retriever: the injected one, or ``RERANK_BASE_METHOD``'s."""
         if self._base is not None:
             return self._base
         return get_retriever(get_settings().RERANK_BASE_METHOD)
 
     def encode_query(self, query: str, verbose: int | None = None) -> list[float] | None:
-        """Encode a query exactly as the base retriever would (spec_v2 §5.2).
-
-        Args:
-            query: The user's query, unformatted.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The base retriever's query encoding (``None`` for a ``bm25``
-            base — nothing to encode).
+        """Encode a query exactly as the base retriever would.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             openai.APIError: If query embedding still fails after retries.
         """
         return self._base_retriever().encode_query(query, verbose)
@@ -218,31 +164,13 @@ class RerankedRetriever:
         degradation.
 
         The cross-encoder judges each candidate's ``rerank_document``,
-        held to ``RERANK_MAX_DOC_TOKENS``, against the head of the query,
-        held to ``RERANK_MAX_QUERY_TOKENS``. A query over that cap is
-        logged at INFO when it is cut. The base retriever always gets the
-        whole query.
-
-        Args:
-            query: The user's query. The base retriever gets all of it and
-                owns its encoding; the cross-encoder judges it unformatted,
-                cut to ``RERANK_MAX_QUERY_TOKENS`` of the reranker's tokens
-                when it is longer (the head is kept).
-            k: Number of chunks the caller wants (bounds the ``top_n`` cut).
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-            query_vector: Pre-computed ``encode_query`` output; passed
-                through to the base retriever.
-
-        Returns:
-            The ``min(k, RERANK_TOP_N)`` most relevant chunks, best first,
-            with cross-encoder scores and the full rank provenance trace
-            (or the base ranking when the kill switch is off).
+        held to ``RERANK_MAX_DOC_TOKENS``, against the query unformatted,
+        cut to its head of ``RERANK_MAX_QUERY_TOKENS`` (logged at INFO
+        when it is cut). The base retriever always gets the whole query.
 
         Raises:
-            ValueError: If ``verbose`` is invalid, or the rerank request is
-                permanently rejected (e.g. ``RERANK_MODEL`` is not a served
-                cross-encoder).
+            ValueError: If the rerank request is permanently rejected (e.g.
+                ``RERANK_MODEL`` is not a served cross-encoder).
             RuntimeError: If the reranker does not answer within its
                 timeout (one attempt; see
                 ``varagity.models.rerank.RerankClient.rerank``).
@@ -285,9 +213,8 @@ class RerankedRetriever:
             ]
             scored = client.rerank(rerank_query, documents, verbose=0)
             chunks = apply_rerank(candidates, scored)[:top_n]
-            # The rerank sub-stage's share of retrieval (spec_v2 §6.2 —
-            # "is it earning its latency?"); the flow's `retrieve`
-            # observation includes it.
+            # The rerank sub-stage's own latency, to show whether it earns
+            # it; the flow's `retrieve` observation includes it.
             metrics.observe_query_stage("rerank", "reranked", time.perf_counter() - rerank_started)
         v_retrieve(chunks, verbose)
         return chunks

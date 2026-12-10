@@ -117,9 +117,9 @@ function FooterStats({ evidence }: { evidence: Evidence }) {
   );
 }
 
-// The honesty line a graph answer's footer carries (ADR-017): the engines
-// attribute a conversation-day, not a message, and the panel says so
-// rather than letting day-grain cards read as message-grain evidence.
+// The honesty line a graph answer's footer carries: the engines attribute a
+// conversation-day, not a message, and the panel says so rather than letting
+// day-grain cards read as message-grain evidence.
 const GRAPH_GRAIN_NOTE =
   "Graph evidence is day-grain: a cited card is the conversation that " +
   "happened that day, not a single message.";
@@ -136,9 +136,9 @@ function hasFooterStats(evidence: Evidence | null): evidence is Evidence {
 
 /**
  * The answer-level meta: method badge, top_k → reranked-to, count — plus,
- * when the chat engine rewrote the turn, the "Searched for: …" line
- * (spec_v3 §4.7). Same "how this answer was built" promise: if retrieval
- * ran on something other than what was typed, the reader gets to see it.
+ * when the chat engine rewrote the turn, the "Searched for: …" line. Same
+ * "how this answer was built" promise: if retrieval ran on something other
+ * than what was typed, the reader gets to see it.
  *
  * A graph answer counts in its own units — transcript days, entities,
  * relations — and skips `top_k`, which is a chunk-retrieval knob the wire
@@ -274,11 +274,11 @@ function EvidenceCardList({
 }
 
 /**
- * ★ "How this answer was built" (spec_v2 §4.6): the answer's evidence
- * rows — rank, score, trace badges, provenance, blurb, expandable text —
- * with the answer-level meta (method, top_k → reranked-to, per-stage
- * latency) around them. This is the desktop rail host; the same content
- * renders in the mobile bottom sheet via {@link EvidenceSheet}.
+ * "How this answer was built": the answer's evidence rows — rank, score,
+ * trace badges, provenance, blurb, expandable text — with the answer-level
+ * meta (method, top_k → reranked-to, per-stage latency) around them. This is
+ * the desktop rail host; the same content renders in the mobile bottom sheet
+ * via {@link EvidenceSheet}.
  */
 export function EvidencePanel({
   evidence,
@@ -334,10 +334,10 @@ export function EvidencePanel({
 }
 
 /**
- * The narrow-screen host: the same evidence content inside the bottom
- * sheet (spec_v2 §4.8). Controlled by the conversation — citation chips
- * and the per-answer sources affordance open it below `lg`. The sheet
- * itself scrolls; swipe down (or Esc) dismisses.
+ * The narrow-screen host: the same evidence content inside the bottom sheet.
+ * Controlled by the conversation — citation chips and the per-answer sources
+ * affordance open it below `lg`. The sheet itself scrolls; swipe down (or
+ * Esc) dismisses.
  */
 export function EvidenceSheet({
   evidence,

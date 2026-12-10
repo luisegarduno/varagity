@@ -20,17 +20,17 @@ const GRAPH_OFF_HINT =
   "The graph subsystem is off (GRAPH_ENABLED) — turn it on in Settings.";
 
 /**
- * The composer's source selector (spec_graphrag §4.2): which corpus the
- * next question is answered from.
+ * The composer's source selector: which corpus the next question is
+ * answered from.
  *
  * A two-option segmented control rather than a menu — there are exactly
  * two corpora and the current one has to be readable at a glance, since it
  * silently decides what the answer can possibly know. It fills
  * `ChatRequest.corpus`, the same field a query router will fill later.
  *
- * With the graph subsystem off, the graph option is disabled and says why:
- * a graph-targeted turn would degrade to a document answer (ADR-017), and
- * a control that quietly does something else is worse than no control.
+ * With the graph subsystem off, the graph option is disabled and says why: a
+ * graph-targeted turn would degrade to a document answer, and a control that
+ * quietly does something else is worse than no control.
  */
 export function SourceToggle({
   value,

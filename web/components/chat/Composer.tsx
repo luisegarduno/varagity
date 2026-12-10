@@ -35,15 +35,14 @@ import { cn } from "@/lib/utils";
  * cancels generation server-side between tokens). ArrowUp in the empty
  * field recalls the last question for editing; the ⌘K palette can focus
  * the field via the ui-bus. The quick-toggles underneath write the
- * persisted override layer (spec_v2 §4.7), so they apply to the next
- * question.
+ * persisted override layer, so they apply to the next question.
  *
- * The 📎 menu (spec_v3 §5.3) attaches files *or a folder* straight from
- * here: upload → auto-ingest (`reingest: false`), with progress as a
- * compact chip in this area — not a modal, so typing and sending continue
- * while it runs. `/corpus` remains the full management surface. The 📎
- * flow deliberately still targets the *document* corpus whatever the
- * source selector says: message archives are a build, not an attachment.
+ * The 📎 menu attaches files *or a folder* straight from here: upload →
+ * auto-ingest (`reingest: false`), with progress as a compact chip in this
+ * area — not a modal, so typing and sending continue while it runs.
+ * `/corpus` remains the full management surface. The 📎 flow deliberately
+ * still targets the *document* corpus whatever the source selector says:
+ * message archives are a build, not an attachment.
  */
 export function Composer({
   onSend,
@@ -59,7 +58,7 @@ export function Composer({
   isStreaming: boolean;
   /** The most recent user question (`null` when none) — ↑ recalls it. */
   lastUserQuery: string | null;
-  /** Which corpus the next question targets (spec_graphrag §4.2). */
+  /** Which corpus the next question targets. */
   corpus: TargetCorpus;
   onCorpusChange: (corpus: TargetCorpus) => void;
   /** `GRAPH_ENABLED` — off, the graph option is disabled with a reason. */
@@ -203,9 +202,9 @@ export function Composer({
           }
         />
         {/* The directory picker ignores `accept` — the attach flow filters
-            client-side and summarizes what it skipped (spec_v3 §5.3). The
-            non-standard attributes ride a spread: React's types don't know
-            them, browsers do. */}
+            client-side and summarizes what it skipped. The non-standard
+            attributes ride a spread: React's types don't know them,
+            browsers do. */}
         <input
           ref={folderInputRef}
           type="file"

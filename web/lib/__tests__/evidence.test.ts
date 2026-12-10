@@ -229,7 +229,7 @@ describe("sourcesFromRetrieval / evidenceFromMessage", () => {
   });
 });
 
-describe("condensedQuery threading (spec_v3 §4.7)", () => {
+describe("condensedQuery threading", () => {
   const condensed: RetrievalEvent = {
     ...retrieval,
     condensed_query: "kelp corridor length between Bruma and Cinza",
@@ -271,7 +271,7 @@ describe("condensedQuery threading (spec_v3 §4.7)", () => {
   });
 });
 
-describe("graph turns (spec_graphrag §4.3)", () => {
+describe("graph turns", () => {
   // The shape a live graph turn's retrieval event carries: entities and
   // relations, day-grain transcripts, and an empty chunk list.
   const graphRetrieval: RetrievalEvent = {
@@ -528,7 +528,7 @@ describe("graph turns (spec_graphrag §4.3)", () => {
   });
 
   it("renders a degraded graph turn as the chunk answer it really was", () => {
-    // ADR-017's degrade: corpus stays "graph" (the request is part of the
+    // The degrade: corpus stays "graph" (the request is part of the
     // record), graph is null, and the chunks are ordinary chunks.
     const degraded: RetrievalEvent = {
       ...retrieval,

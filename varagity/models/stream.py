@@ -1,7 +1,7 @@
 """Streaming ``<think>`` splitter — the token-stream twin of ``clean_response``.
 
 ``varagity.models.llm.clean_response`` strips reasoning stages from a
-*complete* response; the SSE chat path (spec_v2 §4.3) needs the same
+*complete* response; the SSE chat path needs the same
 classification while tokens are still arriving, so reasoning deltas stream
 as ``reasoning`` events and everything else as ``token`` events.
 ``ThinkStreamSplitter`` is that state machine. It handles the shapes
@@ -34,15 +34,8 @@ def _partial_tag_suffix(text: str, tags: tuple[str, ...]) -> int:
     """Length of the longest ``text`` suffix that could begin one of ``tags``.
 
     Backs the splitter's hold-back: a delta ending in ``"<thi"`` must not be
-    emitted yet, because the next delta may complete a tag.
-
-    Args:
-        text: The pending, not-yet-classified text.
-        tags: Candidate tags (only proper prefixes count — a complete tag is
-            handled by the scan, not the hold-back).
-
-    Returns:
-        The hold-back length; ``0`` when the text cannot end mid-tag.
+    emitted yet, because the next delta may complete a tag. Only proper
+    prefixes count: a complete tag is the scan's job.
     """
     best = 0
     for tag in tags:
@@ -75,15 +68,9 @@ class ThinkStreamSplitter:
         self.saw_orphan_closer = False
 
     def feed(self, delta: str) -> list[tuple[Kind, str]]:
-        """Consume one raw delta and return the newly classifiable fragments.
+        """Consume one raw delta and return the newly classifiable ``(kind, text)`` fragments.
 
-        Args:
-            delta: The next raw text fragment from the LLM stream (may be
-                empty; may split a tag anywhere).
-
-        Returns:
-            ``(kind, text)`` tuples in stream order; possibly empty while the
-            splitter holds back a potential partial tag.
+        Possibly none, while the splitter holds back a potential partial tag.
         """
         self._pending += delta
         events: list[tuple[Kind, str]] = []
@@ -101,9 +88,6 @@ class ThinkStreamSplitter:
         A pending fragment can no longer become a tag once the stream ends:
         it classifies under the current state (reasoning inside an unclosed
         ``<think>`` block, answer otherwise).
-
-        Returns:
-            At most one ``(kind, text)`` tuple.
         """
         if not self._pending:
             return []
@@ -118,12 +102,8 @@ class ThinkStreamSplitter:
         Only ``</think>`` is meaningful here — a nested ``<think>`` is inert
         reasoning text, matching ``clean_response``'s non-greedy block regex.
 
-        Args:
-            events: Output accumulator to append classified fragments to.
-
         Returns:
-            ``True`` if a state transition consumed a tag (scan again);
-            ``False`` when the pending text is exhausted for this call.
+            ``True`` if a state transition consumed a tag (scan again).
         """
         index = self._pending.find(_CLOSE_TAG)
         if index != -1:
@@ -145,12 +125,8 @@ class ThinkStreamSplitter:
         an orphaned ``</think>`` is dropped and flagged (see the module
         docstring on why it cannot be reclassified retroactively).
 
-        Args:
-            events: Output accumulator to append classified fragments to.
-
         Returns:
-            ``True`` if a state transition consumed a tag (scan again);
-            ``False`` when the pending text is exhausted for this call.
+            ``True`` if a state transition consumed a tag (scan again).
         """
         matches = [
             (index, tag)

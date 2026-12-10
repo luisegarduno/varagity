@@ -91,7 +91,7 @@ class TestSourceSnapshot:
         assert snapshot["file_modified_at"] is None
 
     def test_a_graph_snapshot_is_discriminated_and_self_contained(self) -> None:
-        """★ Two shapes share the column, so the graph one has to say so."""
+        """Two shapes share the column, so the graph one has to say so."""
         snapshot = _graph_source_snapshot(
             GraphSourceSnapshot(
                 doc_key="thread::2016-03-04",
@@ -200,7 +200,7 @@ def store_with(conn: Any) -> ConversationStore:
 
 
 class TestRecentTurns:
-    """The chat engine's history feed (spec_v3 §4.4).
+    """The chat engine's history feed.
 
     SQL round-trips are integration-tested; here the reversal, the SQL
     shape, and the non-positive-limit guard.
@@ -215,7 +215,7 @@ class TestRecentTurns:
         ]
 
     def test_bounds_in_sql_with_no_sources_join(self) -> None:
-        """Decision #8: LIMIT belongs in SQL, and evidence is never hydrated."""
+        """LIMIT belongs in SQL, and evidence is never hydrated."""
         conn = FakeTurnsConnection([])
         store_with(conn).recent_turns("c1", limit=6)
         sql, params = conn.queries[0]
@@ -428,7 +428,7 @@ class TestGetConversation:
         assert assistant.sources[0].trace == {"score": 0.9}
 
     def test_a_graph_turn_hydrates_its_corpus_evidence_and_day_sources(self) -> None:
-        """★ The stage-2 columns read back as one turn, snapshot and all."""
+        """The graph columns read back as one turn, snapshot and all."""
         conversation_row = ScriptedCursor(row=("Bob", CREATED_AT, UPDATED_AT))
         source_rows = ScriptedCursor(
             rows=[
@@ -526,7 +526,7 @@ class TestAppendMessage:
         assert isinstance(insert[1][5], Json)  # latency_ms marshalled as JSONB
         assert "INSERT INTO message_sources" in source_insert[0]
         assert source_insert[1][:3] == (message_id, 1, "doc::3")
-        assert isinstance(source_insert[1][3], Json)  # the spec_v2 §9.1 snapshot
+        assert isinstance(source_insert[1][3], Json)  # the evidence snapshot
         assert "UPDATE conversations SET updated_at" in bump[0]
         assert bump[1] == ("c1",)
 
@@ -540,7 +540,7 @@ class TestAppendMessage:
         assert "UPDATE conversations" in bump[0]
 
     def test_a_graph_turn_persists_its_corpus_evidence_and_day_sources(self) -> None:
-        """★ Migration 006's two columns plus the transcript-day snapshots."""
+        """Migration 006's two columns plus the transcript-day snapshots."""
         conn = ScriptedConnection()
         message_id = store_with(conn).append_message(
             "c1",
@@ -574,7 +574,7 @@ class TestAppendMessage:
         assert "UPDATE conversations SET updated_at" in bump[0]
 
     def test_a_degraded_graph_turn_records_the_request_and_no_evidence(self) -> None:
-        """★ ADR-017's honest record: corpus asked for, graph produced nothing."""
+        """The honest record of a degrade: corpus asked for, graph produced nothing."""
         conn = ScriptedConnection()
         store_with(conn).append_message(
             "c1",

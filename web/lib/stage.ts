@@ -1,14 +1,14 @@
 /**
- * The pipeline stage model behind the chat's inline stage indicator
- * (spec_v2 §4.8): "retrieving → reranking → generating", derived per
- * render from the streaming turn.
+ * The pipeline stage model behind the chat's inline stage indicator:
+ * "retrieving → reranking → generating", derived per render from the
+ * streaming turn.
  *
  * Honest by construction: the server emits the `retrieval` SSE event only
- * *after* the rerank stage completed (spec_v2 §4.3), so the retrieve/rerank
- * boundary is not observable from the browser — the one event completes
- * both stages at once. Before it lands, whether a rerank stage is shown at
- * all comes from the settings catalog (the caller's `rerankActive` guess);
- * once it lands, `reranked_to` is the truth and overrides the guess.
+ * *after* the rerank stage completed, so the retrieve/rerank boundary is not
+ * observable from the browser — the one event completes both stages at once.
+ * Before it lands, whether a rerank stage is shown at all comes from the
+ * settings catalog (the caller's `rerankActive` guess); once it lands,
+ * `reranked_to` is the truth and overrides the guess.
  */
 import { formatTokensPerSecond } from "@/lib/evidence";
 

@@ -69,11 +69,10 @@ function AssistantBubble({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The inline "retrieving → reranking → generating" pipeline mirror
- * (spec_v2 §4.8): done stages get a check, the active one shimmers,
- * pending ones sit dimmed, a failure marks where the pipeline died. The
- * visible row is decorative to screen readers — a polite live region
- * announces the current stage instead.
+ * The inline "retrieving → reranking → generating" pipeline mirror: done
+ * stages get a check, the active one shimmers, pending ones sit dimmed, a
+ * failure marks where the pipeline died. The visible row is decorative to
+ * screen readers — a polite live region announces the current stage instead.
  */
 function StageIndicator({
   turn,
@@ -125,7 +124,7 @@ function StageIndicator({
   );
 }
 
-/** The actionable failure banner (spec_v2 §4.8): calm, with a way out. */
+/** The actionable failure banner: calm, with a way out. */
 function ErrorBanner({
   error,
   onRetry,
@@ -194,9 +193,9 @@ function NoMatchesNotice() {
 
 /**
  * The pre-first-question hero. Probes the corpus once: when it turns out
- * empty, the hero becomes the guided upload → ingest → ask card
- * (spec_v2 §4.8); when the probe fails (API down), the plain hero stays —
- * the send path owns error reporting.
+ * empty, the hero becomes the guided upload → ingest → ask card; when the
+ * probe fails (API down), the plain hero stays — the send path owns error
+ * reporting.
  */
 function EmptyConversation() {
   // `undefined` while the probe is pending, and after it fails (the send
