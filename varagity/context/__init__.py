@@ -1,4 +1,4 @@
-"""Contextual Retrieval: LLM-generated chunk-situating blurbs (spec §9.4, §11)."""
+"""Contextual Retrieval: LLM-generated chunk-situating blurbs."""
 
 from varagity.context.contextual import fit_document_preamble, situate_context
 

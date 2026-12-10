@@ -1,4 +1,4 @@
-"""``situate_context()`` — the heart of Contextual Retrieval (spec §9.4, §11.1).
+"""``situate_context()`` — the heart of Contextual Retrieval.
 
 For each chunk, the LLM produces a short blurb situating the chunk within its
 whole document; the blurb is prepended to the chunk before embedding and BM25
@@ -10,7 +10,7 @@ Callers process a document's chunks **sequentially, grouped per document**
 budget **once** with ``fit_document_preamble`` and handing that preamble
 to every ``situate_context`` call for the document: every call then
 shares an identical prompt prefix, so llama.cpp reuses its KV/prompt cache —
-a throughput concern with a local server, not a billing one (spec §9.4).
+a throughput concern with a local server, not a billing one.
 """
 
 import logging
@@ -23,7 +23,7 @@ from varagity.tokens import count_tokens, truncate_to_tokens
 
 logger = logging.getLogger(__name__)
 
-# The Anthropic cookbook prompt, reproduced verbatim (spec §11.1).
+# The Anthropic cookbook prompt, reproduced verbatim.
 CONTEXTUAL_PROMPT = """<document>
 {doc_content}
 </document>
@@ -42,9 +42,9 @@ Answer only with the succinct context and nothing else."""
 # chat template adds 91 of its own (an injected default system prompt plus
 # role markers). The rest is slack for tokenization at the preamble's edges
 # and for a chunk running past its allowance. It was sized when it also had
-# to absorb the cl100k approximation's drift (plan decision #8); the
-# preamble is now counted with the served tokenizer instead
-# (fit_document_preamble), so that share is spare.
+# to absorb the cl100k approximation's drift; the preamble is now counted
+# with the served tokenizer instead (fit_document_preamble), so that share
+# is spare.
 _PROMPT_OVERHEAD_TOKENS = 640
 # Doc-budget allowance for the chunk being situated. A fixed allowance (not
 # the actual chunk's size) keeps the fitted document preamble IDENTICAL
@@ -70,17 +70,9 @@ def doc_token_budget(settings: Settings) -> int:
     What's left of the model's context window after reserving space for the
     blurb generation (``CONTEXTUALIZE_MAX_TOKENS`` — llama.cpp needs prompt
     *plus* generation to fit, or the blurb is cut off), the chunk allowance,
-    and the prompt scaffolding.
-
-    Args:
-        settings: The application settings (``LLM_CONTEXT_TOKENS`` and
-            ``CONTEXTUALIZE_MAX_TOKENS`` are read).
-
-    Returns:
-        The budget in the served model's tokens (what
-        ``fit_document_preamble`` holds a preamble to); can be
-        non-positive when the configured window is very small — callers
-        degrade rather than crash.
+    and the prompt scaffolding. Counted in the served model's tokens; it can
+    be non-positive for a very small window, and callers degrade rather than
+    crash.
     """
     return (
         settings.LLM_CONTEXT_TOKENS
@@ -91,16 +83,7 @@ def doc_token_budget(settings: Settings) -> int:
 
 
 def _utf8_head(text: str, max_bytes: int) -> str:
-    """Cut ``text`` to its first ``max_bytes`` UTF-8 bytes, on a character boundary.
-
-    Args:
-        text: The text to cut.
-        max_bytes: The byte ceiling.
-
-    Returns:
-        The longest prefix of ``text`` that encodes to at most ``max_bytes``
-        bytes (a multi-byte character split by the cut is dropped whole).
-    """
+    """Cut ``text`` to its first ``max_bytes`` UTF-8 bytes, on a character boundary."""
     return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
 
 
@@ -111,11 +94,9 @@ def fit_document_preamble(
 
     The ``doc_token_budget`` is held in the **served model's** tokens.
     The cl100k approximation makes the cheap first cut, and the served
-    tokenizer has the last word: the served model gives every digit its own
-    token where cl100k packs up to three, so a digit-dense document
-    (timestamps, coordinates, tables) runs far over its cl100k estimate —
-    1.45× on a location-history export, enough for a cl100k-sized preamble
-    to overflow the window by itself.
+    tokenizer has the last word: a digit-dense document runs far over its
+    cl100k estimate (``varagity.tokens`` has the measurements), enough for a
+    cl100k-sized preamble to overflow the window by itself.
 
     1. A document of at most ``budget`` UTF-8 bytes is returned whole,
        without a count: every token spans at least one byte, so it fits
@@ -148,19 +129,17 @@ def fit_document_preamble(
     not per chunk.
 
     Args:
-        document_text: The parent document's full extracted text.
-        llm: Chat client whose server does the counting; resolved via the
-            model registry when omitted, and only once a count is needed.
+        llm: Resolved via the model registry when omitted, and only once a
+            count is needed.
         require_served_count: Raise instead of cutting by bytes when the
             server cannot count (llama.cpp's ``/tokenize`` did not answer
             after the client's retries, or the server is not llama.cpp).
             Off by default, so an ingest situates the document in the
-            shorter head rather than fail the file. A document that fits
-            without a count (step 1) never needs one.
+            shorter head rather than fail the file.
 
     Returns:
-        The document preamble: the whole document when it fits, otherwise
-        its head; ``""`` when the configured window leaves no room for one.
+        The whole document when it fits, otherwise its head; ``""`` when the
+        configured window leaves no room for one.
 
     Raises:
         RuntimeError: If ``require_served_count`` is set, the document
@@ -252,25 +231,14 @@ def situate_context(
     the chat-sized ``MAX_TOKENS``): a blurb is short, and reserving a
     chat-sized generation against the context window would reject any
     document over a few thousand tokens. A reasoning preamble that overruns
-    the cap cleans to an empty blurb (see Returns) — degraded context,
-    never a failed file.
+    the cap cleans to an empty blurb, logged as a warning — degraded
+    context, never a failed file.
 
     Args:
-        preamble: The parent document's text as fitted by
-            ``fit_document_preamble`` — identical for every chunk of
-            the document.
-        chunk_text: The chunk to situate.
-        llm: Chat client; resolved via the model registry when omitted.
-            Callers contextualizing many chunks should pass one client.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The situating blurb (may be empty if the model returned nothing
-        usable — logged as a warning, never raised).
+        llm: Resolved via the model registry when omitted. Callers
+            contextualizing many chunks should pass one client.
 
     Raises:
-        ValueError: If ``verbose`` is invalid.
         openai.APIError: If the LLM request still fails after retries.
     """
     settings = get_settings()

@@ -1,4 +1,4 @@
-"""Unit tests for varagity.ingest.discovery (spec §15.2 "discovery" row)."""
+"""Unit tests for varagity.ingest.discovery."""
 
 import logging
 from collections.abc import Callable
@@ -171,7 +171,7 @@ def test_by_bucket_enumerates_every_bucket() -> None:
 def test_the_reserved_exports_folder_is_skipped(
     tmp_path: Path, settings_env: Callable[..., None]
 ) -> None:
-    """ADR-019: bundles are never sources — even if their suffix were allowed."""
+    """Backup bundles are never sources — even if their suffix were allowed."""
     root = tmp_path / "docs"
     (root / "varagity-exports").mkdir(parents=True)
     (root / "varagity-exports" / "varagity-rag-20261108-1312.zip").write_bytes(b"PK")

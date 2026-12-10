@@ -3,14 +3,14 @@ import { expect, test } from "@playwright/test";
 import { primeAppState } from "./helpers";
 
 /**
- * The Corpus page's two tabs (spec_graphrag §4.4).
+ * The Corpus page's two tabs.
  *
- * Two jobs. The first is a **regression guard**: the document corpus was
- * byte-identical before and after the graph tab arrived, so everything that
- * was on `/corpus` must still be exactly one click away. The second is that
- * the Graph RAG tab renders honestly against whatever the live stack holds
- * — an empty graph, a built one, or a disabled subsystem are all valid, and
- * all three must produce a readable panel rather than a spinner.
+ * Two jobs. The first is a **regression guard**: the graph tab must leave
+ * the document corpus as it was, so everything on `/corpus` stays exactly
+ * one click away. The second is that the Graph RAG tab renders honestly
+ * against whatever the live stack holds — an empty graph, a built one, or a
+ * disabled subsystem are all valid, and all three must produce a readable
+ * panel rather than a spinner.
  *
  * Strictly read-only toward both corpora: no upload, no ingest, and above
  * all **no build** — pressing Build here would start a multi-day extraction
@@ -30,8 +30,8 @@ test("corpus: Documents is the default tab and still renders the RAG surfaces", 
   const documents = page.getByRole("tab", { name: "Documents" });
   await expect(documents).toHaveAttribute("aria-selected", "true");
 
-  // The pre-graph page, unchanged: dropzone, ingest panel, document table
-  // (or the guided first-run card, on a corpus with nothing ingested).
+  // The document corpus: dropzone, ingest panel, document table (or the
+  // guided first-run card, on a corpus with nothing ingested).
   const dropzone = page.getByRole("region", { name: "Upload documents" });
   const guided = page.getByRole("region", { name: "Getting started" });
   await expect(dropzone.or(guided).first()).toBeVisible();

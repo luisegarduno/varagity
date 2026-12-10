@@ -1,4 +1,4 @@
-"""Embedding-similarity boundary detection (spec_v2 §7, plan decision #12).
+"""Embedding-similarity boundary detection.
 
 Groups adjacent sentences and splits **where the topic shifts**: each
 segment is embedded (with one neighbor of context on each side, smoothing
@@ -6,8 +6,8 @@ single-sentence noise) through the existing infinity embeddings client in
 **passage mode**, consecutive-segment cosine distances are computed, and a
 boundary is drawn wherever the distance is a statistical outlier — above
 the 95th percentile of the document's distances (LangChain's default
-``percentile`` breakpoint; the ``gradient`` variant is avoided per its open
-KeyError bug — plan decision #12).
+``percentile`` breakpoint; the ``gradient`` variant is avoided for its open
+KeyError bug).
 
 Two guarantees bound the output:
 
@@ -21,10 +21,9 @@ Two guarantees bound the output:
 
 This strategy embeds at **ingest time** — one passage request per segment
 window, batched by ``EMBEDDING_BATCH_SIZE`` — an added ingest cost the
-chunker sweep measures before any default changes (ADR-008). The client
-resolves lazily via ``get_model("embedding")`` per split, so the registry's
-import-time instantiation performs no I/O; tests inject a deterministic
-fake instead.
+chunker sweep measures. The client resolves lazily via
+``get_model("embedding")`` per split, so the registry's import-time
+instantiation performs no I/O; tests inject a deterministic fake instead.
 """
 
 import math
@@ -45,27 +44,17 @@ from varagity.tokens import count_tokens
 # newline run (markdown headings/list items rarely end with punctuation).
 _BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 
-# Neighboring segments embedded together with each segment (smoothing).
 _BUFFER_SIZE = 1
 
-# Consecutive-segment cosine distances above this percentile become chunk
-# boundaries (LangChain's `percentile` default).
+# LangChain's `percentile` default.
 _BREAKPOINT_PERCENTILE = 95.0
 
 
 def _segments(text: str) -> list[str]:
-    """Slice text into sentence-ish segments that reconstruct exactly.
+    """Slice text into sentence-ish segments, so ``"".join(segments) == text``.
 
-    Boundaries fall after sentence enders and newline runs; each separator
-    stays attached to the segment it ends, so ``"".join(segments) == text``.
-    Whitespace-only slices are merged into their predecessor (they carry no
-    meaning to embed).
-
-    Args:
-        text: The document text.
-
-    Returns:
-        The segments, in order (empty list for empty text).
+    Whitespace-only slices are merged into their predecessor: they carry no
+    meaning to embed.
     """
     spans: list[str] = []
     start = 0
@@ -84,15 +73,7 @@ def _segments(text: str) -> list[str]:
 
 
 def _cosine_distance(left: list[float], right: list[float]) -> float:
-    """Cosine distance ``1 - cos(left, right)``, tolerating zero vectors.
-
-    Args:
-        left: One embedding.
-        right: The other embedding.
-
-    Returns:
-        The distance (``1.0`` when either vector has zero norm).
-    """
+    """Cosine distance ``1 - cos(left, right)``, ``1.0`` for a zero vector."""
     norms = math.sqrt(sum(x * x for x in left)) * math.sqrt(sum(y * y for y in right))
     if norms == 0.0:
         return 1.0
@@ -100,18 +81,7 @@ def _cosine_distance(left: list[float], right: list[float]) -> float:
 
 
 def _percentile(values: list[float], percentile: float) -> float:
-    """Linear-interpolated percentile (numpy's default method, dependency-free).
-
-    Args:
-        values: The sample (non-empty).
-        percentile: The percentile in ``[0, 100]``.
-
-    Returns:
-        The interpolated percentile value.
-
-    Raises:
-        ValueError: If ``values`` is empty.
-    """
+    """Linear-interpolated percentile (numpy's default method, dependency-free)."""
     if not values:
         raise ValueError("percentile of an empty sample")
     ordered = sorted(values)
@@ -131,9 +101,8 @@ class SemanticStrategy:
         """Create the strategy.
 
         Args:
-            embeddings: Embeddings client for boundary detection; resolved
-                via the model registry (``get_model("embedding")``) per call
-                when omitted. Tests inject a deterministic fake.
+            embeddings: Resolved via ``get_model("embedding")`` per call when
+                omitted; tests inject a deterministic fake.
         """
         self._embeddings = embeddings
 
@@ -142,18 +111,7 @@ class SemanticStrategy:
     ) -> list[Document]:
         """Split a document's text at embedding-similarity boundaries.
 
-        Args:
-            text: The full document text.
-            source_meta: Provenance copied into every chunk's metadata.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The chunks in document order, each carrying ``source_meta`` plus
-            its ``chunk_index``.
-
         Raises:
-            ValueError: If ``verbose`` is invalid.
             openai.APIError: If segment embedding still fails after the
                 client's retries.
         """
@@ -190,13 +148,6 @@ class SemanticStrategy:
         Fewer than three segments yield a single group without an
         embeddings call (one consecutive distance can never be its own
         outlier under a strict-greater percentile cut).
-
-        Args:
-            segments: The document's segments, in order.
-
-        Returns:
-            The grouped texts, in order (verbatim concatenations of their
-            segments).
         """
         if not segments:
             return []

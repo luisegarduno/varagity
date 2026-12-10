@@ -1,9 +1,9 @@
-"""Docling ``HybridChunker`` as a registered strategy (spec_v2 §7).
+"""Docling ``HybridChunker`` as a registered strategy.
 
-The alternative ``markdown_aware`` implementation the v2 plan benchmarks:
-Docling's tokenization- *and* structure-aware chunker, shipped as its own
-registry entry so the chunker eval sweep compares the two head-to-head and
-the default is benchmark-decided (ADR-008), not hand-picked.
+The alternative to ``markdown_aware``: Docling's tokenization- *and*
+structure-aware chunker, shipped as its own registry entry so the chunker
+sweep compares the two head-to-head and the default is benchmark-decided
+(ADR-008), not hand-picked.
 
 The strategy re-parses the parser's markdown into a ``DoclingDocument``
 (in-memory ``DocumentStream``, markdown backend — declarative, no layout
@@ -18,11 +18,8 @@ ignored.
 
 Chunk text is the item text (``chunk.text``), **not** the chunker's
 heading-prefixed ``contextualize()`` rendering: Contextual Retrieval already
-prepends an LLM situating blurb at ingest (spec §9.4), and stacking two
-context prefixes would double-count headings and eat the 512-token budget.
-
-Docling imports are deferred to call time (the parser-module convention):
-importing this module on CLI start must not pay for Docling's machinery.
+prepends an LLM situating blurb at ingest, and stacking two context
+prefixes would double-count headings and eat the 512-token budget.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -37,11 +34,10 @@ if TYPE_CHECKING:  # heavy imports, type-only (runtime imports are lazy)
     from docling.chunking import HybridChunker
     from docling.document_converter import DocumentConverter
 
-# Separator rendered between heading levels (matches markdown_aware).
+# Matches markdown_aware.
 _PATH_SEPARATOR = " > "
 
-# Synthetic stream name for the in-memory markdown re-parse (the .md suffix
-# selects Docling's markdown backend).
+# The .md suffix selects Docling's markdown backend.
 _STREAM_NAME = "chunking-input.md"
 
 
@@ -50,7 +46,7 @@ class DoclingHybridStrategy:
     """Docling ``HybridChunker`` over the re-parsed document structure."""
 
     def __init__(self) -> None:
-        """Initialize the converter/chunker caches (nothing heavy here)."""
+        """Start with empty converter and chunker caches."""
         self._converter: DocumentConverter | None = None
         self._chunker: HybridChunker | None = None
         self._chunker_max_tokens: int | None = None
@@ -58,23 +54,7 @@ class DoclingHybridStrategy:
     def split(
         self, text: str, *, source_meta: dict[str, Any], verbose: int | None = None
     ) -> list[Document]:
-        """Split a document's markdown with Docling's ``HybridChunker``.
-
-        Args:
-            text: The full document text (markdown from the rich-format
-                parsers; plain text parses as markdown paragraphs).
-            source_meta: Provenance copied into every chunk's metadata.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The chunks in document order, each carrying ``source_meta``,
-            its ``chunk_index``, and — when Docling attributes headings —
-            the ``heading_path`` breadcrumb.
-
-        Raises:
-            ValueError: If ``verbose`` is invalid.
-        """
+        """Split a document's markdown with Docling's ``HybridChunker``."""
         from io import BytesIO
 
         from docling_core.types.io import DocumentStream
@@ -98,14 +78,7 @@ class DoclingHybridStrategy:
         return chunks
 
     def _convert(self, stream: Any) -> Any:
-        """Re-parse markdown text into a ``DoclingDocument`` (cached converter).
-
-        Args:
-            stream: The in-memory ``DocumentStream`` to convert.
-
-        Returns:
-            The converted Docling document.
-        """
+        """Re-parse markdown text into a ``DoclingDocument`` (cached converter)."""
         if self._converter is None:
             from docling.datamodel.base_models import InputFormat
             from docling.document_converter import DocumentConverter
@@ -116,14 +89,10 @@ class DoclingHybridStrategy:
         return self._converter.convert(stream).document
 
     def _hybrid_chunker(self, max_tokens: int) -> "HybridChunker":
-        """Build (or reuse) the ``HybridChunker`` for the configured budget.
+        """Build or reuse the ``HybridChunker``.
 
-        Args:
-            max_tokens: Token budget per chunk (``CHUNK_SIZE``, as tokens).
-
-        Returns:
-            The configured chunker (rebuilt only when the budget changes,
-            e.g. under the eval harness's pinned settings).
+        Rebuilt only when the budget changes, e.g. under the eval harness's
+        pinned settings.
         """
         if self._chunker is None or self._chunker_max_tokens != max_tokens:
             import tiktoken

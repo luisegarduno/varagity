@@ -1,4 +1,4 @@
-"""Plain-text parser for ``.txt`` and ``.md`` (spec §9.2).
+"""Plain-text parser for ``.txt``, ``.md`` and ``.rst``.
 
 Reads UTF-8, normalizes newlines, and repairs hyphen-broken words via
 ``remove_hyphen_space`` (carried over from the reference implementation).
@@ -20,14 +20,8 @@ def remove_hyphen_space(text: str) -> str:
     r"""Rejoin words split by a hyphen at a line break or before a space.
 
     The reference implementation's fix for extraction artifacts like
-    ``frame-\nwork`` and ``frame- work`` (both → ``framework``).
-
-    Args:
-        text: Text with possible hyphenation artifacts (newlines already
-            normalized to ``\n``).
-
-    Returns:
-        The text with split words rejoined.
+    ``frame-\nwork`` and ``frame- work`` (both → ``framework``). Newlines
+    must already be normalized to ``\n``.
     """
     text = _HYPHEN_NEWLINE.sub(r"\1\2", text)
     return _HYPHEN_SPACE.sub(r"\1\2", text)
@@ -35,18 +29,10 @@ def remove_hyphen_space(text: str) -> str:
 
 @register("text")
 class TextParser:
-    """Parser for the ``text_like`` bucket (``.txt`` / ``.md``)."""
+    """Parser for the ``text_like`` bucket (``.txt`` / ``.md`` / ``.rst``)."""
 
     def extract(self, path: Path, verbose: int | None = None) -> RawDocument:
-        """Read and normalize a text file.
-
-        Args:
-            path: The ``.txt`` / ``.md`` file to read (UTF-8).
-            verbose: Console verbosity (0–2); accepted for interface
-                uniformity — this parser renders nothing itself.
-
-        Returns:
-            The extracted document; ``page`` is ``None`` (not paginated).
+        """Read and normalize a UTF-8 text file; ``page`` is ``None``.
 
         Raises:
             UnicodeDecodeError: If the file is not valid UTF-8.

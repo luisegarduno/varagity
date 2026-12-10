@@ -45,8 +45,8 @@ describe("lastTargetCorpus", () => {
 
   it("reads the request, not the outcome — a degrade keeps the selector", () => {
     // A graph turn that degraded to a chunk answer persists
-    // target_corpus="graph" with graph_evidence NULL (ADR-017): the user
-    // asked the graph, and the selector must not silently flip back.
+    // target_corpus="graph" with graph_evidence NULL: the user asked the
+    // graph, and the selector must not silently flip back.
     const transcript = [
       message("user"),
       message("assistant", { target_corpus: "graph", graph_evidence: null }),
@@ -65,7 +65,7 @@ describe("lastTargetCorpus", () => {
   it("skips assistant turns with no (or an unknown) corpus", () => {
     const transcript = [
       message("assistant", { target_corpus: "graph" }),
-      message("assistant", { target_corpus: null }), // pre-stage-2 history
+      message("assistant", { target_corpus: null }), // history from before the graph corpus
       message("assistant", { target_corpus: "federated" }),
     ];
     expect(lastTargetCorpus(transcript)).toBe("graph");

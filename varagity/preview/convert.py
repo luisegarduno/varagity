@@ -1,13 +1,10 @@
-"""PPTX→PDF conversion for previews (ADR-010).
+"""PPTX→PDF conversion for previews.
 
 Headless LibreOffice Impress renders a deck to a PDF whose page N *is*
 slide N — the same identity docling relies on — so ``varagity.preview.locate``
 and ``varagity.preview.render`` work unchanged on the converted
-artifact. Conversions are cached by ``doc_id`` (content-addressed, so a
-hit can never be stale), serialized behind a module lock (LibreOffice's
-profile is single-instance), and bounded by ``PREVIEW_CONVERT_TIMEOUT_S``.
-A host-mode run without LibreOffice degrades (``conversion_unavailable``),
-never crashes.
+artifact. Conversions are cached by ``doc_id``, serialized behind a module
+lock, and bounded by ``PREVIEW_CONVERT_TIMEOUT_S``.
 """
 
 import logging
@@ -44,13 +41,7 @@ def conversion_cache_path(doc_id: str) -> Path:
     Content-addressed: ``doc_id`` hashes the source path and its byte
     content, so a cache hit can never be stale. The cache lives in the
     process's temp directory — container-ephemeral by design (a restart
-    re-pays one conversion per deck).
-
-    Args:
-        doc_id: The document's stable id.
-
-    Returns:
-        The cache path (existence not implied).
+    re-pays one conversion per deck). The path may not exist yet.
     """
     return Path(tempfile.gettempdir()) / "varagity-preview" / f"{doc_id}.pdf"
 
@@ -64,14 +55,6 @@ def ensure_pdf(source: Path, doc_id: str, *, timeout_s: int) -> Path:
     the module lock with a throwaway ``-env:UserInstallation`` profile,
     and its output moves atomically into the cache path (a concurrent
     reader never sees a partial file).
-
-    Args:
-        source: The source document (a ``.pptx``).
-        doc_id: The document's stable id (the cache key).
-        timeout_s: Conversion timeout in seconds (``PREVIEW_CONVERT_TIMEOUT_S``).
-
-    Returns:
-        The pdfium-openable converted PDF.
 
     Raises:
         ConversionUnavailable: LibreOffice (``soffice``) is not on ``PATH``.
@@ -102,15 +85,6 @@ def ensure_pdf(source: Path, doc_id: str, *, timeout_s: int) -> Path:
 
 def _run_soffice(soffice: str, source: Path, scratch: Path, *, timeout_s: int) -> Path:
     """Run one headless conversion into ``scratch`` (caller holds the lock).
-
-    Args:
-        soffice: Resolved path of the LibreOffice binary.
-        source: The document to convert.
-        scratch: Private working directory (profile + output live here).
-        timeout_s: Subprocess timeout in seconds.
-
-    Returns:
-        The produced PDF, still inside ``scratch``.
 
     Raises:
         ConversionFailed: Non-zero exit, timeout, or no PDF produced.

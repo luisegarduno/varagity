@@ -1,10 +1,9 @@
-"""Find the page and highlight rects of a chunk's text (ADR-010).
+"""Find the page and highlight rects of a chunk's text.
 
-Locate-at-preview-time: no per-chunk page/bbox provenance exists at ingest
-(ADR-005 §5 deferred it), so the preview path scores every page of the
-source PDF by word-trigram containment and computes highlight rectangles
-via pdfium text search — deterministic, format-agnostic, and working
-retroactively for every already-ingested corpus.
+Ingest records no per-chunk page or bbox, so the preview path scores every
+page of the source PDF by word-trigram containment and computes highlight
+rectangles via pdfium text search — deterministic, format-agnostic, and
+working retroactively for every already-ingested corpus.
 """
 
 import threading
@@ -21,8 +20,8 @@ from varagity.preview.normalize import normalize_chunk_text, snippets, words
 # serializes behind this one lock (render.py shares it).
 PDFIUM_LOCK = threading.Lock()
 
-# Highlight-rect cap: a pathological chunk (one giant table) must not ship
-# thousands of overlay divs to the browser.
+# A pathological chunk (one giant table) must not ship thousands of overlay
+# divs to the browser.
 _MAX_RECTS = 300
 
 # Chunks shorter than this many words score by unigram containment —
@@ -37,12 +36,10 @@ class LocateResult:
     Attributes:
         page: Best-matching page, 1-based; ``None`` when the best coverage
             stayed below the caller's floor (the ``no_match`` outcome).
-        page_count: Total pages in the document.
         rects: Highlight rectangles ``(x0, y0, x1, y1)``, normalized to
             ``[0, 1]`` with a **top-left** origin (y-flipped from PDF
             coordinates server-side, so the client does no coordinate math
             beyond percentages).
-        coverage: The winning page's containment score in ``[0, 1]``.
     """
 
     page: int | None
@@ -60,15 +57,7 @@ def locate(pdf_path: Path, chunk_text: str, *, min_coverage: float) -> LocateRes
     deduplicated and capped — form the highlight overlay.
 
     Args:
-        pdf_path: A pdfium-openable PDF (the source itself, or a converted
-            rendition).
-        chunk_text: The chunk's markdown content, as both wire shapes
-            deliver it to the client.
-        min_coverage: Coverage floor below which the result reports no page
-            (``PREVIEW_MIN_COVERAGE``).
-
-    Returns:
-        The located page, its highlight rects, and the coverage score.
+        pdf_path: The source itself, or a converted rendition.
 
     Raises:
         pypdfium2.PdfiumError: If the file cannot be opened as a PDF.
@@ -93,14 +82,7 @@ def locate(pdf_path: Path, chunk_text: str, *, min_coverage: float) -> LocateRes
 
 
 def _page_texts(pdf: pdfium.PdfDocument) -> list[str]:
-    """Extract every page's raw text (caller holds ``PDFIUM_LOCK``).
-
-    Args:
-        pdf: The open document.
-
-    Returns:
-        One text string per page, in page order.
-    """
+    """Extract every page's raw text (caller holds ``PDFIUM_LOCK``)."""
     texts: list[str] = []
     for index in range(len(pdf)):
         page = pdf[index]
@@ -114,15 +96,7 @@ def _page_texts(pdf: pdfium.PdfDocument) -> list[str]:
 
 
 def _grams(tokens: list[str], use_trigrams: bool) -> set[tuple[str, ...]]:
-    """Build the containment-scoring gram set for one token list.
-
-    Args:
-        tokens: Lowercase word tokens.
-        use_trigrams: Word trigrams when ``True``, unigrams otherwise.
-
-    Returns:
-        The gram set (possibly empty).
-    """
+    """Build the containment-scoring gram set: word trigrams, or unigrams."""
     if not use_trigrams:
         return {(token,) for token in tokens}
     return {tuple(tokens[i : i + 3]) for i in range(len(tokens) - 2)}
@@ -134,14 +108,6 @@ def _best_page(chunk_words: list[str], page_texts: list[str]) -> tuple[int | Non
     ``score = |chunk_grams ∩ page_grams| / |chunk_grams|`` — how much of
     the chunk the page contains (not the reverse: pages are usually bigger
     than chunks). Ties keep the lowest page (strict ``>``).
-
-    Args:
-        chunk_words: The chunk's word tokens.
-        page_texts: Raw text per page.
-
-    Returns:
-        ``(best_page_index, best_coverage)``; index is ``None`` when no
-        page scored above zero (or the chunk has no words at all).
     """
     use_trigrams = len(chunk_words) >= _TRIGRAM_MIN_WORDS
     chunk_grams = _grams(chunk_words, use_trigrams)
@@ -167,15 +133,6 @@ def _highlight_rects(
     y-flipped to a top-left origin, normalized by the page size, deduplicated
     on rounded coordinates (the stride overlap re-finds line fragments), and
     capped at ``_MAX_RECTS``.
-
-    Args:
-        pdf: The open document.
-        page_index: 0-based page to search.
-        normalized_text: The chunk's de-decorated text.
-
-    Returns:
-        The ``(x0, y0, x1, y1)`` rects, ``[0, 1]``-normalized, top-left
-        origin, in discovery order.
     """
     page = pdf[page_index]
     textpage = page.get_textpage()

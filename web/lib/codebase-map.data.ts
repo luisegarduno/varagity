@@ -106,7 +106,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "Prefect · parse→embed→index",
         group: "Ingestion",
-        sourceRef: "varagity/pipeline/ingest_flow.py:235",
+        sourceRef: "varagity/pipeline/ingest_flow.py:167",
         detail:
           "Every stage a tracked Prefect task. doc_id hashes the DOCS_PATH-relative path + file bytes, so unchanged files skip until --reingest.",
       },

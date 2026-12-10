@@ -22,10 +22,10 @@ const STATE_BADGE_VARIANT: Record<string, "accent" | "success" | "destructive"> 
 };
 
 /**
- * The live ingest-progress view (spec_v2 §4.2), fed by the status SSE via
- * the reducer: run controls, a files bar, the current stage (with
- * per-chunk contextualize ticks — the long pole), the relayed log tail,
- * and the terminal summary counters.
+ * The live ingest-progress view, fed by the status SSE via the reducer:
+ * run controls, a files bar, the current stage (with per-chunk
+ * contextualize ticks — the long pole), the relayed log tail, and the
+ * terminal summary counters.
  */
 export function IngestPanel({
   view,

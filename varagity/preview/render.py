@@ -1,4 +1,4 @@
-"""Render one document page to a PNG (ADR-010).
+"""Render one document page to a PNG.
 
 The image side of the preview pair: the locate route names a page, this
 renders it at ``PREVIEW_RENDER_WIDTH`` for the evidence panel's ``<img>``.
@@ -19,14 +19,6 @@ def render_page_png(pdf_path: Path, page: int, *, width: int) -> bytes:
 
     Height follows the page's aspect ratio (``scale = width / page_width``
     in PDF canvas units).
-
-    Args:
-        pdf_path: A pdfium-openable PDF.
-        page: 1-based page number.
-        width: Target image width in pixels.
-
-    Returns:
-        The PNG bytes.
 
     Raises:
         IndexError: If ``page`` is outside ``1..page_count``.

@@ -54,8 +54,6 @@ export function validateUpload(
   return { fileName, ok: true };
 }
 
-// ── Relative paths (folder uploads, spec_v3 §5.2) ───────────────────────
-
 // Mirrors of the server's structural bounds (`_MAX_PATH_CHARS`,
 // `_MAX_SEGMENT_CHARS`). Depth (`UPLOAD_MAX_PATH_DEPTH`) is a server
 // setting the client doesn't know — the server rejects per file with
@@ -111,8 +109,8 @@ export function isHiddenPath(raw: string): boolean {
 }
 
 /**
- * The folder each corpus root reserves for backup bundles (ADR-019) — a
- * mirror of the server's `EXPORTS_DIRNAME`.
+ * The folder each corpus root reserves for backup bundles — a mirror of the
+ * server's `EXPORTS_DIRNAME`.
  */
 export const EXPORTS_DIRNAME = "varagity-exports";
 
@@ -187,7 +185,7 @@ export function mergeSkipCounts(into: SkipCounts, from: SkipCounts): void {
 }
 
 /**
- * Filter a picked file set down to what's worth uploading (spec_v3 §5.3).
+ * Filter a picked file set down to what's worth uploading.
  *
  * Client-side filtering is required here, not defense-in-depth: a folder
  * pick ignores `accept`, handing back `.DS_Store`, `.git/`, images — those

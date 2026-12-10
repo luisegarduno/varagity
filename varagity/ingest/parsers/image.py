@@ -7,10 +7,6 @@ table/provenance pipeline as the other Docling-backed parsers
 (``docling_base``). Documents carry ``extraction="ocr"`` on every chunk —
 distinct from the PDF parser's ``"ocr_fallback"``, because OCR is this
 format's only extraction path, not a recovery.
-
-Docling imports are deferred to call time: importing this module (which
-happens on every CLI start via parser self-registration) must not pay for
-Docling's model machinery.
 """
 
 from pathlib import Path
@@ -49,18 +45,10 @@ class ImageParser:
     def extract(self, path: Path, verbose: int | None = None) -> RawDocument:
         """OCR an image into markdown text with provenance.
 
-        Args:
-            path: The image file to convert.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The extracted document. ``source_meta`` carries ``page``
-            (``1`` when any text was recognized — Docling models an image
-            as a one-page document) and ``extraction="ocr"``.
+        ``source_meta["page"]`` is ``1`` when any text was recognized:
+        Docling models an image as a one-page document.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             docling.exceptions.ConversionError: If conversion fails (a
                 corrupt or unreadable image) — the loader counts the file
                 as failed and the run continues.
@@ -71,14 +59,7 @@ class ImageParser:
         return raw_document(path, text, page_counts, extraction="ocr")
 
     def _convert(self, path: Path) -> tuple[str, dict[int, int]]:
-        """Run the (cached) OCR converter on one image.
-
-        Args:
-            path: The image to convert.
-
-        Returns:
-            The normalized markdown text and per-page character counts.
-        """
+        """Run the (cached) OCR converter on one image."""
         result = self._converter().convert(path)  # raises ConversionError on failure
         document = result.document
         return export_markdown(document), page_char_counts(document)
@@ -86,11 +67,8 @@ class ImageParser:
     def _converter(self) -> "DocumentConverter":
         """Return the converter for the current OCR settings, building lazily.
 
-        Returns:
-            The (possibly cached) Docling converter, configured for
-            full-page OCR — an image has no embedded text layer to
-            preserve, so there is nothing for partial-page OCR to merge
-            with.
+        Always full-page OCR: an image has no embedded text layer for
+        partial-page OCR to merge with.
         """
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions

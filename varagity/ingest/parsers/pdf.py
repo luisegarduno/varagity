@@ -2,21 +2,15 @@
 
 Pass 1 converts with OCR disabled — the fast path, since OCR is a
 multi-× slowdown. If the result has (near-)no text, too many textless
-pages, or pass 1 raised, pass 2 re-converts with OCR enabled (plan
-decision #10). Both passes share the ``docling_base`` markdown/table/
-provenance core (spec_v2 §8.2), so the fallback changes *how* text is
-recovered, never its downstream shape — and the office/web parsers
-share the exact same pipeline.
+pages, or pass 1 raised, pass 2 re-converts with OCR enabled. Both passes
+share the ``docling_base`` markdown/table/provenance core, so the fallback
+changes *how* text is recovered, never its downstream shape.
 
 The OCR engine is pluggable via the ``OCR_ENGINE`` setting: a small
 factory maps engine names to Docling ``ocr_options`` (EasyOCR is the
 benchmark-decided default — ADR-004; Tesseract needs only the system
 binary). Documents recovered by pass 2 carry
 ``extraction="ocr_fallback"`` provenance on every chunk.
-
-Docling imports are deferred to call time: importing this module (which
-happens on every CLI start via parser self-registration) must not pay
-for Docling's model machinery.
 
 Pattern adapted from the docling-ocr-pipeline reference notebook, kept
 Docling-native (no side pdf2image/pytesseract path) so both passes share
@@ -59,18 +53,11 @@ _TESSERACT_LANG = {
 
 
 def _easyocr_options(languages: list[str], force_full_page: bool) -> "OcrOptions":
-    """Build EasyOCR options (the default engine — ADR-004).
+    """Build EasyOCR options.
 
     Model storage is pinned inside Docling's cache directory (instead of
     EasyOCR's own ``~/.EasyOCR``) so one cache volume covers every model
     the parser downloads.
-
-    Args:
-        languages: ISO 639-1 language codes, primary first.
-        force_full_page: OCR whole pages even where a text layer exists.
-
-    Returns:
-        The populated ``EasyOcrOptions``.
     """
     from docling.datamodel.pipeline_options import EasyOcrOptions
     from docling.datamodel.settings import settings as docling_settings
@@ -83,16 +70,7 @@ def _easyocr_options(languages: list[str], force_full_page: bool) -> "OcrOptions
 
 
 def _tesseract_options(languages: list[str], force_full_page: bool) -> "OcrOptions":
-    """Build Tesseract CLI options (needs the ``tesseract`` system binary).
-
-    Args:
-        languages: ISO 639-1 language codes, primary first (mapped to
-            Tesseract's ISO 639-2 codes; unknown codes pass through).
-        force_full_page: OCR whole pages even where a text layer exists.
-
-    Returns:
-        The populated ``TesseractCliOcrOptions``.
-    """
+    """Build Tesseract CLI options (needs the ``tesseract`` system binary)."""
     from docling.datamodel.pipeline_options import TesseractCliOcrOptions
 
     return TesseractCliOcrOptions(
@@ -112,14 +90,12 @@ def get_ocr_options(
 ) -> "OcrOptions":
     """Resolve an ``OCR_ENGINE`` name to Docling OCR options.
 
+    Adding an engine means adding a factory to ``OCR_ENGINE_FACTORIES``, with
+    no caller edits.
+
     Args:
-        engine: Registry key (``"easyocr"`` or ``"tesseract"``; adding an
-            engine means adding a factory above — no caller edits).
         languages: ISO 639-1 language codes, primary first.
         force_full_page: OCR whole pages even where a text layer exists.
-
-    Returns:
-        Engine-specific Docling ``ocr_options``.
 
     Raises:
         KeyError: If no factory is registered under ``engine`` (message
@@ -132,13 +108,7 @@ def get_ocr_options(
 
 @dataclass(frozen=True)
 class ExtractionStats:
-    """What pass 1 recovered, as inputs to the fallback trigger.
-
-    Attributes:
-        non_ws_chars: Non-whitespace characters in the exported text.
-        total_pages: Page count of the source document.
-        textless_pages: Pages that contributed no text to the export.
-    """
+    """What pass 1 recovered, as inputs to the fallback trigger."""
 
     non_ws_chars: int
     total_pages: int
@@ -146,15 +116,7 @@ class ExtractionStats:
 
 
 def extraction_stats(text: str, page_char_counts: dict[int, int]) -> ExtractionStats:
-    """Summarize an extraction pass for the fallback trigger.
-
-    Args:
-        text: The exported document text.
-        page_char_counts: Non-whitespace character count per page number.
-
-    Returns:
-        The pass's ``ExtractionStats``.
-    """
+    """Summarize an extraction pass for the fallback trigger."""
     return ExtractionStats(
         non_ws_chars=sum(1 for char in text if not char.isspace()),
         total_pages=len(page_char_counts),
@@ -165,22 +127,12 @@ def extraction_stats(text: str, page_char_counts: dict[int, int]) -> ExtractionS
 def needs_ocr_fallback(
     stats: ExtractionStats, *, min_chars: int, textless_page_ratio: float
 ) -> bool:
-    """Decide whether pass 1's result warrants the OCR pass (plan decision #10).
+    """Decide whether pass 1's result warrants the OCR pass.
 
     Evaluated once per document, as in the reference notebook. Either
     trigger suffices: a (near-)empty extraction, or a high share of
     textless pages — the latter catches mixed scanned/digital documents
     whose digital pages alone pass a document-level length check.
-
-    Args:
-        stats: Pass 1's extraction summary.
-        min_chars: Below this many non-whitespace characters the document
-            counts as having no text layer (``PDF_OCR_MIN_CHARS``).
-        textless_page_ratio: Textless-page share at or above which the
-            fallback fires (``PDF_OCR_TEXTLESS_PAGE_RATIO``).
-
-    Returns:
-        True if the document should be re-converted with OCR.
     """
     if stats.non_ws_chars < min_chars:
         return True
@@ -206,20 +158,10 @@ class PdfParser:
     def extract(self, path: Path, verbose: int | None = None) -> RawDocument:
         """Extract a PDF's text, falling back to OCR when warranted.
 
-        Args:
-            path: The ``.pdf`` file to convert.
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The extracted document. ``source_meta`` carries ``page`` (the
-            first page that contributed text — chunk-level attribution
-            would need offset support in the shared chunker, a deferred
-            enhancement) and ``extraction`` (``"ocr_fallback"`` when pass
-            2 produced the text, else ``"text"``).
+        ``source_meta["page"]`` is the first page that contributed text:
+        per-chunk pages would need offset support in the shared chunkers.
 
         Raises:
-            ValueError: If ``verbose`` is invalid.
             docling.exceptions.ConversionError: If conversion fails — for
                 pass 1 only when the fallback is disabled; a pass 2
                 failure always propagates (the loader counts the file as
@@ -267,29 +209,13 @@ class PdfParser:
         return self._raw_document(path, text, page_counts, extraction="text")
 
     def _convert(self, path: Path, *, ocr: bool) -> tuple[str, dict[int, int]]:
-        """Run one Docling conversion pass.
-
-        Args:
-            path: The PDF to convert.
-            ocr: Whether this is the OCR pass (pass 2) or the fast
-                text-layer pass (pass 1).
-
-        Returns:
-            The normalized markdown text and per-page character counts.
-        """
+        """Run one Docling conversion pass: the text and per-page character counts."""
         result = self._converter(ocr=ocr).convert(path)  # raises ConversionError on failure
         document = result.document
         return export_markdown(document), page_char_counts(document)
 
     def _converter(self, *, ocr: bool) -> "DocumentConverter":
-        """Return the cached converter for a pass type, building it lazily.
-
-        Args:
-            ocr: Whether OCR is enabled for this converter.
-
-        Returns:
-            The (possibly cached) Docling converter.
-        """
+        """Return the cached converter for a pass type, building it lazily."""
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions
         from docling.document_converter import DocumentConverter, PdfFormatOption
@@ -322,16 +248,5 @@ class PdfParser:
     def _raw_document(
         self, path: Path, text: str, page_counts: dict[int, int], *, extraction: str
     ) -> RawDocument:
-        """Assemble the parser result with provenance metadata.
-
-        Args:
-            path: The source PDF.
-            text: The normalized extracted text.
-            page_counts: Per-page character counts (for page attribution).
-            extraction: ``"text"`` or ``"ocr_fallback"``.
-
-        Returns:
-            The ``RawDocument`` handed to the chunker (assembled by the
-            shared ``varagity.ingest.parsers.docling_base.raw_document``).
-        """
+        """Assemble the parser result with provenance metadata."""
         return raw_document(path, text, page_counts, extraction=extraction)

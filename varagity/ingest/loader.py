@@ -1,44 +1,33 @@
-r"""Ingestion orchestrator: parse → chunk → contextualize → embed → store (spec §9).
+r"""Ingestion orchestrator: discover → parse → chunk → contextualize → embed → store.
 
-Contextualization (spec §9.4): when ``settings.CONTEXTUALIZE`` is
-on, each chunk gets an LLM-generated situating blurb and
-``contextualized_content = context + "\n\n" + content`` is what gets
-embedded; when off, the identity path (``context = None``,
-``contextualized_content = content``) is preserved — the non-contextual eval
-baseline (plan decision #2). A document's chunks are contextualized
-sequentially, in order, so llama.cpp can reuse its prompt cache across the
-shared document preamble.
+When ``settings.CONTEXTUALIZE`` is on, each chunk gets an LLM-generated
+situating blurb and ``contextualized_content = context + "\n\n" + content``
+is what gets embedded; when off, the identity path (``context = None``,
+``contextualized_content = content``) stays as the non-contextual eval
+baseline.
 
-Dual-write (spec §9.6): every chunk lands in **both** stores —
-Elasticsearch (contextual BM25) first, pgvector second — within the same
-per-file boundary; a store failure after client-level retries fails that
-file's ingest loudly. The ordering is deliberate: the pgvector ``documents``
-row is the idempotency marker, so it must commit *last* — a failure between
-the two writes leaves no marker, the next run re-attempts the file, and the
-Elasticsearch bulk (addressed by deterministic ``chunk_id``) overwrites
-rather than duplicates.
+Every chunk lands in **both** stores within one per-file boundary, and a
+store failure after the clients' retries fails that file loudly
+(``store_chunks`` says why Elasticsearch is written first).
 
-Idempotency: a file whose ``(doc_id, content_hash)`` is already recorded is
-skipped *before* parsing. Pipeline-setting changes (``CONTEXTUALIZE``, chunk
-params) don't change content hashes, so re-processing an unchanged corpus
-requires ``reingest=True`` (the CLI's ``ingest --reingest``), which deletes
-each discovered document from both stores before ingesting it fresh. A file
-with no extractable text is never silently dropped: it gets a ``documents``
-row with ``n_chunks = 0``, a warning, and a dedicated summary count.
+A file whose ``(doc_id, content_hash)`` is already recorded is skipped
+*before* parsing. Pipeline-setting changes (``CONTEXTUALIZE``, chunk params)
+don't change content hashes, so re-processing an unchanged corpus requires
+``reingest=True`` (the CLI's ``ingest --reingest``), which deletes each
+discovered document from both stores before ingesting it fresh. A file with
+no extractable text is never silently dropped: it gets a ``documents`` row
+with ``n_chunks = 0``, a warning, and a dedicated summary count.
 
-Exclusion: a run holds the corpus's advisory lock **shared** from before its
-first write until it returns (ADR-019). Ingests overlap each other as they
-always have; a backup restore — which holds it exclusive — refuses an ingest
-up front with ``varagity.stores.vector_store.CorpusLocked`` (and is
-refused by one), whichever process each runs in.
+A run holds the corpus's advisory lock **shared** from before its first
+write until it returns. Ingests overlap each other; a backup restore, which
+holds it exclusive, refuses an ingest up front with
+``varagity.stores.vector_store.CorpusLocked`` (and is refused by one),
+whichever process each runs in.
 
-Orchestration seam: each spec §9 stage is a named module function
-(``parse_document``, ``chunk_document``, ``contextualize_chunks``,
-``embed_chunks``, ``store_chunks``), and the run loop invokes them
-through an ``IngestStages`` bundle. By default the bundle holds the
-functions themselves; ``varagity.pipeline.ingest_flow`` passes task-wrapped
-equivalents so every stage becomes a tracked, retryable Prefect task run —
-one orchestration loop, with or without Prefect.
+The run loop calls each stage through an ``IngestStages`` bundle, holding
+the plain functions by default; ``varagity.pipeline.ingest_flow`` passes
+task-wrapped ones, so the orchestration loop exists once, with or without
+Prefect.
 """
 
 import logging
@@ -71,7 +60,7 @@ from varagity.stores import (
 logger = logging.getLogger(__name__)
 
 # Below this many non-whitespace characters a parse is treated as "no
-# extractable text" (the reference notebook's trigger, plan decision #10).
+# extractable text": the docling-ocr-pipeline reference notebook's trigger.
 MIN_EXTRACTED_CHARS = 50
 
 # Discovery bucket attribute → parser registry name.
@@ -89,16 +78,11 @@ class IngestSummary:
     """Counters for one ingest run, rendered by the CLI summary table.
 
     Attributes:
-        discovered: Files found in the corpus buckets.
-        ingested: Files parsed, chunked, embedded, and stored this run.
-        skipped: Unchanged files skipped via the idempotency check.
         no_text: Files with no extractable text (recorded as 0-chunk
             documents; includes known-empty files seen again).
-        unsupported: Files whose bucket has no registered parser (a
-            defensive counter — every v1 bucket has one; it guards future
-            buckets added to discovery before their parser lands).
-        failed: Files that raised during ingestion (logged, run continues).
-        chunks: Total chunks stored this run.
+        unsupported: Files whose bucket has no registered parser. Every
+            bucket has one today; the counter guards a bucket added to
+            discovery before its parser lands.
     """
 
     discovered: int = 0
@@ -124,9 +108,6 @@ def file_timestamps(path: Path) -> tuple[datetime | None, datetime | None]:
     that reset them, yield ``None`` rather than a guess (``st_ctime`` is
     inode-change time, not creation, and would lie).
 
-    Args:
-        path: The file to stat.
-
     Returns:
         A ``(created, modified)`` pair of aware UTC datetimes; either is
         ``None`` when unavailable (both, if the file cannot be stat'd).
@@ -142,20 +123,10 @@ def file_timestamps(path: Path) -> tuple[datetime | None, datetime | None]:
 
 
 def _birthtime_fallback(path: Path) -> float | None:
-    """Read a file's birth time via GNU coreutils (``stat -c %W``).
+    """Read a file's birth time via GNU coreutils (``stat -c %W``); ``None`` when unknown.
 
-    The Linux leg of ``file_timestamps``: the kernel exposes birth
-    times through ``statx()``, which CPython doesn't wrap — but coreutils'
-    ``stat`` does. One short subprocess per *file* (not per chunk) is noise
-    next to parsing and embedding.
-
-    Args:
-        path: The file to stat.
-
-    Returns:
-        The birth time as epoch seconds, or ``None`` when unknown (``%W``
-        prints ``0``), on non-GNU ``stat`` implementations, or on any
-        subprocess failure.
+    One short subprocess per *file*, not per chunk, is noise next to parsing
+    and embedding.
     """
     try:
         result = subprocess.run(
@@ -172,28 +143,12 @@ def _birthtime_fallback(path: Path) -> float | None:
 
 
 def parse_document(parser: Parser, path: Path, *, verbose: int) -> RawDocument:
-    """Extract a file's text and provenance (spec §9.2).
-
-    Args:
-        parser: Parser for the file's discovery bucket.
-        path: The file to parse.
-        verbose: Validated console verbosity.
-
-    Returns:
-        The extracted document.
-    """
+    """Extract a file's text and provenance."""
     return parser.extract(path, verbose=verbose)
 
 
 def chunk_document(raw: RawDocument, *, verbose: int) -> list[Document]:
-    """Split a parsed document with the configured strategy (spec §9.3).
-
-    Args:
-        raw: The parsed document (text + provenance).
-        verbose: Validated console verbosity.
-
-    Returns:
-        The chunks, provenance seeded into each chunk's metadata.
+    """Split a parsed document with the configured strategy.
 
     Raises:
         KeyError: If ``settings.CHUNKING_STRATEGY`` names an unregistered
@@ -212,27 +167,13 @@ def contextualize_chunks(
     progress: Progress,
     verbose: int,
 ) -> list[str | None]:
-    """Generate one situating blurb per chunk, or the identity path (spec §9.4).
+    """Generate one situating blurb per chunk, or all ``None`` when ``llm`` is ``None``.
 
     The document is fitted into its prompt budget once
     (``varagity.context.contextual.fit_document_preamble`` — a served
     token count per document, not per chunk), then chunks are processed
     sequentially, in document order: every call shares the byte-identical
-    preamble and llama.cpp reuses its prompt cache. Progress is a per-chunk
-    sub-bar under the run's file bar.
-
-    Args:
-        document_text: The parent document's full extracted text.
-        chunk_texts: The document's chunk texts, in order.
-        llm: Chat client for contextualization, or ``None`` for the identity
-            path (every context ``None`` — ``settings.CONTEXTUALIZE`` off).
-        file_name: Source file name (labels the sub-progress bar).
-        progress: The run's progress display.
-        verbose: Validated console verbosity.
-
-    Returns:
-        One context blurb per chunk, in chunk order (all ``None`` when
-        ``llm`` is ``None``).
+    preamble and llama.cpp reuses its prompt cache.
     """
     if llm is None:
         return [None] * len(chunk_texts)
@@ -251,15 +192,7 @@ def contextualize_chunks(
 def embed_chunks(
     texts: list[str], *, embeddings: EmbeddingsClient, verbose: int
 ) -> list[list[float]]:
-    """Embed contextualized chunk texts in e5 passage mode (spec §9.5).
-
-    Args:
-        texts: The ``contextualized_content`` of each chunk, in order.
-        embeddings: The embeddings client.
-        verbose: Validated console verbosity.
-
-    Returns:
-        One embedding vector per text, in order.
+    """Embed contextualized chunk texts in e5 passage mode.
 
     Raises:
         openai.APIError: If embedding still fails after client retries.
@@ -274,21 +207,13 @@ def store_chunks(
     store: ContextualVectorDB,
     bm25: ElasticsearchBM25,
 ) -> None:
-    """Write one document's chunks to both stores (spec §9.6).
+    """Write one document's chunks to both stores, Elasticsearch first.
 
-    Both writes share one boundary, BM25 first: the pgvector ``documents``
-    row is the idempotency marker and must commit last, so a failure in
-    between leaves the file re-attemptable on the next run (the
-    deterministic ``chunk_id``-addressed BM25 docs then overwrite rather
-    than duplicate). The parent-document row's fields are taken from the
-    records, which all belong to one document.
-
-    Args:
-        records: The document's chunk records (non-empty; the empty-
-            extraction guard runs before this stage).
-        vectors: One embedding per record, in order.
-        store: The vector store.
-        bm25: The BM25 store.
+    The pgvector ``documents`` row is the idempotency marker and must commit
+    last, so a failure in between leaves the file re-attemptable on the next
+    run (the deterministic ``chunk_id``-addressed BM25 docs then overwrite
+    rather than duplicate). The parent-document row's fields are taken from
+    the records, which all belong to one document.
 
     Raises:
         ValueError: If ``records`` is empty.
@@ -309,21 +234,11 @@ def store_chunks(
 
 @dataclass(frozen=True)
 class IngestStages:
-    """Call seam through which the run loop invokes each spec §9 stage.
+    """Call seam through which the run loop invokes each stage.
 
-    Defaults are the plain stage functions in this module, so constructing
-    the bundle without arguments changes nothing. ``varagity.pipeline``
-    substitutes Prefect ``@task``-wrapped equivalents (same signatures), so
-    the same loop yields tracked, retryable task runs — the orchestration
-    logic exists once.
-
-    Attributes:
-        discover: Corpus discovery (spec §9.1).
-        parse: Text extraction (spec §9.2).
-        chunk: Chunking (spec §9.3).
-        contextualize: Situating-blurb generation (spec §9.4).
-        embed: Passage embedding (spec §9.5).
-        store: Dual-store write (spec §9.6).
+    Defaults are the plain stage functions in this module;
+    ``varagity.pipeline`` substitutes Prefect ``@task``-wrapped equivalents
+    with the same signatures.
     """
 
     discover: Callable[..., Buckets] = field(default=discover_documents)
@@ -348,40 +263,22 @@ def ingest_corpus(
 ) -> IngestSummary:
     """Ingest every supported document under ``docs_path`` into both stores.
 
+    One file failing is counted and logged, not raised: a bad file must not
+    abort a corpus run. Stores left as ``None`` are built from settings and
+    closed on return.
+
     Args:
-        docs_path: Corpus directory; defaults to ``settings.DOCS_PATH``.
-        store: Vector store to write to; constructed from settings (and
-            closed on return) when omitted.
-        bm25: BM25 store to write to; constructed from settings (and closed
-            on return) when omitted. Its index is created idempotently at
-            run start.
-        embeddings: Embeddings client; resolved via the model registry when
-            omitted.
-        llm: Chat client for contextualization; resolved via the model
-            registry when omitted. Unused when ``settings.CONTEXTUALIZE``
-            is off.
         reingest: Delete each discovered document's previous ingest (from
             both stores) and re-process it. Needed after pipeline-setting
             changes (``CONTEXTUALIZE``, chunk params): those don't change
             content hashes, so unchanged files are otherwise skipped.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-        stages: Per-stage call seam; the plain stage functions when omitted.
-            ``varagity.pipeline.ingest_flow`` passes task-wrapped stages so
-            each stage is a tracked Prefect task run.
         on_file: Observer called after each file with ``(path, outcome,
             chunks_stored)``, where outcome is ``"ingested"`` /
             ``"skipped"`` / ``"no_text"`` / ``"failed"`` — the seam the
-            API's live ingest-progress stream rides (spec_v2 §4.2). A
-            raising observer is logged and ignored: progress reporting
-            must never fail a run.
-
-    Returns:
-        The run's counters (one file failing is counted and logged, not
-        raised — a bad file must not abort a corpus run).
+            API's live ingest-progress stream rides. A raising observer is
+            logged and ignored: progress reporting must never fail a run.
 
     Raises:
-        ValueError: If ``verbose`` is invalid.
         psycopg.OperationalError: If the vector store is unreachable.
         elastic_transport.ConnectionError: If Elasticsearch is unreachable
             after retries (index creation at run start).
@@ -461,24 +358,7 @@ def _ingest_work(
     on_file: Callable[[Path, str, int], None] | None,
     summary: IngestSummary,
 ) -> None:
-    """Run the per-file loop over both stores (the corpus lock already held).
-
-    Args:
-        work: ``(parser, path)`` per discovered file with a parser.
-        root: The corpus root.
-        store: The vector store.
-        bm25: The BM25 store (its index is created idempotently first).
-        embeddings: Embeddings client; resolved via the model registry when
-            ``None``.
-        llm: Chat client for contextualization; resolved via the model
-            registry when ``None`` and ``settings.CONTEXTUALIZE`` is on.
-        settings: Loaded application settings.
-        reingest: Delete each document's previous ingest before re-processing.
-        verbose: Validated console verbosity.
-        stages: Per-stage call seam.
-        on_file: Per-file outcome observer.
-        summary: The run's counters, updated in place.
-    """
+    """Run the per-file loop over both stores, the corpus lock already held."""
     bm25.create_index()
     client = embeddings if embeddings is not None else get_model("embedding")
     # The LLM is only needed (and only resolved) when contextualizing.
@@ -526,14 +406,7 @@ def _ingest_work(
 def _notify_file(
     on_file: Callable[[Path, str, int], None] | None, path: Path, outcome: str, n_chunks: int
 ) -> None:
-    """Invoke the per-file observer, containing its failures.
-
-    Args:
-        on_file: The observer, or ``None`` (no-op).
-        path: The file just finished.
-        outcome: Its summary outcome.
-        n_chunks: Chunks stored for it this run.
-    """
+    """Invoke the per-file observer, containing its failures."""
     if on_file is None:
         return
     try:
@@ -558,33 +431,7 @@ def _ingest_file(
     verbose: int,
     stages: IngestStages,
 ) -> tuple[Literal["ingested", "skipped", "no_text"], int]:
-    """Ingest a single file into both stores.
-
-    Args:
-        path: The file to ingest.
-        root: The corpus root (``doc_id`` hashes the path relative to it,
-            plan decision #6).
-        parser: Parser for the file's bucket.
-        store: The vector store.
-        bm25: The BM25 store (written before the vector store — see the
-            module docstring for the ordering rationale).
-        embeddings: The embeddings client.
-        llm: Chat client for contextualization, or ``None`` to keep the
-            identity path (``context = None``,
-            ``contextualized_content = content``).
-        settings: Loaded application settings.
-        next_index: First free global ``original_index`` for this file.
-        reingest: Delete the document's previous ingest (if any) from both
-            stores instead of skipping it as unchanged.
-        progress: The run's progress display (hosts the per-chunk
-            contextualization sub-bar).
-        verbose: Validated console verbosity.
-        stages: Per-stage call seam (plain functions or Prefect tasks).
-
-    Returns:
-        A ``(summary_field, chunks_stored)`` pair, where ``summary_field``
-        is one of ``"ingested"``, ``"skipped"``, or ``"no_text"``.
-    """
+    """Ingest a single file into both stores."""
     file_hash = content_hash(path.read_bytes())
     try:
         relative = path.resolve().relative_to(root.resolve()).as_posix()
@@ -659,8 +506,6 @@ def _ingest_file(
         embeddings=embeddings,
         verbose=verbose,
     )
-    # Both stores in one stage boundary (spec §9.6) — ordering rationale in
-    # store_chunks.
     stages.store(records, vectors, store=store, bm25=bm25)
     logger.info("%s: ingested %d chunk(s) into both stores", relative, len(records))
     return "ingested", len(records)
