@@ -1,5 +1,3 @@
-# Prometheus scrape configuration (spec_v2 §6.3).
-#
 # Targets are addressed by compose service name on varagity-net. The
 # prefect-exporter / dcgm-exporter jobs point at OPTIONAL services (compose
 # profiles, off by default): while a profile is disabled its DNS name never
@@ -11,7 +9,7 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  # The primary source (spec_v2 §6.1): in-app pipeline metrics from the API.
+  # The primary source: in-app pipeline metrics from the API.
   - job_name: varagity-api
     metrics_path: /metrics
     static_configs:

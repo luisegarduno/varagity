@@ -1,14 +1,13 @@
 /**
- * The docs-site map bundle's drift manifest (ADR-018).
+ * The docs-site map bundle's drift manifest.
  *
  * `golden-docs/assets/map/` is a checked-in build of this directory — the
  * `openapi.json` pattern: a generated artifact beside the docs, regenerated
  * by hand (`bun run build:docs-map`) and guarded by a test that fails CI
  * when it is stale. Minified output is not byte-stable across tool versions,
- * so the guard compares a hash of the bundle's *inputs* instead: the map
- * components, data, layout snapshot, styles, icons, and this directory.
- * `vite.config.ts` writes the manifest; `lib/__tests__/docs-map.test.ts`
- * recomputes the hash and compares.
+ * so the guard compares a hash of the bundle's *inputs*
+ * ({@link DOCS_MAP_INPUTS}) instead. `vite.config.ts` writes the manifest;
+ * `lib/__tests__/docs-map.test.ts` recomputes the hash and compares.
  */
 
 import { createHash } from "node:crypto";

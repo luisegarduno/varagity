@@ -63,7 +63,7 @@ for idx in chunks_embedding_hnsw chunks_doc_id_idx chunks_doc_orig_uidx; do
     echo "$indexes" | grep -q "$idx" || fail "index '$idx' missing on chunks"
 done
 pass "3 chunk indexes exist (hnsw, doc_id, doc+original_index unique)"
-# The v2 conversation/settings tables arrive via the migration runner on API
+# The conversation/settings tables arrive via the migration runner on API
 # startup (not schema.sql), so their presence also proves the runner ran.
 for tbl in conversations messages message_sources app_settings schema_migrations; do
     psql_c "\\d ${tbl}" >/dev/null || fail "'${tbl}' table missing (migration runner)"

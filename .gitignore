@@ -25,7 +25,7 @@
 !/data/eval/results/.gitkeep
 
 # `eval graph` scratch: the generated fixture chat.db corpora and each graph
-# engine's self-stored working directory (spec_graphrag §12)
+# engine's self-stored working directory
 /data/eval/graph/
 
 # `eval cookbook`'s blurb cache: one file per LLM and prompt, hours of

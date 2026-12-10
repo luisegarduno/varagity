@@ -12,9 +12,7 @@ import {
 } from "./helpers";
 
 /**
- * The codebase map's e2e coverage (updated for the
- * foglamp-style canvas). It absorbs the two component tests the spec
- * sketched per owner decision #2 — Vitest stays lib-only pure logic, so
+ * The codebase map's e2e coverage. Vitest stays lib-only pure logic, so
  * everything that actually renders is asserted here against the live stack.
  *
  * The map itself needs no API (it renders a static import), but the discovery
@@ -22,7 +20,7 @@ import {
  * this spec runs under the same opt-in harness as the rest of `e2e/`.
  */
 
-// Scan the settled design, not a transition frame (the a11y.spec rationale):
+// Scan the settled design, not a transition frame, as a11y.spec does:
 // reduced motion also makes the spotlight opacity flip instant, so the CSS
 // assertions below never race a 300ms fade.
 test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -42,8 +40,8 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * Scan the current page with axe and gate on CRITICAL violations only (the
- * house criterion). Serious/moderate are left to the global a11y sweep; this
+ * Scan the current page with axe and gate on CRITICAL violations only, as
+ * a11y.spec does. Serious/moderate are left to the global a11y sweep; this
  * spec's job is to add the density axis over `/map`, not to re-police contrast.
  */
 async function expectNoCriticalA11y(
@@ -264,7 +262,7 @@ test("the project card starts folded on a phone and toggles with a tap", async (
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
-test("developer mode off hides the entry points, but /map still loads (D7)", async ({
+test("developer mode off hides the entry points, but /map still loads", async ({
   page,
 }) => {
   await primeAppState(page, { developerMode: false });
@@ -292,8 +290,8 @@ test("developer mode off hides the entry points, but /map still loads (D7)", asy
   await expect(page.locator(CANVAS)).toBeVisible();
 });
 
-// Axe (critical) across both themes × both densities. The density axis is new
-// to this spec — the global a11y.spec sweep is not widened.
+// Axe (critical) across both themes × both densities. Only this spec adds
+// the density axis; the global a11y.spec sweep stays per-theme.
 for (const theme of THEMES) {
   for (const density of DENSITIES) {
     test(`/map: no critical axe violations (${theme}, ${density})`, async ({

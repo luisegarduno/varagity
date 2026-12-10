@@ -1,18 +1,14 @@
-# The HTTP API service (spec_v2 §4.1): uvicorn serving the FastAPI factory.
-# To build: docker build -f Dockerfile.api -t varagity-api .
+# The HTTP API service: uvicorn serving the FastAPI factory.
 
-# Use a Python image with uv pre-installed (same base as the app image)
+# The same base as the app image (Dockerfile).
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
 # Tesseract for the pluggable OCR fallback, mirroring the app image: the API
 # runs the same parsers and the settings drawer can select
 # OCR_ENGINE=tesseract at runtime, so both engines must exist here too
 # (EasyOCR arrives as a pip dependency of docling).
-# libgl1: cv2's native module links libGL — rapidocr (a docling core dep)
-# ships non-headless opencv-python, which clobbers easyocr's headless build
-# in the shared cv2/ directory. Docling's TableFormer and EasyOCR both
-# `import cv2`, so without libGL every PDF conversion dies at pipeline init
-# (and docling masks the real error as "EasyOCR is not installed").
+# libgl1: without it every PDF conversion dies at pipeline init; the
+# Dockerfile says why.
 # libreoffice-impress: headless PPTX→PDF for the evidence-panel page preview
 # (ADR-010) — Impress only; docx/xlsx previews are out of scope, so no
 # -writer/-calc. The fonts are Gotenberg's slim metric-compatible set
@@ -26,7 +22,7 @@ RUN apt-get update \
     fonts-crosextra-caladea fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 
-# Setup a non-root user. Its uid/gid default to 1000 — the first (and on a
+# The app user's uid/gid default to 1000 — the first (and on a
 # single-user box, the only) host account — because the ./docs bind mount is
 # owned by the host user and the API must WRITE it (uploads + delete); a
 # mismatched uid turns every upload into EACCES. Override at build time
@@ -42,11 +38,9 @@ RUN groupadd --gid ${APP_GID} user \
 # with the app image — Docling/EasyOCR/tiktoken downloads survive rebuilds).
 RUN mkdir -p /home/user/.cache && chown -R user:user /home/user/.cache
 
-# Copy the project into the image
 ADD . /app
 
-# Install the runtime dependencies into `/app/.venv` (no dev group — the API
-# image serves, it doesn't lint/test/build docs)
+# No dev group: the API image serves; it doesn't lint, test or build docs.
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --no-dev
@@ -58,10 +52,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # mounts keep the host owner, uid 1000 by the APP_UID contract above).
 RUN mkdir -p /app/graph-data && chown user:user /app/graph-data
 
-# Use the non-root user to run the server
 USER user
 
-# Single worker (v2 plan decision #11) — scale by container replicas. The
-# venv binary is invoked directly so startup never re-syncs dependencies.
+# One worker, never --workers: the runners, the corpus gates, the graph's
+# single writer and the metrics registry are per-process state
+# (varagity/api/main.py). The venv binary is invoked directly so startup
+# never re-syncs dependencies.
 CMD ["/app/.venv/bin/python", "-m", "uvicorn", "varagity.api.main:create_app", \
      "--factory", "--host", "0.0.0.0", "--port", "8000"]

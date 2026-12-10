@@ -6,8 +6,7 @@ import { describe, expect, it } from "vitest";
 import { CODEBASE_MAP } from "@/lib/codebase-map.data";
 import { validateMap, type CodebaseMap } from "@/lib/codebase-map";
 
-// web/lib/__tests__ → repo root (the parents[2] idiom from
-// tests/unit/test_openapi_snapshot.py:15, resolved for this file's depth).
+// web/lib/__tests__ → the repo root.
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
 /** Split "path" | "path:line" into its parts. */
@@ -57,17 +56,17 @@ describe("CODEBASE_MAP shape", () => {
 
   it("pins the map's own page and keeps docsdir sourceRef-free", () => {
     const byId = new Map(CODEBASE_MAP.graph.nodes.map((node) => [node.id, node]));
-    // The map's update rule applied to itself (ADR-015): the web entry pins
-    // /map's page, so deleting the map route fails CI. The chat page the web
-    // node previously pinned keeps an existence guard here instead.
+    // The map's update rule applied to itself: the web entry pins /map's
+    // page, so deleting the map route fails CI. The chat page, which the web
+    // node no longer pins, keeps an existence guard here instead.
     expect(byId.get("web")?.sourceRef).toBe("web/app/map/page.tsx");
     expect(existsSync(path.join(REPO_ROOT, "web/app/page.tsx"))).toBe(true);
     // docs/ is gitignored, so its node could never resolve on a CI checkout.
     expect(byId.get("docsdir")?.sourceRef).toBeUndefined();
   });
 
-  // The test_dashboards.py:111 idiom: assert a floor of real data so the drift
-  // guard below cannot pass vacuously on an empty or gutted map.
+  // A floor of real data, so the drift guard below cannot pass vacuously on
+  // an empty or gutted map.
   it("carries enough data that the drift guard can't pass vacuously", () => {
     const { nodes, edges } = CODEBASE_MAP.graph;
     expect(nodes.length).toBeGreaterThanOrEqual(20);

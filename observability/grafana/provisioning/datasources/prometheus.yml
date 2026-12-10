@@ -1,6 +1,5 @@
-# Provisioned Prometheus datasource (spec_v2 §6.3 — dashboards-as-code,
-# zero click-ops). The uid is load-bearing: every checked-in dashboard
-# references `prometheus` by uid.
+# Provisioned, like the dashboards, so nothing needs click-ops. The uid is
+# load-bearing: every checked-in dashboard references `prometheus` by uid.
 apiVersion: 1
 
 datasources:

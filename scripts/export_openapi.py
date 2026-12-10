@@ -1,10 +1,11 @@
 """Export the API's OpenAPI schema to ``golden-docs/openapi.json``.
 
-The checked-in snapshot feeds two consumers: the rendered HTTP-contract
+The checked-in snapshot feeds three consumers: the rendered HTTP-contract
 page (``golden-docs/api.md`` embeds it via the ``neoteroi.mkdocsoad``
-plugin) and the drift guard (``tests/unit/test_openapi_snapshot.py``),
-which fails whenever the live app's schema no longer matches this file.
-Regenerate with::
+plugin), the drift guard (``tests/unit/test_openapi_snapshot.py``), which
+fails whenever the live app's schema no longer matches this file, and
+``web/lib/types.ts``, which ``bun run gen:types`` generates from it. Regenerate
+with::
 
     uv run python scripts/export_openapi.py
 

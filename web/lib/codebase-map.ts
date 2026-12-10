@@ -1,15 +1,11 @@
 /**
- * Schema + invariant validator for the curated codebase map
- * (thoughts/shared/tasks/codebase_map/spec_codebase_map.md §4).
+ * Schema + invariant validator for the curated codebase map.
  *
  * The data lives in {@link ./codebase-map.data.ts}; {@link validateMap} is
- * exercised only by tests — the app trusts the checked-in data. Authoring the
- * data as `… satisfies CodebaseMap` (not JSON) is what makes the `kind` /
- * `EdgeKind` unions type-check at build time; a JSON literal would widen to
- * `string` and silently accept a typo (microsoft/TypeScript#26552, ADR-015).
+ * exercised only by tests — the app trusts the checked-in data.
  */
 
-/** The shape a node plays in the system; drives its glyph in §5.8. */
+/** The shape a node plays in the system; drives its card's glyph and colours. */
 export type NodeKind =
   | "entry"
   | "agent"
@@ -76,8 +72,7 @@ export interface CodebaseMap {
 const KEBAB_CASE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /**
- * Validate a {@link CodebaseMap} against the spec §4.2 invariants (corrected
- * and extended per the implementation plan).
+ * Validate a {@link CodebaseMap} against the map's invariants.
  *
  * Enforced here (invariant 7, the `sourceRef`-exists drift guard, needs
  * `node:fs` and so lives in the test):
@@ -91,12 +86,11 @@ const KEBAB_CASE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
  * 4. `top*` rows have unique kebab-case ids and non-empty labels <= 40 chars
  *    (they are standalone callouts, not graph-node references — the scan
  *    schema's shape).
- * 5. <= 3 distinct groups, each holding 3–6 nodes.
+ * 5. <= 4 distinct groups, each holding 3–6 nodes.
  * 6. `domain` carries no scheme and no path (nodes and `top*` rows alike).
  * 8. The graph is a DAG (Kahn's algorithm) — the layout's longest-path rank
  *    step depends on it, so it is an invariant, not an assumption.
  *
- * @param map - The map to validate.
  * @returns Human-readable violations; an empty array means the map is valid.
  */
 export function validateMap(map: CodebaseMap): string[] {
@@ -195,8 +189,7 @@ export function validateMap(map: CodebaseMap): string[] {
   checkTop("topTools", map.topTools);
   checkTop("topIntegrations", map.topIntegrations);
 
-  // Invariant 5 — <= 4 groups, each 3–6 nodes (the cap was 3 until the graph
-  // corpus subsystem earned its own container, ADR-015 amendment 2026-08-13).
+  // Invariant 5 — <= 4 groups, each 3–6 nodes.
   const groupCounts = new Map<string, number>();
   for (const node of nodes) {
     if (node.group !== undefined) {

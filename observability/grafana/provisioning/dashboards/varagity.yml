@@ -1,5 +1,5 @@
-# File-provider dashboards (spec_v2 §6.3): every JSON in the mounted
-# dashboards directory appears in the "Varagity" folder on boot.
+# File-provider dashboards: every JSON in the mounted dashboards directory
+# appears in the "Varagity" folder on boot.
 apiVersion: 1
 
 providers:

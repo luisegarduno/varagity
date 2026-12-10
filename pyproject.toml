@@ -10,19 +10,19 @@ dependencies = [
     # standard bundle; tesseract needs only the system binary (Dockerfile).
     "docling[easyocr]>=2.112.0",
     "elasticsearch>=9,<10", # client major must match the ES server major (9.x ↔ 9.x)
-    # Native SSE (EventSourceResponse landed in 0.135) — v2 plan decision #7.
+    # Native SSE: EventSourceResponse landed in 0.135.
     "fastapi>=0.135",
     "httpx>=0.28.1",
     "langchain-core>=1.4.9",
     "langchain-text-splitters>=1.1.2",
-    # The GraphRAG engine (ADR-017, accepted 2026-08-03). A *main* dependency,
-    # not a group: `Dockerfile.api` installs `uv sync --no-dev`, and the API
-    # process is the single writer of the graph workdir (stage-2 decision #4 —
-    # there is deliberately no CLI build). The adapter still imports it lazily
-    # inside `session()` so the registry stays free and unit tests never touch
-    # it. Its own cap now binds the whole project: pandas <2.4 (the app alone
-    # would take 3.x). pandas is not imported by varagity — it reaches us
-    # through docling, which declares support for the 2.x line.
+    # The GraphRAG engine (ADR-017). A *main* dependency, not a group:
+    # `Dockerfile.api` installs `uv sync --no-dev`, and the API process is the
+    # single writer of the graph workdir (there is deliberately no CLI build).
+    # The adapter still imports it lazily inside `session()` so the registry
+    # stays free and unit tests never touch it. Its own cap binds the whole
+    # project: pandas <2.4 (the app alone would take 3.x). pandas is not
+    # imported by varagity — it reaches us through docling, which declares
+    # support for the 2.x line.
     "lightrag-hku>=1.5.4",
     "openai>=2.45.0",
     "pgvector>=0.5.0",
@@ -30,12 +30,12 @@ dependencies = [
     # backend imports odfdo lazily and raises without it — declared
     # directly (docling's own extra is on the docling-slim package).
     "odfdo>=3.9",
-    # Page-preview locate/render (varagity/preview, ADR-010): declared
+    # Page-preview locate/render (varagity/preview): declared
     # directly so the feature survives docling changing its backend deps —
     # both are already in the resolved set transitively (no image growth).
     "pillow>=11",
     "prefect>=3,<4",
-    # In-app pipeline metrics exposed at GET /metrics (spec_v2 §6).
+    # In-app pipeline metrics, exposed at GET /metrics.
     "prometheus-client>=0.21",
     "psycopg[binary]>=3.3.4",
     "pydantic-settings>=2.14.2",
@@ -44,7 +44,7 @@ dependencies = [
     # at import time for File/UploadFile parameters).
     "python-multipart>=0.0.20",
     # Pure-Python typedstream decoder for iMessage attributedBody blobs
-    # (varagity.graph.sources.imessage, spec_graphrag §10.1) — tiny, LGPL,
+    # (varagity.graph.sources.imessage) — tiny, LGPL,
     # imported as a library. PyPI name pytypedstream, import name typedstream.
     "pytypedstream>=0.1.0",
     "rich>=15.0.0",
@@ -91,9 +91,9 @@ eval = [
     "testcontainers[elasticsearch,postgres]>=4.14.2",
 ]
 
-# v1 OCR runs on CPU (plan decision #10), so pull CPU-only torch wheels for
-# docling/EasyOCR — the default CUDA wheels add multiple GB to the venv/image
-# for GPU inference the app container can't use anyway.
+# OCR runs on CPU (neither the app nor the api container reserves a GPU), so
+# pull CPU-only torch wheels for docling/EasyOCR — the default CUDA wheels add
+# multiple GB to the venv and images for GPU inference they can't use.
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
 torchvision = { index = "pytorch-cpu" }
@@ -174,10 +174,10 @@ asyncio_mode = "auto"
 markers = [
     "integration: needs real backing services via testcontainers (Docker)",
     "e2e: full ingest→query pipeline over the fixtures corpus (Docker)",
-    # Named for the ADR-017 bake-off it was born for; since stage 2 it means
-    # "runs the real graph engine against the live GPU services" (the engine
-    # itself is a main dependency now). Kept under its own name so the
-    # pre-commit hook's repeated-marker deselect expression stays stable.
+    # Named for the ADR-017 bake-off it was born for; it now means "runs the
+    # real graph engine against the live GPU services". Kept under its own
+    # name so the pre-commit hook's repeated-marker deselect expression stays
+    # stable.
     "bakeoff: runs the graph engine against the live GPU services",
 ]
 # Default run is unit-only; select the other layers with `-m integration` /
@@ -185,5 +185,5 @@ markers = [
 addopts = "--cov=varagity --cov-report=term-missing -m 'not integration and not e2e and not bakeoff'"
 
 [tool.coverage.report]
-# Ratcheted from the spec §15.3 floor of 80 as coverage grew (unit suite ~93%).
+# Ratcheted up from 80 as coverage grew; a floor under the unit suite's ~97%.
 fail_under = 90

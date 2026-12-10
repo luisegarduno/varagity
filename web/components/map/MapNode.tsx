@@ -99,7 +99,6 @@ export interface KindMeta {
   label: string;
   /** Plural label the legend bar shows. */
   plural: string;
-  /** The badge glyph. */
   glyph: keyof typeof GLYPH_PATHS;
   /** Icon badge background + foreground classes. */
   badge: string;

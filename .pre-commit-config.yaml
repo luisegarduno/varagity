@@ -1,4 +1,4 @@
-# Commit-time quality gates (spec §15.3): lint + auto-format (ruff), types
+# Commit-time quality gates: lint + auto-format (ruff), types
 # (mypy), hygiene, and the fast unit suite. Docstring rules (`D`) ride along
 # in ruff-check, so an undocumented public function fails the commit.
 repos:
