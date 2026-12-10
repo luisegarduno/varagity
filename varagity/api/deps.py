@@ -1,17 +1,16 @@
-"""FastAPI dependencies: providers, health probes, and the chat preflight.
+"""FastAPI dependencies: providers, health probes, and the preflights.
 
 Providers are deliberately thin functions so tests swap them via
 ``app.dependency_overrides`` — the same seam the flows expose with their
 injectable ``retriever``/``llm`` parameters. The health probes back both
-``GET /api/health`` (report) and the chat preflight (clean ``503`` with a
-machine-readable code *before* the SSE stream opens — once the 200 headers
-flush, status can't change; spec_v2 plan decision #7).
+``GET /api/health`` (report) and the preflights, which answer a clean
+``503`` naming the first unreachable service *before* an SSE stream opens
+or a run starts: once the 200 headers flush, status can't change.
 
-It is also where a corpus's write gate turns into HTTP (ADR-019): the one
+It is also where a corpus's write gate turns into HTTP: the one
 ``409 corpus_busy`` envelope every start and delete route answers with, and
 the ``503 corpus_restoring`` a reader gets while a backup restore replaces
-the corpus it reads — ``require_rag_readable`` is that refusal as a
-dependency, for every route that queries ``documents``/``chunks``.
+the corpus it reads.
 """
 
 import asyncio
@@ -61,45 +60,28 @@ GRAPH_CHAT_REQUIRED_SERVICES = ("postgres", "llamacpp", "infinity")
 
 
 def get_llm() -> LLMClient:
-    """Provide the chat LLM client (override seam for tests).
-
-    Returns:
-        The registry client for ``settings.CHAT_MODEL_TYPE`` (an LLM alias —
-        the config validator guarantees it's never ``embedding``/``rerank``,
-        so this is always an ``LLMClient``).
-    """
+    """Provide the chat LLM client."""
     client = get_model(get_settings().CHAT_MODEL_TYPE)
     assert isinstance(client, LLMClient)  # CHAT_MODEL_TYPE is validated to the LLM aliases
     return client
 
 
 def get_retriever_resolver() -> Callable[[str], Retriever]:
-    """Provide the retrieval-method resolver (override seam for tests).
-
-    Returns:
-        ``varagity.retrieval.get_retriever``.
-    """
+    """Provide the retrieval-method resolver."""
     return get_retriever
 
 
 def get_chat_engine_resolver() -> Callable[[str], ChatEngine]:
-    """Provide the chat-engine resolver (override seam for tests).
-
-    Returns:
-        ``varagity.chat.get_chat_engine``.
-    """
+    """Provide the chat-engine resolver."""
     return get_chat_engine
 
 
 def get_conversation_store() -> Iterator[ConversationStore]:
     """Provide a per-request conversation store, closed after the response.
 
-    Yields:
-        A connected store.
-
     Raises:
         HTTPException: ``503 postgres_unreachable`` when the database is
-            down (the structured-error shape the GUI banners on).
+            down.
     """
     try:
         store = ConversationStore()
@@ -116,9 +98,6 @@ StoreDep = Annotated[ConversationStore, Depends(get_conversation_store)]
 
 def get_app_settings_store() -> Iterator[AppSettingsStore]:
     """Provide a per-request app-settings store, closed after the response.
-
-    Yields:
-        A connected store.
 
     Raises:
         HTTPException: ``503 postgres_unreachable`` when the database is
@@ -139,11 +118,6 @@ SettingsStoreDep = Annotated[AppSettingsStore, Depends(get_app_settings_store)]
 
 def get_vector_store() -> Iterator[ContextualVectorDB]:
     """Provide a per-request vector store, closed after the response.
-
-    Backs the corpus routes (document list/count/delete — spec_v2 §4.2).
-
-    Yields:
-        A connected store.
 
     Raises:
         HTTPException: ``503 postgres_unreachable`` when the database is
@@ -168,9 +142,6 @@ def get_bm25_store() -> Iterator[ElasticsearchBM25]:
     The Elasticsearch client performs no I/O at construction, so
     unreachability surfaces on the operation itself — routes map those
     failures to the structured ``503 es_unreachable``.
-
-    Yields:
-        A configured store.
     """
     store = ElasticsearchBM25()
     try:
@@ -185,23 +156,17 @@ def get_conversation_store_factory() -> Callable[[], ConversationStore]:
     The chat route persists from a worker thread after the stream ends —
     a per-request dependency handle would pin the connection open for the
     stream's whole lifetime instead of the write's.
-
-    Returns:
-        A zero-argument ``ConversationStore`` constructor.
     """
     return ConversationStore
 
 
 def get_results_dir() -> Path:
-    """Provide the folder the evals save their runs in (override seam for tests).
+    """Provide the folder the evals save their runs in.
 
     Relative to the working directory, as every eval path is:
     ``/app/data/eval/results`` in the container (a read-only bind of the
     host's folder) and the checkout's own folder for a host-mode API
     started at the repo root.
-
-    Returns:
-        ``varagity.eval.evaluate.RESULTS_DIR``.
     """
     return RESULTS_DIR
 
@@ -209,16 +174,6 @@ def get_results_dir() -> Path:
 async def _probe_http(
     client: httpx.AsyncClient, url: str, *, headers: dict[str, str] | None = None
 ) -> ServiceHealth:
-    """Probe one HTTP dependency.
-
-    Args:
-        client: The shared async client (carries the timeout).
-        url: Probe URL — a cheap authenticated-or-open GET.
-        headers: Optional auth headers.
-
-    Returns:
-        The probe outcome.
-    """
     try:
         response = await client.get(url, headers=headers)
         response.raise_for_status()
@@ -228,11 +183,6 @@ async def _probe_http(
 
 
 def _probe_postgres() -> ServiceHealth:
-    """Probe PostgreSQL with a short-timeout connect + ``SELECT 1``.
-
-    Returns:
-        The probe outcome.
-    """
     try:
         with psycopg.connect(
             default_conninfo(), connect_timeout=int(PROBE_TIMEOUT_SECONDS)
@@ -244,18 +194,7 @@ def _probe_postgres() -> ServiceHealth:
 
 
 async def check_services(names: tuple[str, ...]) -> dict[str, ServiceHealth]:
-    """Probe the named backing services concurrently.
-
-    Args:
-        names: Service names among ``llamacpp``, ``infinity``, ``postgres``,
-            ``elasticsearch``, ``prefect``.
-
-    Returns:
-        Probe outcome per requested name.
-
-    Raises:
-        KeyError: If a name is not a known service.
-    """
+    """Probe the named backing services concurrently."""
     settings = get_settings()
     # /v1/models is the OpenAI surface's cheapest GET; llama.cpp's and
     # infinity's root /health endpoints sit outside the configured /v1
@@ -279,7 +218,7 @@ async def check_services(names: tuple[str, ...]) -> dict[str, ServiceHealth]:
     async with httpx.AsyncClient(timeout=PROBE_TIMEOUT_SECONDS) as client:
         results = await asyncio.gather(*(run_one(name, client) for name in names))
     statuses = dict(zip(names, results, strict=True))
-    # Every probe refreshes the reachability gauge (spec_v2 §6.2); in
+    # Every probe refreshes the reachability gauge; in
     # compose the api container's own healthcheck calls /api/health every
     # 15 s, so the gauge stays current without a dedicated poller.
     for name, health in statuses.items():
@@ -288,16 +227,6 @@ async def check_services(names: tuple[str, ...]) -> dict[str, ServiceHealth]:
 
 
 def _unreachable(service: str, detail: str) -> HTTPException:
-    """Build the structured 503 for one down service.
-
-    Args:
-        service: The service name (becomes the ``<service>_unreachable``
-            code, e.g. ``es_unreachable`` — spec_v2 §4.3's example).
-        detail: Probe failure detail.
-
-    Returns:
-        The exception carrying the ``{code, message}`` detail dict.
-    """
     code_name = "es" if service == "elasticsearch" else service
     return HTTPException(
         status_code=503,
@@ -313,9 +242,6 @@ async def require_chat_services() -> None:
 
     Runs before ``POST /api/chat`` opens its stream, so an outage surfaces
     as a clean structured error instead of a half-stream.
-
-    Raises:
-        HTTPException: ``503`` naming the first unreachable service.
     """
     statuses = await check_services(CHAT_REQUIRED_SERVICES)
     for name in CHAT_REQUIRED_SERVICES:
@@ -325,21 +251,12 @@ async def require_chat_services() -> None:
 
 
 def get_services_preflight() -> Callable[[], Awaitable[None]]:
-    """Provide the chat reachability preflight (override seam for tests).
-
-    Returns:
-        ``require_chat_services``.
-    """
+    """Provide the chat reachability preflight."""
     return require_chat_services
 
 
 async def require_graph_chat_services() -> None:
-    """Graph-chat preflight: 503 if a service the graph turn needs is down.
-
-    Raises:
-        HTTPException: ``503`` naming the first unreachable service among
-            ``GRAPH_CHAT_REQUIRED_SERVICES``.
-    """
+    """Graph-chat preflight: 503 if a service the graph turn needs is down."""
     statuses = await check_services(GRAPH_CHAT_REQUIRED_SERVICES)
     for name in GRAPH_CHAT_REQUIRED_SERVICES:
         status = statuses[name]
@@ -348,11 +265,7 @@ async def require_graph_chat_services() -> None:
 
 
 def get_graph_chat_preflight() -> Callable[[], Awaitable[None]]:
-    """Provide the graph-chat reachability preflight (override seam for tests).
-
-    Returns:
-        ``require_graph_chat_services``.
-    """
+    """Provide the graph-chat reachability preflight."""
     return require_graph_chat_services
 
 
@@ -363,9 +276,6 @@ async def require_ingest_services() -> None:
     when ``CONTEXTUALIZE`` is on (the identity path never calls it). Runs
     before ``POST /api/ingest`` spawns the background run, so an outage is
     a clean structured error instead of an instantly failed run.
-
-    Raises:
-        HTTPException: ``503`` naming the first unreachable service.
     """
     required: tuple[str, ...] = ("postgres", "elasticsearch", "infinity")
     if get_settings().CONTEXTUALIZE:
@@ -378,11 +288,7 @@ async def require_ingest_services() -> None:
 
 
 def get_ingest_preflight() -> Callable[[], Awaitable[None]]:
-    """Provide the ingest reachability preflight (override seam for tests).
-
-    Returns:
-        ``require_ingest_services``.
-    """
+    """Provide the ingest reachability preflight."""
     return require_ingest_services
 
 
@@ -394,9 +300,6 @@ async def require_graph_build_services() -> None:
     Elasticsearch is required (only the stale flag touches postgres, and
     that failure is logged rather than raised). Runs before ``POST
     /api/graph/build`` spawns a run that would otherwise fail hours in.
-
-    Raises:
-        HTTPException: ``503`` naming the first unreachable service.
     """
     required: tuple[str, ...] = ("llamacpp", "infinity")
     statuses = await check_services(required)
@@ -407,15 +310,11 @@ async def require_graph_build_services() -> None:
 
 
 def get_graph_build_preflight() -> Callable[[], Awaitable[None]]:
-    """Provide the graph-build reachability preflight (override seam for tests).
-
-    Returns:
-        ``require_graph_build_services``.
-    """
+    """Provide the graph-build reachability preflight."""
     return require_graph_build_services
 
 
-# What each backup operation touches (ADR-019). None of them calls a model
+# What each backup operation touches. None of them calls a model
 # service — that is the point of a backup — so the set is just the stores
 # the operation reads or writes: a RAG export reads the rows (and the
 # corpus-stale flag beside them) from postgres, and nothing else; a RAG
@@ -439,12 +338,7 @@ async def require_backup_services(corpus: str, operation: str) -> None:
     Runs before ``POST /api/backups/{corpus}/…`` spawns the run, so an
     outage is a clean structured error instead of an instantly failed run.
 
-    Args:
-        corpus: The corpus being backed up (``rag`` | ``graph``).
-        operation: The backup operation (``export`` | ``restore``).
-
     Raises:
-        HTTPException: ``503`` naming the first unreachable service.
         KeyError: If the ``(corpus, operation)`` pair has no requirements on
             record (a route/contract mismatch — never a user error).
     """
@@ -457,11 +351,7 @@ async def require_backup_services(corpus: str, operation: str) -> None:
 
 
 def get_backup_preflight() -> Callable[[str, str], Awaitable[None]]:
-    """Provide the backup reachability preflight (override seam for tests).
-
-    Returns:
-        ``require_backup_services``, called with ``(corpus, operation)``.
-    """
+    """Provide the backup reachability preflight."""
     return require_backup_services
 
 
@@ -475,12 +365,6 @@ def corpus_busy_error(error: CorpusBusy) -> HTTPException:
     The one envelope every route uses — an ingest or build start, a backup
     start, a document or graph-source delete — so the code and the message
     (which names the holder) never drift between them.
-
-    Args:
-        error: The gate's refusal.
-
-    Returns:
-        The ``409 corpus_busy`` to raise.
     """
     return HTTPException(status_code=409, detail={"code": "corpus_busy", "message": str(error)})
 
@@ -491,13 +375,6 @@ def refuse_corpus_busy(gate: CorpusGate, operations: Collection[Operation]) -> N
     For routes that write outside any run (the deletes) and so conflict
     with only some of the gate's holders; checked before any store is
     touched, without claiming the corpus.
-
-    Args:
-        gate: The corpus's write gate.
-        operations: The holders that refuse the request.
-
-    Raises:
-        HTTPException: ``409 corpus_busy``, naming the holder.
     """
     try:
         gate.ensure_not_held_by(operations)
@@ -512,12 +389,6 @@ def refuse_corpus_restoring(gate: CorpusGate) -> None:
     in, the corpus is empty, half-loaded, or about to be replaced — and a
     RAG restore's ``TRUNCATE`` holds both tables, so a query would hang for
     the whole load instead of answering.
-
-    Args:
-        gate: The write gate of the corpus the request would read.
-
-    Raises:
-        HTTPException: ``503 corpus_restoring``, naming the corpus.
     """
     if gate.holder == "restore":
         noun = _CORPUS_NOUNS.get(gate.corpus, gate.corpus)
@@ -542,12 +413,5 @@ def require_rag_readable(gates: GatesDep) -> None:
     Attached to every route that queries those tables (the document list,
     the page previews), so none of them parks a worker thread on the
     restore's table lock for the length of the load.
-
-    Args:
-        gates: The process's per-corpus write gates.
-
-    Raises:
-        HTTPException: ``503 corpus_restoring`` while a restore holds the
-            document corpus.
     """
     refuse_corpus_restoring(gates["rag"])

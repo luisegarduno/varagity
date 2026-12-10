@@ -1,11 +1,15 @@
 /**
- * Typed client for the Varagity HTTP API (spec_v2 §4).
+ * Typed client for the Varagity HTTP API.
  *
  * Every wire shape is re-exported from the generated `lib/types.ts`
- * (`bun run gen:types` against the live `/openapi.json`) — nothing here is
- * hand-maintained. `streamChat` speaks the POST-SSE chat protocol:
- * `fetch()` → `response.body` → `eventsource-parser`, because the native
- * `EventSource` is GET-only and cannot carry the JSON request body.
+ * (`bun run gen:types`, from the `golden-docs/openapi.json` snapshot) —
+ * nothing here is hand-maintained. Each REST wrapper is one route: a non-2xx
+ * answer throws an {@link ApiError} carrying the envelope's `code`, and the
+ * codes a route can answer sit on its operation in `lib/types.ts`, so a
+ * wrapper's note says only what the caller can't read there. `streamChat`
+ * speaks the POST-SSE chat protocol: `fetch()` → `response.body` →
+ * `eventsource-parser`, because the native `EventSource` is GET-only and
+ * cannot carry the JSON request body.
  */
 import { EventSourceParserStream } from "eventsource-parser/stream";
 
@@ -75,10 +79,10 @@ export type BackupLogEvent = Schemas["BackupLogEvent"];
 export type EvalRun = Schemas["EvalRunOut"];
 export type EvalRunResponse = Schemas["EvalRunResponse"];
 
-/** Which corpus a chat turn targets (`ChatRequest.corpus`, spec_graphrag §4.2). */
+/** Which corpus a chat turn targets (`ChatRequest.corpus`). */
 export type TargetCorpus = NonNullable<ChatRequest["corpus"]>;
 
-/** A JSON scalar a setting value can take on the wire (spec_v2 §4.7). */
+/** A JSON scalar a setting value can take on the wire. */
 export type SettingValue = boolean | number | string;
 
 /**
@@ -101,7 +105,6 @@ export class ApiError extends Error {
   }
 }
 
-/** Parse a failed response's error envelope into an {@link ApiError}. */
 async function toApiError(response: Response): Promise<ApiError> {
   let code = `http_${response.status}`;
   let message = response.statusText || `Request failed (${response.status})`;
@@ -185,12 +188,12 @@ export function setConversationGroup(
   });
 }
 
-/** Fetch the static capabilities + upload constraints (spec_v2 §4.2). */
+/** Fetch the static capabilities + upload constraints. */
 export function getConfig(): Promise<ConfigResponse> {
   return request("/api/config");
 }
 
-/** Fetch the effective settings catalog + the corpus-stale flag (§4.7). */
+/** Fetch the effective settings catalog + the corpus-stale flag. */
 export function getSettings(): Promise<SettingsResponse> {
   return request("/api/settings");
 }
@@ -217,8 +220,8 @@ export function listDocuments(): Promise<DocumentOut[]> {
 /**
  * Upload files into the corpus directory (no auto-ingest). The browser
  * sets the multipart boundary itself, so no content-type header here.
- * `paths` (folder uploads, spec_v3 §5.2) pairs one relative path per file,
- * positionally — the server rejects the batch when the lengths differ.
+ * `paths` (folder uploads) pairs one relative path per file, positionally —
+ * the server rejects the batch when the lengths differ.
  * Each file's `lastModified` rides along the same way (`modified`, epoch
  * ms) so stored files keep the document's clock, not the upload instant.
  */
@@ -229,8 +232,6 @@ export async function uploadDocuments(
   const form = new FormData();
   for (const file of files) form.append("files", file, file.name);
   if (paths != null) for (const path of paths) form.append("paths", path);
-  // The document's own clock (epoch ms): the server restamps each stored
-  // file's mtime so `file_modified_at` provenance survives the upload.
   for (const file of files) form.append("modified", String(file.lastModified));
   const response = await fetch(`${API_URL}/api/documents`, {
     method: "POST",
@@ -263,10 +264,10 @@ export function deleteDocuments(
 }
 
 /**
- * Locate a chunk's text in its source document for the page preview
- * (ADR-010). Every degradable condition (file changed, format
- * unsupported, no text match, …) comes back `200 available:false` with a
- * `reason` — only an unknown `doc_id` rejects.
+ * Locate a chunk's text in its source document for the page preview.
+ * Every degradable condition (file changed, format unsupported, no text
+ * match, …) comes back `200 available:false` with a `reason` — only an
+ * unknown `doc_id` rejects.
  */
 export function locatePreview(
   docId: string,
@@ -287,7 +288,7 @@ export function previewPageUrl(docId: string, page: number): string {
   return `${API_URL}/api/documents/${encodeURIComponent(docId)}/preview/page/${page}`;
 }
 
-/** Trigger a background ingest run; 409s while one is in flight. */
+/** Trigger a background ingest run. */
 export function startIngest(reingest: boolean): Promise<IngestRun> {
   return request("/api/ingest", {
     method: "POST",
@@ -296,9 +297,9 @@ export function startIngest(reingest: boolean): Promise<IngestRun> {
 }
 
 /**
- * The graph's size, staleness, and build state (spec_graphrag §5.2) — the
- * Graph RAG tab's poll surface. Answers `200` even with the subsystem off
- * (`enabled: false`), so the tab can render honestly rather than error.
+ * The graph's size, staleness, and build state. Answers `200` even with the
+ * subsystem off (`enabled: false`), so the tab can render honestly rather
+ * than error.
  */
 export function graphStatus(): Promise<GraphStatus> {
   return request("/api/graph/status");
@@ -317,7 +318,6 @@ export function graphDocuments(): Promise<GraphDocument[]> {
  * stored bytes and answers `unsupported_graph_source`), no relative paths
  * (the graph corpus is flat), and no `modified` restamp (nothing reads a
  * graph source's mtime as provenance — the messages carry their own).
- * `403 graph_disabled` while the kill switch is off.
  */
 export async function uploadGraphDocuments(
   files: File[],
@@ -352,7 +352,7 @@ export function deleteGraphDocument(
  *
  * Also how a killed build **resumes**: the engine keeps document statuses
  * on disk, so pressing Build again finishes the work instead of repeating
- * it. `409` while one is in flight, `403` while the kill switch is off.
+ * it.
  */
 export function startGraphBuild(
   body: Partial<GraphBuildRequest> = {},
@@ -364,15 +364,10 @@ export function startGraphBuild(
 }
 
 /**
- * Read a drawable slice of the graph (spec_graphrag §4.4) — the graph
- * view's whole data source.
+ * Read a drawable slice of the graph — the graph view's whole data source.
  *
- * The default is the *whole* graph, degree-ordered so the cap keeps the
- * most connected entities; `truncated` says when the cap bit, and the view
- * surfaces that rather than implying it drew everything. An unbuilt graph
- * answers an empty slice (not an error); the kill switch answers
- * `403 graph_disabled`, and an unopenable engine `503 graph_unavailable` —
- * three states the view must tell apart.
+ * An unbuilt graph answers an empty slice, not an error: unbuilt, disabled
+ * and broken are three states the view must tell apart.
  */
 export function graphExport(
   options: { label?: string; maxDepth?: number; maxNodes?: number } = {},
@@ -390,9 +385,6 @@ export function graphExport(
 /**
  * Inspect one entity: its summary, its immediate relations, and the
  * transcript days it was extracted from (the drill-down).
- *
- * `404 entity_not_found` for a name the graph does not hold — which
- * includes every name while the graph is unbuilt.
  */
 export function graphEntity(name: string): Promise<GraphEntityDetail> {
   const encoded = name.split("/").map(encodeURIComponent).join("/");
@@ -400,20 +392,15 @@ export function graphEntity(name: string): Promise<GraphEntityDetail> {
 }
 
 /**
- * List the backup bundles in a corpus's reserved `varagity-exports/` folder
- * (ADR-019), newest first — each with its `bundle.json` summary, or a
- * `null` manifest for a zip that isn't a readable Varagity backup.
+ * List the backup bundles in a corpus's reserved `varagity-exports/` folder,
+ * newest first — each with its `bundle.json` summary, or a `null` manifest
+ * for a zip that isn't a readable Varagity backup.
  */
 export function listBackups(corpus: TargetCorpus): Promise<BundleOut[]> {
   return request(`/api/backups/${corpus}`);
 }
 
-/**
- * Start exporting a corpus into a new bundle and return the run handle.
- *
- * `409 corpus_busy` while any operation (another export included) holds the
- * corpus, `422 nothing_to_export` when it is empty.
- */
+/** Start exporting a corpus into a new bundle and return the run handle. */
 export function startExport(corpus: TargetCorpus): Promise<BackupRun> {
   return request(`/api/backups/${corpus}/export`, { method: "POST" });
 }
@@ -422,14 +409,10 @@ export function startExport(corpus: TargetCorpus): Promise<BackupRun> {
  * Start restoring a corpus from one of its bundles and return the run handle.
  *
  * Restore **replaces** the corpus with the bundle's rows (no reprocessing).
- * Everything a cheap look can see answers before the run exists:
- * `404 bundle_not_found`, `409 corpus_busy` (another operation holds the
- * corpus, or an ingest in another process holds its lock),
- * `422 bundle_invalid` (unsound, or found damaged by an earlier restore) and
- * `422 bundle_incompatible` (another embedding model, dimension, corpus or
- * format version). The run itself checks every member's sha256 as it loads
- * the bundle: a bundle damaged inside an intact zip fails its first run with
- * the corpus untouched, and is refused here from then on.
+ * Everything a cheap look can see is refused before the run exists; the run
+ * itself checks every member's sha256 as it loads the bundle, so a bundle
+ * damaged inside an intact zip fails its first run with the corpus
+ * untouched, and is refused here from then on.
  */
 export function startRestore(corpus: TargetCorpus, name: string): Promise<BackupRun> {
   const body: BackupRestoreRequest = { name };
@@ -460,12 +443,8 @@ export function listEvalRuns(): Promise<EvalRun[]> {
 
 /**
  * Open one saved eval run: the row the list shows for it, and its file as
- * written (`document`, which `lib/evals.ts` interprets).
- *
- * `404 eval_run_not_found` for a name that is no saved run, and
- * `422 eval_run_unreadable` for a run whose file is not a JSON object the
- * API can send — one caught half-written, or holding text that isn't UTF-8
- * or nesting too deep: the runs the list shows as kind `unreadable`.
+ * written (`document`, which `lib/evals.ts` interprets). The runs the list
+ * shows as kind `unreadable` are the ones that won't open.
  */
 export function getEvalRun(name: string): Promise<EvalRunResponse> {
   return request(`/api/evals/${encodeURIComponent(name)}`);
@@ -473,11 +452,11 @@ export function getEvalRun(name: string): Promise<EvalRunResponse> {
 
 /**
  * One parsed frame of the chat SSE protocol, discriminated on the event
- * name (spec_v2 §4.3): `retrieval` → `reasoning`/`token` deltas → `done`,
- * with `error` as the in-band mid-stream failure. Throttled `stats`
- * frames (live decode throughput) interleave with the deltas — but only
- * when the model server reports its own timings (llama.cpp does), so a
- * turn with zero `stats` frames is normal, not stalled.
+ * name: `retrieval` → `reasoning`/`token` deltas → `done`, with `error` as
+ * the in-band mid-stream failure. Throttled `stats` frames (live decode
+ * throughput) interleave with the deltas — but only when the model server
+ * reports its own timings (llama.cpp does), so a turn with zero `stats`
+ * frames is normal, not stalled.
  */
 export type ChatEvent =
   | { type: "retrieval"; data: RetrievalEvent }
@@ -497,9 +476,9 @@ const CHAT_EVENT_NAMES = new Set([
 ]);
 
 /**
- * One parsed frame of the ingest-status SSE protocol (spec_v2 §4.2):
- * a `status` snapshot first, `progress`/`log` frames while running, and a
- * terminal `status` carrying the summary.
+ * One parsed frame of the ingest-status SSE protocol: a `status` snapshot
+ * first, `progress`/`log` frames while running, and a terminal `status`
+ * carrying the summary.
  */
 export type IngestEvent =
   | { type: "status"; data: IngestStatusEvent }
@@ -509,10 +488,10 @@ export type IngestEvent =
 const INGEST_EVENT_NAMES = new Set(["status", "progress", "log"]);
 
 /**
- * One parsed frame of the graph-build SSE protocol (spec_graphrag §5.2) —
- * the ingest-status protocol's twin, with a graph build's two clocks:
- * `scan`/`parse` walk the corpus in seconds, then `index`/`process` sample
- * the engine's own document statuses for hours.
+ * One parsed frame of the graph-build SSE protocol — the ingest-status
+ * protocol's twin, with a graph build's two clocks: `scan`/`parse` walk the
+ * corpus in seconds, then `index`/`process` sample the engine's own document
+ * statuses for hours.
  */
 export type GraphBuildEvent =
   | { type: "status"; data: GraphBuildStatusEvent }
@@ -522,7 +501,7 @@ export type GraphBuildEvent =
 const GRAPH_BUILD_EVENT_NAMES = new Set(["status", "progress", "log"]);
 
 /**
- * One parsed frame of the backup-status SSE protocol (ADR-019) — the ingest
+ * One parsed frame of the backup-status SSE protocol — the ingest
  * protocol's shape again: a `status` snapshot, `progress` per stage, relayed
  * `log` lines, and a terminal `status` carrying the saved path and summary.
  */
@@ -658,10 +637,10 @@ export async function* streamBackupStatus(
 /**
  * Ask one question over `POST /api/chat` and yield its SSE events.
  *
- * Failures *before* the stream opens (503 dependency down, 404 unknown
- * conversation, 422) throw an {@link ApiError}; failures after arrive as an
- * in-band `error` event. Abort the `signal` to stop generation server-side
- * (the flow notices between tokens and frees the GPU).
+ * Failures *before* the stream opens throw an {@link ApiError}; failures
+ * after arrive as an in-band `error` event. Abort the `signal` to stop
+ * generation server-side (the flow notices between tokens and frees the
+ * GPU).
  */
 export async function* streamChat(
   requestBody: ChatRequest,

@@ -119,7 +119,7 @@ class TestGetSettings:
     async def test_the_graph_stale_flag_is_reported_alongside_the_corpus_one(
         self, app: FastAPI, store_state: dict[str, Any]
     ) -> None:
-        """★ Two corpora, two staleness stories — neither may speak for the other."""
+        """Two corpora, two staleness stories — neither may speak for the other."""
         store_state["graph_stale"] = True
         body = (await get_catalog(app)).json()
         assert (body["corpus_stale"], body["graph_stale"]) == (False, True)
@@ -242,7 +242,7 @@ class TestCorpusStale:
     async def test_a_change_during_a_restore_flags_stale_without_counting(
         self, store_state: dict[str, Any]
     ) -> None:
-        """★ The restore's TRUNCATE holds the table: counting it would hang the PATCH.
+        """The restore's TRUNCATE holds the table: counting it would hang the PATCH.
 
         The flag is set without the count — the restore then writes the flag
         its bundle implies against the settings current at its end, and a

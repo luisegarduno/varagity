@@ -16,8 +16,8 @@ const AUTO_TITLE_DELAY_MS = 4000;
 /**
  * Translates the window buses (`lib/*-bus.ts`) into cache invalidations.
  *
- * Mutating surfaces stay decoupled — they still just call `notify*()` — but
- * the refetching is one concern in one always-mounted place instead of a
+ * Mutating surfaces stay decoupled — they only call `notify*()` — and the
+ * refetching is one concern in one always-mounted place instead of a
  * subscription in every reader. Mounted by the root layout, so an
  * invalidation reaches the cache whether or not the sidebar, the drawer, or
  * the corpus page happens to be on screen.

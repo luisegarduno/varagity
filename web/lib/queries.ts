@@ -5,9 +5,10 @@
  * same data shares one cache entry and one in-flight request: the sidebar
  * and the ⌘K palette read the same conversation list, the settings drawer
  * and the composer's quick-toggles the same catalog. Mutations elsewhere
- * announce themselves on the window buses (`lib/*-bus.ts`), whose
- * subscribers turn the event into `invalidateQueries` against these keys —
- * the buses stayed the seam, the refetching moved into the cache.
+ * announce themselves on the window buses (`lib/*-bus.ts`), and
+ * `QueryBusBridge` turns each event into `invalidateQueries` against these
+ * keys. A factory sets `staleTime` or `retry` only where its dataset differs
+ * from the client defaults (`components/query-provider.tsx`), and says why.
  *
  * Keys are namespaced so the conversation *list* and a conversation's
  * *transcript* invalidate independently: a persisted turn re-orders the
@@ -70,9 +71,9 @@ export const queryKeys = {
   preview: (docId: string, chunkKey: string) =>
     ["preview", docId, chunkKey] as const,
   /**
-   * One corpus's backup bundles (ADR-019). Its own `backups` prefix, so an
-   * export's invalidation never reaches the document table or the graph
-   * keys — nor the other corpus's bundle list.
+   * One corpus's backup bundles. Its own `backups` prefix, so an export's
+   * invalidation never reaches the document table or the graph keys — nor
+   * the other corpus's bundle list.
    */
   backups: (corpus: TargetCorpus) => ["backups", corpus] as const,
   /**
@@ -121,7 +122,7 @@ export function configQuery() {
   });
 }
 
-/** The effective settings catalog + the corpus-stale flag (spec_v2 §4.7). */
+/** The effective settings catalog + the corpus-stale flag. */
 export function settingsQuery() {
   return queryOptions({
     queryKey: queryKeys.settings,
@@ -138,12 +139,11 @@ export function documentsQuery() {
 }
 
 /**
- * The graph's size, staleness, and build state (spec_graphrag §5.2).
+ * The graph's size, staleness, and build state.
  *
- * The Graph RAG tab's poll: a short `staleTime` because a running build
- * grows the entity/relation counts continuously, and the tab is the one
- * place watching them. Never `Infinity` — unlike the config, this dataset
- * changes while the user looks at it.
+ * A short `staleTime` because a running build grows the entity/relation
+ * counts continuously. Nothing polls it: the tab reads it again on a remount
+ * or a window focus, and after a build, an upload, a delete or a restore.
  */
 export function graphStatusQuery() {
   return queryOptions({
@@ -162,14 +162,14 @@ export function graphDocumentsQuery() {
 }
 
 /**
- * The drawable graph slice (spec_graphrag §4.4).
+ * The drawable graph slice.
  *
  * Long `staleTime`: a slice costs a graph walk server-side and a layout
  * client-side. Nothing invalidates it on a completed build and nothing
  * needs to — a build runs for minutes at least, so the view is always
  * stale by the time anyone navigates back to it, and the mount refetches.
- * A `403`/`404`/`503` here is a *state the view renders* (disabled,
- * unbuilt, broken), so retrying would only delay saying so.
+ * A `403` or `503` here is a *state the view renders* (disabled, broken),
+ * so retrying would only delay saying so.
  */
 export function graphExportQuery(maxNodes: number) {
   return queryOptions({
@@ -232,10 +232,10 @@ export function evalRunQuery(name: string) {
 }
 
 /**
- * Where one chunk's text lives in its source document (ADR-010). The
- * preview component mounts on first expand — mounting is the fetch
- * trigger — and `doc_id` is content-hashed, so a located page can never
- * go stale: cache it for the life of the tab and re-expand instantly.
+ * Where one chunk's text lives in its source document. The preview
+ * component mounts on first expand — mounting is the fetch trigger — and
+ * `doc_id` is content-hashed, so a located page can never go stale: cache it
+ * for the life of the tab and re-expand instantly.
  */
 export function previewQuery(docId: string, chunkKey: string, text: string) {
   return queryOptions({

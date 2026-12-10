@@ -1,55 +1,12 @@
-"""Graph routes: corpus upload/list/delete, build, status, export (§5.2, §4.4).
+"""Graph routes: corpus upload/list/delete, build, status, export.
 
-The Graph RAG tab's whole server surface, and the deliberate mirror of the
-chunk-RAG corpus routes (``varagity.api.routes.documents`` +
-``varagity.api.routes.ingest``) with the differences the subject matter
-forces:
-
-* **Uploads are sniffed, not allow-listed.** ``ALLOWED_EXTENSIONS`` governs
-  the chunk-RAG corpus and says nothing here (``.db`` isn't even in it);
-  what decides is whether a registered
-  ``varagity.graph.sources.base.MessageSource`` claims the *stored
-  bytes* — the ``imessage`` probe checks the SQLite magic header and the
-  presence of a ``message`` table (behind a cheap ``.db`` suffix gate of its
-  own). A file that lands and then fails the sniff is removed again and
-  reported as ``unsupported_graph_source``. The cap is its own setting
-  (``GRAPH_UPLOAD_MAX_MB``, default 4 GB): a decade of iMessage history is
-  one enormous file, where the corpus cap is document-sized.
-  **WAL sidecars are first-class**: a live ``chat.db`` keeps recent messages
-  in ``chat.db-wal``, so copying all three files (``.db``, ``-wal``,
-  ``-shm``) is the documented rule — the sidecars are stored beside their
-  database and never sniffed on their own.
-* **The listing is a directory scan**, not a table read. The graph's own
-  record of what it indexed lives in the engine's workdir manifest; what
-  this tab has to show is what is on disk, including files the user dropped
-  in that no source claims. Parse summaries come from the last build's scan
-  (parsing a multi-gigabyte database is a build's job, not a GET's).
-* **Deleting a source file flags the graph stale.** The graph still holds
-  that file's messages — only a ``reingest`` rebuild retracts them — so the
-  flag is set and the tab says so (stage-2 decision #16). A delete is
-  refused (``409 corpus_busy``) while a backup restore holds the graph: the
-  restore ends by writing the flag its bundle recorded, which would silently
-  undo the delete's.
-* **The reserved ``varagity-exports/`` folder is not corpus** (ADR-019): the
-  graph's backup bundles live there, so the listing never shows them, the
-  delete never removes one (it would flag the graph stale for a file that
-  was never a source), and the build's scan never counts them.
-* **Builds are API-only** (stage-2 decision #4): the engine's storages are
-  single-writer per working directory, and this process owns them. There is
-  deliberately no CLI graph build.
-* **Reading the graph never builds one.** The export and entity-detail
-  routes — the graph view's data source (spec_graphrag §4.4) — skip the
-  engine entirely when the working directory does not exist, because
-  opening a session creates the storages and pays the tokenizer's startup.
-  A page load must not turn "nothing indexed yet" into an initialized
-  workdir.
-
-``GRAPH_ENABLED=false`` turns every entry point that *acts on* the graph —
-upload, build, and the two read routes the view draws from — into a
-structured ``403 graph_disabled`` (ADR-017's degrade semantics: never a
-silent no-op). Listing, deleting, and the status poll keep working, because
-a disabled graph still has a corpus directory to manage and a tab that must
-render honestly.
+The Graph RAG tab's server surface, mirroring the chunk-RAG corpus routes
+(``documents`` + ``ingest``) except where the subject matter forces a
+difference. Uploads have their own cap (``GRAPH_UPLOAD_MAX_MB``, default
+4 GB): a decade of iMessage history is one enormous file, where the corpus
+cap is document-sized. Builds are API-only: the engine's storages are
+single-writer per working directory and this process owns them, so there
+is deliberately no CLI graph build.
 """
 
 import logging
@@ -102,10 +59,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["graph"])
 
-# The graph view's ceiling (stage-2 decision #19; raised 2026-08-10). The
-# decision sized it from the eval corpus (347 entities per 10k messages);
-# the real archive's graph outgrew the old 1 000-node default slice, so the
-# owner raised the drawn slice to 5 000. Still finite on purpose: a browser
+# The graph view's ceiling. A 1 000-node slice was sized from the eval
+# corpus (347 entities per 10k messages); the real archive's graph outgrew
+# it, so the drawn slice is 5 000. Still finite on purpose: a browser
 # asked to lay out an unbounded WebGL graph is a hung tab, and the honest
 # answer to "more than this" is `truncated`, not a slow page. The engine
 # clamps every slice to its import-time `MAX_GRAPH_NODES`, so the adapter
@@ -138,14 +94,14 @@ def _require_enabled() -> None:
 
     Everything that *acts on* the graph — uploading a source, building, and
     reading the graph itself for the view — is refused; the honest reporting
-    surfaces (the corpus listing, the delete, the status poll) keep working,
+    surfaces (the corpus listing, the delete, the status route) keep working,
     because a disabled graph still has a corpus directory to manage and a
     tab that must explain itself.
 
     Raises:
         HTTPException: ``403 graph_disabled`` when ``GRAPH_ENABLED`` is
             false. A structured refusal, not a silent no-op: the caller
-            asked for the graph and nothing happened (ADR-017).
+            asked for the graph and nothing happened.
     """
     if not get_settings().GRAPH_ENABLED:
         raise HTTPException(
@@ -159,29 +115,13 @@ def _require_enabled() -> None:
 
 
 def _is_sidecar(name: str) -> bool:
-    """Report whether a file name is a SQLite sidecar rather than a database.
-
-    Args:
-        name: The stored file's name.
-
-    Returns:
-        ``True`` for ``…-wal`` / ``-shm`` / ``-journal`` companions.
-    """
     return any(name.endswith(suffix) for suffix in _SIDECAR_SUFFIXES)
 
 
 def _sniff_stored(result: UploadedFileOut, graph_root: Path) -> UploadedFileOut:
     """Confirm a just-stored upload really is a graph source, or remove it.
 
-    Args:
-        result: The write outcome from the shared upload path.
-        graph_root: The resolved ``GRAPH_DOCS_PATH``.
-
-    Returns:
-        The outcome unchanged when the file is a sidecar or a registered
-        source claims it; otherwise a rejection carrying
-        ``unsupported_graph_source``, with the stored file removed again
-        (a corpus directory must not accumulate files nothing can read).
+    A corpus directory must not accumulate files nothing can read.
     """
     if not result.stored or _is_sidecar(result.file_name):
         return result
@@ -212,12 +152,6 @@ def upload_graph_documents(files: list[UploadFile]) -> GraphUploadResponse:
     sidecars: a live database keeps its most recent messages in the
     write-ahead log, and uploading the ``.db`` alone silently loses them.
     Sidecars are stored beside their database without being sniffed.
-
-    Args:
-        files: The multipart file parts.
-
-    Returns:
-        Per-file outcomes, in upload order.
 
     Raises:
         HTTPException: ``403 graph_disabled`` when the kill switch is off;
@@ -278,20 +212,13 @@ def upload_graph_documents(files: list[UploadFile]) -> GraphUploadResponse:
 
 
 def _as_utc(epoch_seconds: float) -> datetime:
-    """Render a filesystem timestamp as an aware UTC datetime.
-
-    Args:
-        epoch_seconds: The stat result's epoch seconds.
-
-    Returns:
-        The timestamp in UTC (a naive local one would be a lie on the wire).
-    """
+    """Render a filesystem timestamp as aware UTC; a naive local one would lie on the wire."""
     return datetime.fromtimestamp(epoch_seconds, tz=UTC)
 
 
 @router.get("/api/graph/documents")
 def list_graph_documents(runner: RunnerDep) -> list[GraphDocumentOut]:
-    """List every file in the graph corpus directory.
+    """List every file in the graph corpus directory, in path order.
 
     A directory scan, not a table read: the graph's own record of what it
     indexed lives in the engine's workdir, and what this tab must show is
@@ -300,12 +227,6 @@ def list_graph_documents(runner: RunnerDep) -> list[GraphDocumentOut]:
     files no build has scanned carry ``None`` for both, because parsing a
     multi-gigabyte database is a build's job. The reserved
     ``varagity-exports/`` folder's backup bundles are never listed.
-
-    Args:
-        runner: The process-wide graph build runner (holds the last scan).
-
-    Returns:
-        One entry per file, in path order.
     """
     graph_root = Path(get_settings().GRAPH_DOCS_PATH)
     scanned = runner.scanned_documents()
@@ -336,11 +257,6 @@ def _prune_empty_parents(directory: Path, graph_root: Path) -> None:
 
     Best-effort by design, exactly as the corpus route's twin is: ``rmdir``
     refusing a non-empty directory is the stop condition, not an error.
-
-    Args:
-        directory: The deleted file's (resolved) parent directory.
-        graph_root: The resolved ``GRAPH_DOCS_PATH`` — the exclusive upper
-            bound.
     """
     current = directory
     while current != graph_root and current.is_relative_to(graph_root):
@@ -363,15 +279,10 @@ def delete_graph_document(
     Deleting the *source* does not retract what the graph already extracted
     from it — that costs a rebuild — so this sets the graph-stale flag and
     the tab surfaces it, rather than letting the graph and its corpus
-    diverge silently (stage-2 decision #16).
+    diverge silently.
 
     Args:
         name: The file's path relative to ``GRAPH_DOCS_PATH``.
-        store: The per-request app-settings store (the stale flag).
-        gates: The process's per-corpus write gates.
-
-    Returns:
-        What was removed and whether the graph is now flagged stale.
 
     Raises:
         HTTPException: ``409 corpus_busy`` while a backup restore holds the
@@ -430,18 +341,12 @@ async def start_graph_build(
             clears the graph-stale flag), plus the ``message_limit`` /
             ``since`` bounds that make a minutes-long spot check possible on
             an archive whose full build runs for days.
-        runner: The process-wide graph build runner.
-        preflight: The awaitable reachability check (structured 503).
-
-    Returns:
-        The new run's snapshot (state ``running``).
 
     Raises:
         HTTPException: ``403 graph_disabled`` when the kill switch is off;
             ``409 graph_build_running`` while a build is in flight; ``409
-            corpus_busy`` while a graph backup holds the corpus (ADR-019 —
-            the message names it); ``503 <service>_unreachable`` when a
-            required model service is down.
+            corpus_busy`` while a graph backup holds the corpus; ``503
+            <service>_unreachable`` when a required model service is down.
     """
     _require_enabled()
     await preflight()
@@ -470,12 +375,6 @@ async def graph_build_status(runner: RunnerDep) -> AsyncIterator[ServerSentEvent
     ``varagity.graph`` lines). The stream replays from the start, so a
     browser opened six hours into a backfill renders the same picture one
     opened at the start did.
-
-    Args:
-        runner: The process-wide graph build runner.
-
-    Yields:
-        The framed events, oldest first, then live until terminal.
     """
     async for event, payload in runner.subscribe():
         yield ServerSentEvent(event=event, data=payload)
@@ -483,26 +382,17 @@ async def graph_build_status(runner: RunnerDep) -> AsyncIterator[ServerSentEvent
 
 @router.get("/api/graph/status")
 def graph_status(runner: RunnerDep, service: ServiceDep, store: SettingsStoreDep) -> GraphStatusOut:
-    """Report the graph's size, staleness, and build state (the tab's poll).
+    """Report the graph's size, staleness, and build state.
 
     Reads the workdir's summary sidecar rather than the graph itself, so a
-    poll never walks a multi-megabyte graphml (stage-2 decision #18), and
-    skips the engine entirely when nothing has been built here — an
-    unbuilt graph must not make a status poll open a session and pay an
-    engine's startup. ``workdir_files`` lists the workdir (a directory
-    read, no file opened) by the graph export's own rule, so the backup
-    panel's "nothing built yet" can never disagree with the export route's
-    ``nothing_to_export``.
-
-    Args:
-        runner: The process-wide graph build runner (build state).
-        service: The process-wide graph service (document statuses).
-        store: The per-request app-settings store (the stale flag).
-
-    Returns:
-        The status snapshot; every size field is ``None``/empty when
-        nothing has been indexed, never a zero that would read like an
-        empty graph.
+    status request never walks a multi-megabyte graphml, and skips the
+    engine entirely when nothing has been built here — an unbuilt graph must
+    not make a status request open a session and pay an engine's startup.
+    ``workdir_files`` lists the workdir (a directory read, no file opened) by
+    the graph export's own rule, so the backup panel's "nothing built yet"
+    can never disagree with the export route's ``nothing_to_export``. Every
+    size field is ``None``/empty when nothing has been indexed, never a zero
+    that would read like an empty graph.
     """
     settings = get_settings()
     status = GraphStatusOut(
@@ -534,16 +424,7 @@ def _read_graph(
     An unbuilt graph answers empty *without opening the engine*: a session
     open creates the storages and pays the tokenizer's startup, which a page
     load must never do to discover there is nothing to draw (the status
-    route's discipline — stage-2 decision #18).
-
-    Args:
-        service: The process-wide graph service.
-        label: Entity name to centre on, or ``"*"`` for the whole graph.
-        max_depth: Hops to walk out from ``label``.
-        max_nodes: Node cap.
-
-    Returns:
-        The slice; empty when nothing has been indexed here yet.
+    route's discipline).
 
     Raises:
         HTTPException: ``503 graph_unavailable`` when the session will not
@@ -563,16 +444,11 @@ def _read_graph(
 
 
 def _node_out(node: GraphExportNode) -> GraphExportNodeOut:
-    """Project one export node onto the wire.
+    """Project one export node onto the wire, deliberately without ``doc_keys``.
 
-    Args:
-        node: The engine-independent record.
-
-    Returns:
-        The wire model — deliberately without ``doc_keys``, which a
-        whole-graph export would carry by the dozen per node for a picture
-        that draws none of them (the entity-detail route resolves them into
-        ``GraphTranscriptRefOut`` instead).
+    A whole-graph export would carry them by the dozen per node for a
+    picture that draws none of them; the entity-detail route resolves them
+    into ``GraphTranscriptRefOut`` instead.
     """
     return GraphExportNodeOut(
         id=node.id,
@@ -583,14 +459,6 @@ def _node_out(node: GraphExportNode) -> GraphExportNodeOut:
 
 
 def _edge_out(edge: GraphExportEdge) -> GraphExportEdgeOut:
-    """Project one export edge onto the wire.
-
-    Args:
-        edge: The engine-independent record.
-
-    Returns:
-        The wire model.
-    """
     return GraphExportEdgeOut(
         id=edge.id,
         source=edge.source,
@@ -607,15 +475,15 @@ def export_graph(
     max_depth: Annotated[int, Query(ge=1, le=_MAX_EXPORT_DEPTH)] = 3,
     max_nodes: Annotated[int, Query(ge=1, le=MAX_EXPORT_NODES)] = MAX_EXPORT_NODES,
 ) -> GraphExportOut:
-    """Read a drawable slice of the graph (spec_graphrag §4.4).
+    """Read a drawable slice of the graph.
 
     The graph view's whole data source. The default is the *whole* graph,
     degree-ordered so the cap keeps the most connected entities, and
     ``truncated`` says when the cap bit — the view surfaces that rather than
-    implying it drew everything.
+    implying it drew everything. An unbuilt graph is an empty slice, not an
+    error.
 
     Args:
-        service: The process-wide graph service.
         label: Entity name to centre the slice on; ``"*"`` (the default)
             takes the whole graph.
         max_depth: Hops to walk out from ``label`` (ignored for ``"*"``).
@@ -624,9 +492,6 @@ def export_graph(
             contract allows). Above it the request is a ``422`` rather than
             a silent clamp: a caller asking for more than the view can
             render should hear so.
-
-    Returns:
-        The slice; empty (not an error) when nothing has been indexed yet.
 
     Raises:
         HTTPException: ``403 graph_disabled`` when the kill switch is off;
@@ -644,15 +509,9 @@ def export_graph(
 def _find_node(export: GraphExport, name: str) -> GraphExportNode | None:
     """Locate the entity a detail request asked for inside its own slice.
 
-    Args:
-        export: The depth-1 slice centred on ``name``.
-        name: The requested entity name.
-
-    Returns:
-        The matching node, or ``None``. Exact first, then case-insensitive:
-        the engine normalizes extracted entity names (upper-casing among
-        them), so a link built from a citation's own spelling must still
-        resolve.
+    Exact first, then case-insensitive: the engine normalizes extracted
+    entity names (upper-casing among them), so a link built from a
+    citation's own spelling must still resolve.
     """
     for node in export.nodes:
         if node.id == name:
@@ -672,13 +531,6 @@ def _transcript_refs(doc_keys: Sequence[str], workdir: Path) -> list[GraphTransc
     re-opening the engine. A key the manifest does not know still renders —
     parsed out of the key itself — because the graph *does* hold it and
     hiding it would be the bigger lie.
-
-    Args:
-        doc_keys: The node's document provenance.
-        workdir: The engine's working directory (where the manifest lives).
-
-    Returns:
-        One card per key, in the engine's own order.
     """
     manifest = load_manifest(workdir)
     refs: list[GraphTranscriptRefOut] = []
@@ -703,7 +555,7 @@ def _transcript_refs(doc_keys: Sequence[str], workdir: Path) -> list[GraphTransc
 def graph_entity(name: str, service: ServiceDep) -> GraphEntityDetailOut:
     """Inspect one entity: its summary, its neighbourhood, its source days.
 
-    The graph view's click-through (spec_graphrag §4.4): a name in the
+    The graph view's click-through: a name in the
     picture resolves to what the engine merged about it, the relations
     around it, and — the drill-down that makes the graph answerable — the
     transcript days it was extracted from.
@@ -713,10 +565,6 @@ def graph_entity(name: str, service: ServiceDep) -> GraphEntityDetailOut:
             slashes). Canonical spelling resolves directly; any other casing
             resolves through a whole-graph lookup, because the engine's own
             label match is exact.
-        service: The process-wide graph service.
-
-    Returns:
-        The entity with its depth-1 relations and its source days.
 
     Raises:
         HTTPException: ``403 graph_disabled`` when the kill switch is off;

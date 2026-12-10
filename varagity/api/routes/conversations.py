@@ -1,9 +1,4 @@
-"""Conversation CRUD routes (spec_v2 §4.2, §4.4).
-
-Thin adapters over ``varagity.stores.conversation_store.ConversationStore`` —
-the endpoints are synchronous on purpose (FastAPI runs them in its threadpool),
-matching the sync psycopg store underneath.
-"""
+"""Conversation CRUD routes, thin adapters over the conversation store."""
 
 from fastapi import APIRouter, HTTPException, Response
 
@@ -20,14 +15,6 @@ router = APIRouter(tags=["conversations"])
 
 
 def _not_found(conversation_id: str) -> HTTPException:
-    """Build the structured 404 for an unknown conversation.
-
-    Args:
-        conversation_id: The id that failed to resolve.
-
-    Returns:
-        The exception carrying the ``{code, message}`` detail dict.
-    """
     return HTTPException(
         status_code=404,
         detail={
@@ -39,14 +26,7 @@ def _not_found(conversation_id: str) -> HTTPException:
 
 @router.get("/api/conversations")
 def list_conversations(store: StoreDep) -> list[ConversationSummaryOut]:
-    """List every conversation, most recently updated first.
-
-    Args:
-        store: The per-request conversation store.
-
-    Returns:
-        Summaries with message counts.
-    """
+    """List every conversation, most recently updated first."""
     return [
         ConversationSummaryOut(**summary.model_dump()) for summary in store.list_conversations()
     ]
@@ -61,24 +41,13 @@ def create_conversation(
     Args:
         payload: Optional explicit title (the first chat turn auto-titles
             otherwise).
-        store: The per-request conversation store.
-
-    Returns:
-        The created conversation's summary.
     """
     return ConversationSummaryOut(**store.create_conversation(payload.title).model_dump())
 
 
 @router.get("/api/conversations/{conversation_id}")
 def get_conversation(conversation_id: str, store: StoreDep) -> ConversationDetailOut:
-    """Fetch a full transcript: messages plus each answer's stored sources.
-
-    Args:
-        conversation_id: The conversation to fetch.
-        store: The per-request conversation store.
-
-    Returns:
-        The transcript, oldest message first.
+    """Fetch a full transcript, oldest message first, with each answer's stored sources.
 
     Raises:
         HTTPException: ``404 conversation_not_found`` for an unknown id.
@@ -99,12 +68,7 @@ def update_conversation(
     the recency-sorted list keeps its order.
 
     Args:
-        conversation_id: The conversation to move.
         payload: The target group (``group_id: null`` ungroups).
-        store: The per-request conversation store.
-
-    Returns:
-        An empty ``204`` response.
 
     Raises:
         HTTPException: ``404 group_not_found`` for an unknown target group;
@@ -120,13 +84,6 @@ def update_conversation(
 @router.delete("/api/conversations/{conversation_id}", status_code=204)
 def delete_conversation(conversation_id: str, store: StoreDep) -> Response:
     """Delete a conversation; messages and sources cascade.
-
-    Args:
-        conversation_id: The conversation to delete.
-        store: The per-request conversation store.
-
-    Returns:
-        An empty ``204`` response.
 
     Raises:
         HTTPException: ``404 conversation_not_found`` for an unknown id.

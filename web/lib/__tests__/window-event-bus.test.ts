@@ -3,8 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWindowEventBus } from "@/lib/window-event-bus";
 
 // A real EventTarget as `window` so dispatch actually reaches listeners;
-// unstubbed back to undefined (the SSR case) after each test, mirroring the
-// display-prefs suite's stubbing style.
+// unstubbed back to undefined (the SSR case) after each test.
 afterEach(() => {
   vi.unstubAllGlobals();
 });

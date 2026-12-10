@@ -2,10 +2,9 @@
 
 Everything runs against doubles: a fake graph service (no engine, no
 workdir), an injected build callable (no Prefect), and a scripted settings
-store (no postgres). What is under test is the machinery this phase added —
-upload sniffing, the directory listing, the stale flag on delete, the
-kill-switch posture, one-build-at-a-time, event replay, the bounded render's
-no-prune rule, and the resume accounting.
+store (no postgres). Under test: upload sniffing, the directory listing,
+the stale flag on delete, the kill-switch posture, one-build-at-a-time,
+event replay, the bounded render's no-prune rule, and the resume accounting.
 """
 
 import asyncio
@@ -47,9 +46,6 @@ from varagity.graph.sources.base import MessageBatch, SourceMessage
 from varagity.pipeline.graph_flow import GraphBatches
 
 TICK = 0.02  # worker-thread scheduling slack for wait loops
-
-
-# ── doubles ────────────────────────────────────────────────────────────
 
 
 class FakeService:
@@ -209,7 +205,7 @@ def make_runner(tmp_path: Path, **kwargs: Any) -> tuple[GraphBuildRunner, FakeSe
     service = kwargs.pop("service", None) or FakeService(tmp_path / "lightrag")
     kwargs.setdefault("on_reingest_complete", lambda: None)
     # Each test gets its own gate, so a run one test leaves behind can never
-    # refuse the next test's build (the ingest tests' rule).
+    # refuse the next test's build.
     kwargs.setdefault("gate", CorpusGate("graph"))
     runner = GraphBuildRunner(kwargs.pop("flow", scripted_flow()), service=service, **kwargs)
     return runner, service
@@ -227,9 +223,6 @@ async def wait_terminal(runner: GraphBuildRunner, timeout: float = 5.0) -> None:
     while (snapshot := runner.snapshot()) is None or snapshot.state == "running":
         assert asyncio.get_running_loop().time() < deadline, "build never finished"
         await asyncio.sleep(TICK)
-
-
-# ── fixtures ───────────────────────────────────────────────────────────
 
 
 _APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=UTC)
@@ -347,9 +340,6 @@ def part(name: str, content: bytes) -> tuple[str, tuple[str, bytes, str]]:
     return ("files", (name, content, "application/octet-stream"))
 
 
-# ── the pure helpers ───────────────────────────────────────────────────
-
-
 class TestScan:
     def test_lists_every_file_including_the_ones_no_source_claims(self, tmp_path: Path) -> None:
         """Sidecars and contacts files are part of what the user dropped in."""
@@ -367,7 +357,7 @@ class TestScan:
         assert scan_graph_corpus(tmp_path / "nope") == []
 
     def test_the_reserved_exports_folder_is_never_scanned(self, tmp_path: Path) -> None:
-        """★ A backup bundle is never corpus (ADR-019) — only the root's own folder, any case."""
+        """A backup bundle is never corpus — only the root's own folder, any case."""
         for name in (
             "chat.db",
             "varagity-exports/varagity-graph-20261108-1315.zip",
@@ -407,7 +397,7 @@ class TestBounds:
         assert apply_bounds(batches, message_limit=None, since=None) == batches
 
     def test_the_cap_keeps_the_newest_messages_across_files(self) -> None:
-        """★ The cap is global, not per file — "N messages", not "N each"."""
+        """The cap is global, not per file — "N messages", not "N each"."""
         kept = apply_bounds(self.batches(), message_limit=3, since=None)
         assert [m.guid for b in kept for m in b.messages] == ["m2", "m3", "m4"]
 
@@ -428,9 +418,6 @@ class TestBounds:
         """doc_id and relative_path are the manifest diff's join keys."""
         kept = apply_bounds(self.batches(), message_limit=1, since=None)
         assert (kept[0].doc_id, kept[0].relative_path) == ("doc-b.db", "b.db")
-
-
-# ── the runner ─────────────────────────────────────────────────────────
 
 
 class TestRunnerLifecycle:
@@ -473,7 +460,7 @@ class TestRunnerLifecycle:
     async def test_an_unparseable_source_is_counted_not_fatal(
         self, graph_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """★ One corrupt export must not cost the rest of an archive."""
+        """One corrupt export must not cost the rest of an archive."""
         write_chat_db(graph_root / "chat.db")
         import varagity.api.graph_runner as runner_module
 
@@ -490,7 +477,7 @@ class TestRunnerLifecycle:
         assert (snapshot.summary.files_parsed, snapshot.summary.files_failed) == (0, 1)
 
     async def test_a_bounded_run_never_prunes(self, graph_root: Path, tmp_path: Path) -> None:
-        """★ Decision #9: a partial render must not delete the rest of the archive."""
+        """A partial render must not delete the rest of the archive."""
         write_chat_db(graph_root / "chat.db")
         runner, service = make_runner(tmp_path)
         started = runner.start(message_limit=1)
@@ -580,7 +567,7 @@ class TestRunnerLifecycle:
     async def test_a_plain_build_never_touches_the_workdir(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ Resume is the normal case: the discipline is not to wipe."""
+        """Resume is the normal case: the discipline is not to wipe."""
         workdir = tmp_path / "lightrag"
         workdir.mkdir()
         (workdir / "kv_store_doc_status.json").write_text("{}")
@@ -594,7 +581,7 @@ class TestRunnerLifecycle:
     async def test_inflight_documents_are_reported_as_resumed(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ A kill/restart must be visible, not mysterious."""
+        """A kill/restart must be visible, not mysterious."""
         service = FakeService(
             tmp_path / "lightrag", statuses={"processed": 4, "failed": 1, "pending": 2}
         )
@@ -629,7 +616,7 @@ class TestRunnerLifecycle:
     async def test_a_plain_build_does_not_clear_stale(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ Only a completed rebuild clears it — the corpus-stale rule's twin."""
+        """Only a completed rebuild clears it — the corpus-stale rule's twin."""
         cleared: list[bool] = []
         runner, _ = make_runner(tmp_path, on_reingest_complete=lambda: cleared.append(True))
         runner.start(reingest=False)
@@ -656,7 +643,7 @@ class TestRunnerLifecycle:
 
 
 class TestCorpusGate:
-    """One writer per corpus: the build is the graph gate's other claimant (ADR-019)."""
+    """One writer per corpus: the build is the graph gate's other claimant."""
 
     async def test_a_build_holds_the_graph_gate_and_frees_it_before_its_terminal_frame(
         self, graph_root: Path, tmp_path: Path
@@ -685,7 +672,7 @@ class TestCorpusGate:
     async def test_the_build_turns_terminal_and_frees_the_corpus_in_one_step(
         self, graph_root: Path, tmp_path: Path, fails: bool
     ) -> None:
-        """★ No start can find the build finished while it still holds the corpus."""
+        """No start can find the build finished while it still holds the corpus."""
 
         class WatchedGate(CorpusGate):
             def __init__(self) -> None:
@@ -718,7 +705,7 @@ class TestCorpusGate:
         with pytest.raises(CorpusBusy, match="an export is running"):
             runner.start()
         assert gate.holder == "export"  # untouched by the refusal
-        assert runner.snapshot() is None  # no run was created
+        assert runner.snapshot() is None
         assert service.builds == []
 
     async def test_a_second_build_keeps_its_own_code_ahead_of_the_gate(
@@ -768,9 +755,6 @@ class TestCorpusGate:
         assert GraphBuildRunner()._gate is get_corpus_gates()["graph"]
 
 
-# ── the routes ─────────────────────────────────────────────────────────
-
-
 class TestUpload:
     async def test_a_real_database_lands_and_is_kept(self, graph_root: Path) -> None:
         source = write_chat_db(graph_root / "probe.db")
@@ -785,7 +769,7 @@ class TestUpload:
         assert (graph_root / "chat.db").exists()
 
     async def test_a_file_no_source_claims_is_removed_again(self, graph_root: Path) -> None:
-        """★ A corpus directory must not accumulate files nothing can read."""
+        """A corpus directory must not accumulate files nothing can read."""
         response = await request(
             make_app(), "POST", "/api/graph/documents", files=[part("notes.db", b"plain text")]
         )
@@ -796,7 +780,7 @@ class TestUpload:
         assert not (graph_root / "notes.db").exists()
 
     async def test_wal_sidecars_ride_along_unsniffed(self, graph_root: Path) -> None:
-        """★ A live chat.db keeps its newest messages in the -wal file."""
+        """A live chat.db keeps its newest messages in the -wal file."""
         source = write_chat_db(graph_root / "probe.db")
         payload = source.read_bytes()
         source.unlink()
@@ -825,7 +809,7 @@ class TestUpload:
         assert "file_too_large" in response.json()["error"]["message"]
 
     async def test_the_corpus_extension_allow_list_does_not_apply(self, graph_root: Path) -> None:
-        """★ ``.db`` is not an ALLOWED_EXTENSIONS entry — the sniff is the gate."""
+        """``.db`` is not an ALLOWED_EXTENSIONS entry — the sniff is the gate."""
         from varagity.config import get_settings
 
         assert ".db" not in get_settings().allowed_extension_set
@@ -940,7 +924,7 @@ class TestDelete:
     async def test_deleting_a_source_flags_the_graph_stale(
         self, graph_root: Path, store: FakeSettingsStore
     ) -> None:
-        """★ The graph keeps those messages until a rebuild — say so."""
+        """The graph keeps those messages until a rebuild — say so."""
         write_chat_db(graph_root / "chat.db")
         response = await request(make_app(store=store), "DELETE", "/api/graph/documents/chat.db")
         assert response.status_code == 200
@@ -968,7 +952,7 @@ class TestDelete:
     async def test_a_path_escaping_the_corpus_is_a_404_not_a_delete(
         self, graph_root: Path, tmp_path: Path, store: FakeSettingsStore
     ) -> None:
-        """★ Containment: the path is data, never authority."""
+        """Containment: the path is data, never authority."""
         outside = tmp_path / "secrets.db"
         outside.write_bytes(b"keep me")
         response = await request(
@@ -988,7 +972,7 @@ class TestDelete:
     async def test_a_backup_bundle_is_never_deleted_as_a_source(
         self, graph_root: Path, store: FakeSettingsStore, name: str
     ) -> None:
-        """★ Deleting one here would flag the graph stale for a file that was never a source."""
+        """Deleting one here would flag the graph stale for a file that was never a source."""
         exports = graph_root / "varagity-exports"
         exports.mkdir()
         bundle = exports / "varagity-graph-20261108-1315.zip"
@@ -1005,7 +989,7 @@ class TestDelete:
     async def test_a_delete_during_a_graph_restore_is_409_and_touches_nothing(
         self, graph_root: Path, store: FakeSettingsStore
     ) -> None:
-        """★ The restore ends by writing its bundle's stale flag — it would undo this delete's."""
+        """The restore ends by writing its bundle's stale flag — it would undo this delete's."""
         write_chat_db(graph_root / "chat.db")
         gates = {"rag": CorpusGate("rag"), "graph": CorpusGate("graph")}
         gates["graph"].claim("restore")
@@ -1065,7 +1049,7 @@ class TestBuildRoute:
     async def test_a_build_during_a_graph_export_is_a_structured_409(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ One writer per corpus: a backup holds the graph while it copies the workdir."""
+        """One writer per corpus: a backup holds the graph while it copies the workdir."""
         gate = CorpusGate("graph")
         gate.claim("export")
         runner, service = make_runner(tmp_path, gate=gate)
@@ -1084,7 +1068,7 @@ class TestBuildRoute:
         response = await request(make_app(runner=runner), "POST", "/api/graph/build", json={})
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "graph_disabled"
-        assert runner.snapshot() is None  # nothing started
+        assert runner.snapshot() is None
 
     async def test_preflight_failure_is_a_structured_503(
         self, graph_root: Path, tmp_path: Path
@@ -1161,7 +1145,7 @@ class TestStatusRoute:
     async def test_an_unbuilt_graph_answers_without_opening_the_engine(
         self, graph_root: Path, tmp_path: Path, store: FakeSettingsStore
     ) -> None:
-        """★ A status poll must not pay an engine's startup on a fresh stack."""
+        """A status poll must not pay an engine's startup on a fresh stack."""
         service = FakeService(tmp_path / "absent", statuses={"processed": 3})
         runner, _ = make_runner(tmp_path)
         response = await request(
@@ -1219,7 +1203,7 @@ class TestStatusRoute:
     async def test_a_silent_graph_still_counts_its_files(
         self, graph_root: Path, tmp_path: Path, store: FakeSettingsStore
     ) -> None:
-        """★ No statuses and no summary, yet files to back up — and to replace.
+        """No statuses and no summary, yet files to back up — and to replace.
 
         The count follows the export's own rule (temp files and anything a
         bundle can't carry are left out), so the panel's "nothing built yet"
@@ -1273,9 +1257,6 @@ class TestStatusRoute:
         finally:
             gate.set()
         await wait_terminal(runner)
-
-
-# ── the graph view's read surface ──────────────────────────────────────
 
 
 def sample_graph(*, truncated: bool = False) -> GraphExport:
@@ -1344,7 +1325,7 @@ class TestExportRoute:
     async def test_provenance_keys_stay_off_the_export_wire(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ Every node would carry dozens of keys for a picture drawing none."""
+        """Every node would carry dozens of keys for a picture drawing none."""
         service = FakeService(built_workdir(tmp_path), graph=sample_graph())
         response = await request(make_app(service=service), "GET", "/api/graph/export")
         assert "doc_keys" not in response.json()["nodes"][0]
@@ -1352,7 +1333,7 @@ class TestExportRoute:
     async def test_truncation_is_passed_through_not_hidden(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ The view must say it drew a slice, never imply it drew everything."""
+        """The view must say it drew a slice, never imply it drew everything."""
         service = FakeService(built_workdir(tmp_path), graph=sample_graph(truncated=True))
         response = await request(make_app(service=service), "GET", "/api/graph/export")
         assert response.json()["truncated"] is True
@@ -1372,7 +1353,7 @@ class TestExportRoute:
     async def test_asking_past_the_ceiling_is_a_422_not_a_silent_clamp(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ A caller asking for more than the view renders should hear so."""
+        """A caller asking for more than the view renders should hear so."""
         service = FakeService(built_workdir(tmp_path), graph=sample_graph())
         response = await request(
             make_app(service=service), "GET", "/api/graph/export?max_nodes=5001"
@@ -1384,7 +1365,7 @@ class TestExportRoute:
     async def test_an_unbuilt_graph_answers_empty_without_opening_the_engine(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ A page load must not initialize a workdir to find it empty."""
+        """A page load must not initialize a workdir to find it empty."""
         service = FakeService(tmp_path / "absent", graph=sample_graph())
         response = await request(make_app(service=service), "GET", "/api/graph/export")
         assert response.status_code == 200
@@ -1392,7 +1373,7 @@ class TestExportRoute:
         assert service.exports == []
 
     def test_the_ceiling_fits_the_engines_import_time_clamp(self) -> None:
-        """★ A ceiling above the engine's import-time clamp is a silent lie.
+        """A ceiling above the engine's import-time clamp is a silent lie.
 
         The engine caps every get_knowledge_graph slice at MAX_GRAPH_NODES
         (read once at import), so an API ceiling above the adapter's pin
@@ -1406,7 +1387,7 @@ class TestExportRoute:
     async def test_an_unopenable_engine_is_a_structured_503(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ "Nothing built" and "engine broken" must not draw the same picture."""
+        """'Nothing built' and 'engine broken' must not draw the same picture."""
         service = FakeService(
             built_workdir(tmp_path), export_raise=GraphUnavailable("storage is locked")
         )
@@ -1444,7 +1425,7 @@ class TestEntityDetailRoute:
     async def test_source_days_resolve_through_the_manifest(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ The manifest is what turns a doc_key into a readable day card."""
+        """The manifest is what turns a doc_key into a readable day card."""
         service = FakeService(built_workdir(tmp_path), graph=sample_graph())
         response = await request(
             make_app(service=service), "GET", "/api/graph/entities/Bob%20Nakamura"
@@ -1467,7 +1448,7 @@ class TestEntityDetailRoute:
     async def test_an_entity_the_engine_normalized_still_resolves(
         self, graph_root: Path, tmp_path: Path
     ) -> None:
-        """★ Names arrive from citations in their own spelling.
+        """Names arrive from citations in their own spelling.
 
         The engine's label lookup is exact, so the wrong casing must resolve
         through the whole-graph fallback, not luck.
@@ -1513,9 +1494,6 @@ class TestEntityDetailRoute:
         assert response.json()["error"]["code"] == "graph_disabled"
 
 
-# ── the settings surface ───────────────────────────────────────────────
-
-
 class TestSettingsSurface:
     def test_the_kill_switch_is_overridable_in_its_own_group(self) -> None:
         from varagity.api.runtime_settings import OVERRIDABLE
@@ -1524,7 +1502,7 @@ class TestSettingsSurface:
         assert (entry.group, entry.reingest_affecting) == ("graph", False)
 
     def test_the_engine_is_not_overridable(self) -> None:
-        """★ Switching engines re-indexes from scratch — a redeploy, not a toggle."""
+        """Switching engines re-indexes from scratch — a redeploy, not a toggle."""
         from varagity.api.runtime_settings import OVERRIDABLE
 
         assert "GRAPH_ENGINE" not in OVERRIDABLE

@@ -1,9 +1,8 @@
 """System routes: liveness/dependency health and static capabilities.
 
-``GET /api/health`` reports per-service reachability; ``GET /api/config``
-exposes the registries and valid ranges the GUI builds its controls from
-(spec_v2 §4.2) — a newly registered retriever/chunker/parser appears here,
-and therefore in the UI, with zero API edits.
+``GET /api/config`` exposes the registries and valid ranges the GUI builds
+its controls from, so a newly registered retriever/chunker/parser appears
+in the UI with zero API edits.
 """
 
 from fastapi import APIRouter
@@ -20,8 +19,7 @@ router = APIRouter(tags=["system"])
 
 ALL_SERVICES = ("llamacpp", "infinity", "postgres", "elasticsearch", "prefect")
 
-# Valid ranges of the numeric query-time knobs (spec_v2 §4.2 "valid
-# ranges"), matching the config.py validators.
+# Valid ranges of the numeric knobs; they must match the config.py validators.
 _RANGES: dict[str, NumericRange] = {
     "top_k": NumericRange(min=1),
     "rerank_top_n": NumericRange(min=1),
@@ -48,9 +46,6 @@ async def health() -> HealthResponse:
     Always ``200`` while the API process is alive — the compose healthcheck
     gates on the process, and per-dependency state lives in the body so a
     flapping backing service doesn't flap the ``api`` container.
-
-    Returns:
-        The aggregate flag and each service's probe outcome.
     """
     services = await check_services(ALL_SERVICES)
     return HealthResponse(ok=all(s.ok for s in services.values()), services=services)
@@ -64,10 +59,6 @@ def config() -> ConfigResponse:
     (``upload_max_mb``, ``allowed_extensions``) are read from the effective
     settings per request so the dropzone always validates against what the
     server enforces (``ALLOWED_EXTENSIONS`` is runtime-overridable).
-
-    Returns:
-        Registry contents (retrievers, chunkers, OCR engines, model types),
-        the numeric knobs' valid ranges, and the upload constraints.
     """
     settings = get_settings()
     return ConfigResponse(

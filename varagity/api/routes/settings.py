@@ -1,15 +1,9 @@
-"""``GET``/``PATCH /api/settings`` — the live settings surface (spec_v2 §4.7).
+"""``GET``/``PATCH /api/settings`` — the live settings surface.
 
-``GET`` returns the full overridable catalog (effective values, groups,
-override/reingest flags, registry-derived choices) plus both staleness
-flags — the chunk corpus' and the graph's;
-``PATCH`` merges new overrides over the active set, validates the
-whole through the config validators, persists to ``app_settings``, clears
-the settings cache (via ``varagity.api.runtime_settings``), and flags
-the corpus stale when a reingest-affecting knob actually changed on a
-non-empty corpus. Query-time knobs take effect on the next question;
-ingest-time knobs surface the v1 "hashes don't change" footgun as the
-"Re-ingest to apply" affordance instead of a silent no-op.
+``PATCH`` flags the corpus stale when a reingest-affecting knob actually
+changed on a non-empty corpus. Query-time knobs take effect on the next
+question; ingest-time knobs don't change content hashes, so they surface as
+the "Re-ingest to apply" affordance instead of a silent no-op.
 """
 
 import logging
@@ -37,17 +31,7 @@ router = APIRouter(tags=["settings"])
 def _catalog(
     settings: Settings, overridden: set[str], corpus_stale: bool, graph_stale: bool
 ) -> SettingsResponse:
-    """Render the overridable catalog in its stable (grouped) order.
-
-    Args:
-        settings: The effective settings.
-        overridden: Names with an active runtime override.
-        corpus_stale: The persisted chunk-corpus stale flag.
-        graph_stale: The persisted graph stale flag.
-
-    Returns:
-        The full response body (shared by ``GET`` and ``PATCH``).
-    """
+    """Render the overridable catalog in its stable (grouped) order."""
     return SettingsResponse(
         settings=[
             SettingOut(
@@ -67,14 +51,7 @@ def _catalog(
 
 @router.get("/api/settings")
 def read_settings(store: SettingsStoreDep) -> SettingsResponse:
-    """Report the effective settings and the corpus-stale flag.
-
-    Args:
-        store: The per-request app-settings store.
-
-    Returns:
-        The overridable catalog with effective (env + override) values.
-    """
+    """Report the effective (env + override) settings and both stale flags."""
     return _catalog(
         get_settings(),
         set(active_overrides()),
@@ -96,17 +73,6 @@ def patch_settings(
     Validation runs on the *merged whole* through every config validator,
     so linked constraints (the fusion weight pair, the rerank bounds) hold
     exactly as they do for ``.env`` — an invalid patch changes nothing.
-
-    Args:
-        payload: The overrides to set or clear.
-        store: The per-request app-settings store (persistence + flag).
-        vector_store: The vector store (the corpus-emptiness check).
-        gates: The process's per-corpus write gates — during a backup
-            restore the emptiness check is skipped (see below).
-
-    Returns:
-        The full post-patch catalog; ``corpus_stale`` reports whether a
-        reingest is now needed.
 
     Raises:
         HTTPException: ``422 unknown_setting`` for a name outside the
@@ -161,8 +127,8 @@ def patch_settings(
         # During a backup restore the tables are held by its TRUNCATE until it
         # commits, so counting them would hang this request for the whole
         # load — and the answer is moot: the restore ends by writing the flag
-        # its bundle implies, judged against the settings current *then*
-        # (ADR-019), so this change is accounted for either way. Flagging now
+        # its bundle implies, judged against the settings current *then*,
+        # so this change is accounted for either way. Flagging now
         # covers a restore that rolls back and leaves the previous rows.
         restoring = gates["rag"].holder == "restore"
         if (

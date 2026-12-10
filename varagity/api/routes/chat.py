@@ -1,30 +1,27 @@
-"""``POST /api/chat`` — the streaming question endpoint (spec_v2 §4.2, §4.3).
+"""``POST /api/chat`` — the streaming question endpoint.
 
 Reuses the pipeline, never reimplements it: the request runs
 ``varagity.pipeline.query_flow.query_stream_flow`` (every stage a
 tracked Prefect task, exactly like the CLI) in a worker thread, while this
 module's async generator relays the flow's callback events to the client as
-typed SSE frames — ``retrieval`` first (the evidence before the prose),
-then ``reasoning``/``token`` deltas, then ``done`` after the turn persists.
+typed SSE frames.
 
-``corpus="graph"`` (spec_graphrag §4.2 — the field a router will later fill)
-swaps the flow for ``varagity.pipeline.graph_flow.graph_query_stream_flow``
-and nothing else: same protocol, same event order, same persistence, with
-the ``retrieval`` event carrying graph evidence instead of chunks. Whether
-the graph *can* answer is settled in ``prepare_chat``, because ADR-017's
-degrade (kill switch off, engine unavailable → answer from the chunk corpus,
-requested corpus still recorded) has to be decided before any evidence is on
-the wire.
+``corpus="graph"`` (the field a router will later fill) swaps the flow for
+``varagity.pipeline.graph_flow.graph_query_stream_flow`` and nothing else:
+same protocol, same event order, same persistence, with the ``retrieval``
+event carrying graph evidence instead of chunks. Whether the graph *can*
+answer is settled in ``prepare_chat``, because the degrade (kill switch
+off, engine unavailable → answer from the chunk corpus, requested corpus
+still recorded) has to be decided before any evidence is on the wire.
 
 Failure surfaces split by stream state: dependency outages and bad
 references are caught by dependencies *before* the stream opens (clean
 structured ``503``/``404``/``422``) — and so is a corpus mid-restore, which
 answers ``503 corpus_restoring`` rather than retrieve from tables that are
-being replaced, or open a graph whose workdir is being swapped (ADR-019);
-anything after the 200 flushed is an in-band ``error`` event. A client
-disconnect cancels this generator, whose cleanup flips the bridge's abort
-flag; the flow notices between tokens and closes the LLM stream, freeing
-the GPU (spec_v2 §4.3 cancellation).
+being replaced, or open a graph whose workdir is being swapped; anything
+after the 200 flushed is an in-band ``error`` event. A client disconnect
+cancels this generator, whose cleanup flips the bridge's abort flag; the
+flow notices between tokens and closes the LLM stream, freeing the GPU.
 """
 
 import asyncio
@@ -114,24 +111,15 @@ class ChatPlan:
     Assembled by ``prepare_chat`` so every failure that *can* be
     detected before streaming is raised while the response status can
     still express it — including the graph degrade decision, which is
-    settled here rather than mid-stream (ADR-017's semantics say a degraded
-    turn answers from the chunk corpus, and by the time evidence has been
-    emitted it is too late to change corpus).
+    settled here rather than mid-stream: a degraded turn answers from the
+    chunk corpus, and by the time evidence has been emitted it is too late
+    to change corpus.
 
     Attributes:
-        payload: The validated request body.
-        retriever: The resolved retrieval method.
-        method: Its registry name (recorded on the turn).
-        top_k: Chunks to retrieve (override or settings default).
         reranked_to: ``RERANK_TOP_N`` when the ``reranked`` method narrows
             the list; ``None`` otherwise.
-        engine: The resolved chat engine (override or
-            ``settings.CHAT_ENGINE``).
-        engine_name: Its registry name (recorded on the turn, like
-            ``method``).
         history: The conversation's recent turns, oldest first (empty for
             a fresh conversation) — the engine's condense input.
-        llm: The chat client.
         store_factory: Conversation-store constructor (persistence runs in
             a worker thread with its own short-lived connection).
         corpus: The corpus the request asked for (``"rag"`` | ``"graph"``),
@@ -182,13 +170,6 @@ class _TurnOutcome:
     is identical. Normalizing once here keeps that shared tail written once.
 
     Attributes:
-        prepared: The chat engine's search/answer query split.
-        answer: The generated, ``<think>``-stripped answer.
-        reasoning: The captured ``<think>`` stream (``""`` when none).
-        aborted: ``True`` when the client disconnected mid-generation.
-        usage: Server-reported token counts, or ``None``.
-        tokens_per_second: Final decode throughput, or ``None``.
-        chunks: The retrieved chunks (empty for a live graph turn).
         retrieval: The graph retrieval (``None`` for a chunk turn and for a
             degraded graph turn — which is exactly what makes the persisted
             ``graph_evidence`` NULL there).
@@ -205,14 +186,6 @@ class _TurnOutcome:
 
     @classmethod
     def from_chunks(cls, state: StreamedQueryState) -> "_TurnOutcome":
-        """Normalize a chunk-RAG turn.
-
-        Args:
-            state: The streaming query flow's state.
-
-        Returns:
-            The outcome.
-        """
         return cls(
             prepared=state["prepared"],
             answer=state["answer"],
@@ -226,14 +199,6 @@ class _TurnOutcome:
 
     @classmethod
     def from_graph(cls, state: StreamedGraphState) -> "_TurnOutcome":
-        """Normalize a graph turn.
-
-        Args:
-            state: The streaming graph flow's state.
-
-        Returns:
-            The outcome.
-        """
         return cls(
             prepared=state["prepared"],
             answer=state["answer"],
@@ -254,12 +219,6 @@ def graph_retrieval_payload(retrieval: GraphRetrieval) -> GraphRetrievalPayload:
     payload, kept for autopsies, not for browsers) and everything past
     ``_EXCERPT_MAX_CHARS`` of each passage — a transcript day can run to
     thousands of characters and the panel shows a card, not a file.
-
-    Args:
-        retrieval: What the graph returned.
-
-    Returns:
-        The wire payload.
     """
     return GraphRetrievalPayload(
         mode=retrieval.mode,
@@ -294,27 +253,14 @@ def graph_evidence(retrieval: GraphRetrieval) -> dict[str, Any]:
 
     The entities and relations, plus the mode that found them — the same
     shape the live event carries, minus the transcripts, which persist as
-    ``message_sources`` rows instead (stage-2 decision #12).
-
-    Args:
-        retrieval: What the graph returned.
-
-    Returns:
-        The JSONB-ready snapshot.
+    ``message_sources`` rows instead.
     """
     payload = graph_retrieval_payload(retrieval)
     return payload.model_dump(mode="json", exclude={"transcripts"})
 
 
 def graph_snapshots(retrieval: GraphRetrieval) -> list[GraphSourceSnapshot]:
-    """Build the persisted evidence rows for the cited transcript days.
-
-    Args:
-        retrieval: What the graph returned.
-
-    Returns:
-        One snapshot per cited transcript day, best first.
-    """
+    """Build the persisted evidence rows for the cited transcript days, best first."""
     return [
         GraphSourceSnapshot(
             doc_key=excerpt.doc_key,
@@ -328,14 +274,6 @@ def graph_snapshots(retrieval: GraphRetrieval) -> list[GraphSourceSnapshot]:
 
 
 def _clip(text: str) -> str:
-    """Cut a transcript passage to its wire/storage budget.
-
-    Args:
-        text: The retrieved passage.
-
-    Returns:
-        The passage, elided at ``_EXCERPT_MAX_CHARS`` when longer.
-    """
     if len(text) <= _EXCERPT_MAX_CHARS:
         return text
     return text[:_EXCERPT_MAX_CHARS].rstrip() + " […]"
@@ -344,9 +282,9 @@ def _clip(text: str) -> str:
 class RecordingEngine:
     """Per-request engine wrapper that records the prepare outcome.
 
-    The SSE ``retrieval`` event carries ``condensed_query`` (spec_v3
-    §4.7), but the flow's ``on_retrieved`` callback only delivers chunks
-    and the flow state only returns after the stream ends — too late. The
+    The SSE ``retrieval`` event carries ``condensed_query``, but the flow's
+    ``on_retrieved`` callback only delivers chunks and the flow state only
+    returns after the stream ends — too late. The
     condense stage runs strictly before retrieval in the same worker
     thread, so a delegating wrapper observes the
     ``varagity.chat.base.PreparedQuery`` exactly when the retrieval
@@ -356,11 +294,7 @@ class RecordingEngine:
     """
 
     def __init__(self, inner: ChatEngine) -> None:
-        """Wrap one resolved engine for one request.
-
-        Args:
-            inner: The registry engine that does the actual preparing.
-        """
+        """Wrap one resolved engine for one request."""
         self._inner = inner
         self.prepared: PreparedQuery | None = None
 
@@ -372,28 +306,16 @@ class RecordingEngine:
         llm: LLMClient | None,
         verbose: int,
     ) -> PreparedQuery:
-        """Delegate to the wrapped engine, keeping its outcome readable.
-
-        Args:
-            query: The user's question, verbatim.
-            history: Prior turns, oldest first.
-            llm: Chat client for engines that condense.
-            verbose: Validated console verbosity.
-
-        Returns:
-            The wrapped engine's split, unchanged.
-        """
+        """Delegate to the wrapped engine, keeping its outcome readable."""
         self.prepared = self._inner.prepare(query, history=history, llm=llm, verbose=verbose)
         return self.prepared
 
     @property
     def condensed_query(self) -> str | None:
-        """The rewritten search query, or ``None`` when none was used.
+        """The rewritten search query.
 
-        Returns:
-            ``search_query`` when the engine condensed this turn; ``None``
-            before the condense stage ran and whenever the search used the
-            user's words verbatim.
+        ``None`` before the condense stage ran and whenever the search used
+        the user's words verbatim.
         """
         if self.prepared is None or not self.prepared.condensed:
             return None
@@ -403,7 +325,7 @@ class RecordingEngine:
 async def _open_graph(service: GraphService) -> GraphService | None:
     """Open the graph session for a graph turn, or decide to degrade.
 
-    ADR-017's degrade semantics, both halves: the kill switch is an INFO
+    The degrade semantics, both halves: the kill switch is an INFO
     (the operator turned it off on purpose), an engine that will not open is
     a WARNING (something is wrong, but a graph question must still be
     answered from what the app *does* have). Neither ever fails the request.
@@ -411,12 +333,6 @@ async def _open_graph(service: GraphService) -> GraphService | None:
     Opening here rather than mid-stream is the point: once the ``retrieval``
     event has been emitted the corpus is committed, so the last moment to
     fall back to chunk RAG is before the stream starts.
-
-    Args:
-        service: The process's graph service.
-
-    Returns:
-        The service when the graph will really answer, else ``None``.
     """
     if not get_settings().GRAPH_ENABLED:
         logger.info(
@@ -466,20 +382,8 @@ async def prepare_chat(
 
     Args:
         payload: The request body (FastAPI shares the parse with the route).
-        llm: The chat client provider.
-        resolve_retriever: The retrieval-method resolver.
-        resolve_engine: The chat-engine resolver.
-        store_factory: The conversation-store factory.
-        services_preflight: The awaitable reachability check (raises the
-            structured 503).
-        graph_service: The process-wide graph service.
         graph_preflight: The graph turn's reachability check (Elasticsearch
             is not on that path).
-        gates: The process's per-corpus write gates (a restore holds its
-            corpus's gate for the whole run).
-
-    Returns:
-        The assembled plan.
 
     Raises:
         HTTPException: ``422 unknown_retrieval_method`` /
@@ -577,9 +481,6 @@ def _swallow_outcome(future: "asyncio.Future[_TurnOutcome]") -> None:
     The stream side stops awaiting the flow when the client disconnects;
     whatever the flow then returns (or raises while winding down) has no
     consumer.
-
-    Args:
-        future: The completed flow future.
     """
     if future.cancelled():
         return
@@ -598,25 +499,16 @@ def _swallow_outcome(future: "asyncio.Future[_TurnOutcome]") -> None:
     },
 )
 async def chat(plan: Annotated[ChatPlan, Depends(prepare_chat)]) -> AsyncIterator[ServerSentEvent]:
-    """Answer one question as a typed SSE stream (spec_v2 §4.3).
+    """Answer one question as a typed SSE stream.
 
-    Event order: ``retrieval`` (the provenance payload) → ``reasoning``/
-    ``token`` deltas, interleaved with throttled ``stats`` frames while the
-    model server reports throughput → ``done`` (ids, full answer, usage +
-    per-stage latency). A failure after the stream opened emits an in-band
-    ``error`` event instead. Aborted turns (client disconnect) persist
-    nothing — the turn is persisted *at* ``done``.
+    A failure after the stream opened emits an in-band ``error`` event.
+    Aborted turns (client disconnect) persist nothing — the turn is
+    persisted *at* ``done``.
 
     ``stats`` is optional in the protocol: it appears only when the model
     server reports its own decode counters (llama.cpp does; see
     ``varagity.models.llm.GenerationTimings``), so clients must treat
     zero ``stats`` frames as normal rather than as a stalled stream.
-
-    Args:
-        plan: The validated request plan.
-
-    Yields:
-        The framed SSE events, in protocol order.
     """
     bridge = EventBridge()
     started = time.monotonic()
@@ -741,12 +633,12 @@ async def chat(plan: Annotated[ChatPlan, Depends(prepare_chat)]) -> AsyncIterato
                     reasoning=outcome.reasoning or None,
                     # NULL = searched verbatim; the engine NAME is recorded
                     # even then, so a degraded condense_context turn (kill
-                    # switch, fallback) stays attributable — spec_v3 §8.
+                    # switch, fallback) stays attributable.
                     condensed_query=(prepared.search_query if prepared.condensed else None),
                     chat_engine=plan.engine_name,
                     sources=outcome.chunks,
                     # Always the *requested* corpus, so a degraded graph turn
-                    # stays attributable the same way (ADR-017); the NULL
+                    # stays attributable the same way; the NULL
                     # graph_evidence beside it is what says it degraded.
                     target_corpus=plan.corpus,
                     graph_evidence=None if retrieval is None else graph_evidence(retrieval),
@@ -785,10 +677,6 @@ def _auto_title_in_background(plan: ChatPlan, conversation_id: str) -> None:
     A reasoning model can take seconds over a one-line title; the client
     already has its answer. The worker owns a short-lived store connection
     and swallows every failure — titling must never break a turn.
-
-    Args:
-        plan: The request plan (store factory + LLM).
-        conversation_id: The conversation to (maybe) title.
     """
 
     def _title() -> None:

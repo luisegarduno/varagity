@@ -1,11 +1,12 @@
 """FastAPI app factory: CORS, lifespan, structured errors, routers.
 
-``create_app`` is served by a single uvicorn worker (plan decision #11):
-``uvicorn varagity.api.main:create_app --factory``. The lifespan warms the
-registries, runs the idempotent migration runner (so an existing ``pgdata``
-volume gains the v2 tables without ``down -v``), and replays persisted
-runtime setting overrides (spec_v2 §4.7); every error response carries the
-``{error: {code, message}}`` envelope the GUI banners on.
+``create_app`` is served by a single uvicorn worker
+(``uvicorn varagity.api.main:create_app --factory``): the runners, the
+corpus gates, the graph's single writer and the metrics registry are all
+per-process state. The lifespan warms the registries, runs the idempotent
+migration runner (so an existing ``pgdata`` volume gains new tables without
+``down -v``), and replays persisted runtime setting overrides; every error
+response carries the ``{error: {code, message}}`` envelope the GUI banners on.
 
 Importing this module imports ``varagity.pipeline`` (via the chat
 route), which exports ``PREFECT_API_URL`` before ``prefect`` loads — the
@@ -70,13 +71,11 @@ from varagity.stores.vector_store import default_conninfo
 
 logger = logging.getLogger(__name__)
 
-# The SSE protocols' event payloads (spec_v2 §4.3 chat + §4.2 ingest
-# status + spec_graphrag §5.2 graph build + ADR-019 backup status). No route
-# returns them directly (they ride inside the event streams), so FastAPI
-# would omit them from the OpenAPI schema — and the web app's generated
-# TypeScript types are the *whole* wire contract, SSE payloads included
-# (schemas.py). create_app() merges their JSON schemas into
-# components/schemas.
+# The SSE protocols' event payloads. No route returns them directly (they
+# ride inside the event streams), so FastAPI would omit them from the
+# OpenAPI schema — and the web app's generated TypeScript types are the
+# *whole* wire contract, SSE payloads included. create_app() merges their
+# JSON schemas into components/schemas.
 _SSE_EVENT_MODELS = (
     RetrievalEvent,
     DeltaEvent,
@@ -155,8 +154,8 @@ def _warm_registries() -> None:
     The route modules already import them transitively; doing it here makes
     startup fail loudly if a registration import breaks, instead of at the
     first request. The graph packages are import-light by construction
-    (stage-1 decision #8: engine libraries load inside ``session()``), so
-    warming them costs nothing and makes ``GRAPH_ENGINE`` resolvable and the
+    (their engine libraries load inside ``session()``), so warming them
+    costs nothing and makes ``GRAPH_ENGINE`` resolvable and the
     upload sniff's message-source registry populated.
     """
     import varagity.chunking
@@ -169,8 +168,8 @@ def _warm_registries() -> None:
 def _close_graph_session() -> None:
     """Tear the graph engine's session down at shutdown (best-effort).
 
-    The API is the single writer of the graph working directory (ADR-017),
-    so an orderly shutdown must finalize the engine's storages rather than
+    The API is the single writer of the graph working directory, so an
+    orderly shutdown must finalize the engine's storages rather than
     leave them to a killed process. Failures are logged, never raised — a
     teardown that raised would take the shutdown with it.
     """
@@ -184,18 +183,11 @@ def _close_graph_session() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Run startup work before the app serves: registries, then migrations.
-
-    Args:
-        app: The FastAPI instance being started.
-
-    Yields:
-        Nothing — control for the app's serving lifetime.
-    """
+    """Run startup work before the app serves, and the graph's teardown after."""
     _warm_registries()
     await run_in_threadpool(_run_startup_migrations)
     # After migrations (the app_settings table must exist) and before the
-    # first request: overrides survive an api restart (spec_v2 §4.7).
+    # first request: overrides survive an api restart.
     await run_in_threadpool(_load_runtime_overrides)
     try:
         yield
@@ -204,15 +196,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def _error_payload(code: str, message: str) -> dict[str, object]:
-    """Build the structured error envelope as a plain dict.
-
-    Args:
-        code: Stable, machine-readable code.
-        message: Human-readable detail.
-
-    Returns:
-        The ``{"error": {"code", "message"}}`` body.
-    """
     return ErrorResponse(error=ErrorBody(code=code, message=message)).model_dump()
 
 
@@ -222,13 +205,6 @@ async def _handle_http_exception(request: Request, exc: Exception) -> JSONRespon
     Routes raise ``HTTPException(detail={"code": …, "message": …})`` for
     domain errors; framework-raised exceptions (404 on an unknown path,
     405, …) carry a plain-string detail and get a status-derived code.
-
-    Args:
-        request: The offending request (unused; handler signature).
-        exc: The raised exception (a Starlette ``HTTPException``).
-
-    Returns:
-        The enveloped JSON response.
     """
     assert isinstance(exc, StarletteHTTPException)  # registered for exactly this type
     detail = exc.detail
@@ -241,16 +217,6 @@ async def _handle_http_exception(request: Request, exc: Exception) -> JSONRespon
 
 
 async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
-    """Render request-validation failures in the structured envelope.
-
-    Args:
-        request: The offending request (unused; handler signature).
-        exc: The raised ``RequestValidationError``.
-
-    Returns:
-        The enveloped 422 response; the field-level errors ride along under
-        ``error.message`` in FastAPI's standard rendering.
-    """
     assert isinstance(exc, RequestValidationError)  # registered for exactly this type
     return JSONResponse(
         status_code=422,
@@ -269,7 +235,7 @@ class StructuredServerErrors:
     exact failure mode of the first unwritable-``./docs`` upload). This
     pure-ASGI middleware is registered *inside* CORS, so its enveloped 500
     flows through the CORS send path and stays readable cross-origin —
-    "errors are structured" (spec_v2 §4.1) holds for every failure.
+    "errors are structured" holds for every failure.
 
     A response whose headers already flushed (an SSE stream mid-flight)
     can't change status; those re-raise, and the stream protocols carry
@@ -277,23 +243,13 @@ class StructuredServerErrors:
     """
 
     def __init__(self, app: Callable[..., Any]) -> None:
-        """Wrap the downstream ASGI app.
-
-        Args:
-            app: The next ASGI callable in the stack.
-        """
+        """Wrap the downstream ASGI app."""
         self.app = app
 
     async def __call__(
         self, scope: dict[str, Any], receive: Callable[..., Any], send: Callable[..., Any]
     ) -> None:
-        """Serve one connection, enveloping any unhandled exception.
-
-        Args:
-            scope: The ASGI connection scope.
-            receive: The ASGI receive callable.
-            send: The ASGI send callable.
-        """
+        """Serve one connection, enveloping any unhandled exception."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -319,19 +275,7 @@ class StructuredServerErrors:
 
 
 def _install_sse_event_schemas(app: FastAPI) -> None:
-    """Publish the SSE event payload models in the app's OpenAPI schema.
-
-    The chat protocol's payloads (``_SSE_EVENT_MODELS``, plus whatever
-    they reference — ``RetrievedChunk``, ``RetrievalTrace``, ``UsageInfo``)
-    cross the wire inside ``text/event-stream`` frames, which FastAPI's
-    route inspection never sees. Merging their JSON schemas into
-    ``components/schemas`` keeps the generated TypeScript types
-    (``openapi-typescript``) covering the *entire* contract, so the web
-    app's SSE handling can't drift by hand-editing either.
-
-    Args:
-        app: The application whose ``openapi()`` gets the merged schema.
-    """
+    """Publish ``_SSE_EVENT_MODELS``, and what they reference, in the app's OpenAPI schema."""
 
     def openapi_with_sse_events() -> dict[str, Any]:
         if app.openapi_schema:
@@ -356,11 +300,7 @@ def _install_sse_event_schemas(app: FastAPI) -> None:
 
 
 def create_app() -> FastAPI:
-    """Build the configured FastAPI application.
-
-    Returns:
-        The app, ready for uvicorn (``--factory``).
-    """
+    """Build the configured FastAPI application."""
     settings = get_settings()
     setup_logging(settings.LOG_LEVEL)
     try:
@@ -369,7 +309,7 @@ def create_app() -> FastAPI:
         version = "0.0.0"
     app = FastAPI(
         title="Varagity API",
-        description="Contextual-Retrieval RAG over local GPUs (spec_v2 §4).",
+        description="Contextual-Retrieval RAG over local GPUs.",
         version=version,
         lifespan=lifespan,
     )
@@ -398,8 +338,8 @@ def create_app() -> FastAPI:
     app.include_router(evals.router)
     if settings.METRICS_ENABLED:
         # The corpus and graph gauges are collected at scrape time, so they
-        # only need to exist when something can scrape them (spec_v3 §6.1a;
-        # spec_graphrag §6). Neither touches its store on registration.
+        # only need to exist when something can scrape them. Neither touches
+        # its store on registration.
         register_corpus_collector()
         register_graph_collector()
         app.include_router(metrics.router)

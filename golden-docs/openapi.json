@@ -3104,7 +3104,7 @@
     }
   },
   "info": {
-    "description": "Contextual-Retrieval RAG over local GPUs (spec_v2 \u00a74).",
+    "description": "Contextual-Retrieval RAG over local GPUs.",
     "title": "Varagity API",
     "version": "0.0.0"
   },
@@ -3112,7 +3112,7 @@
   "paths": {
     "/api/backups/{corpus}": {
       "get": {
-        "description": "List the backup bundles in a corpus's ``varagity-exports/`` folder.\n\nA directory read plus one small member per bundle \u2014 the manifest is\nfound through each zip's central directory, so a folder of large\nbundles lists in milliseconds. Each entry carries the cheap restore\nverdict (no hashing \u2014 a restore hashes, and a damage it finds is\nremembered here).\n\nArgs:\n    corpus: The corpus whose backups to list.\n    damaged: The process's remembered restore failures.\n\nReturns:\n    One entry per bundle file, newest first (empty when the folder does\n    not exist yet).\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false.",
+        "description": "List the backup bundles in a corpus's ``varagity-exports/`` folder, newest first.\n\nA directory read plus one small member per bundle \u2014 the manifest is\nfound through each zip's central directory, so a folder of large\nbundles lists in milliseconds. Each entry carries the cheap restore\nverdict (no hashing \u2014 a restore hashes, and a damage it finds is\nremembered here).\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false.",
         "operationId": "list_backups_api_backups__corpus__get",
         "parameters": [
           {
@@ -3173,7 +3173,7 @@
     },
     "/api/backups/{corpus}/export": {
       "post": {
-        "description": "Start a background export and return its handle.\n\nThe bundle is written into ``<corpus root>/varagity-exports/`` as\n``varagity-<corpus>-<UTC yyyymmdd-HHMM>.zip`` (a same-minute repeat gets\na ``-2`` suffix \u2014 never a replace): for RAG, from one consistent\nsnapshot of the corpus; for the graph, the engine's workdir copied under\nthe graph's write lock, while graph chat keeps answering.\n\nArgs:\n    corpus: The corpus to export.\n    runners: The process-wide backup runners.\n    preflight: The awaitable reachability check (structured 503).\n    store: The per-request vector store (the RAG nothing-to-export\n        check).\n\nReturns:\n    The new run's snapshot (state ``running``).\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` when\n        the database is down; ``422 nothing_to_export`` when nothing is\n        ingested (or, for the graph, nothing has been built); ``500\n        docs_path_not_writable`` / ``graph_docs_path_not_writable`` when\n        the exports folder can't be written; ``409 corpus_busy`` while\n        any operation \u2014 another export, an ingest or build, a restore \u2014\n        holds the corpus (the message names it).",
+        "description": "Start a background export and return its handle.\n\nThe bundle is written into ``<corpus root>/varagity-exports/`` as\n``varagity-<corpus>-<UTC yyyymmdd-HHMM>.zip`` (a same-minute repeat gets\na ``-2`` suffix \u2014 never a replace): for RAG, from one consistent\nsnapshot of the corpus; for the graph, the engine's workdir copied under\nthe graph's write lock, while graph chat keeps answering.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` when\n        the database is down; ``422 nothing_to_export`` when nothing is\n        ingested (or, for the graph, nothing has been built); ``500\n        docs_path_not_writable`` / ``graph_docs_path_not_writable`` when\n        the exports folder can't be written; ``409 corpus_busy`` while\n        any operation \u2014 another export, an ingest or build, a restore \u2014\n        holds the corpus (the message names it).",
         "operationId": "start_export_api_backups__corpus__export_post",
         "parameters": [
           {
@@ -3260,7 +3260,7 @@
     },
     "/api/backups/{corpus}/files/{name}": {
       "get": {
-        "description": "Return one bundle as a file download.\n\nA plain ``GET`` answering with ``Content-Disposition: attachment``, so\nthe panel's Download is an ordinary link \u2014 the browser saves the file\n(and offers its own \"Show in folder\") without a cross-origin fetch.\n\nArgs:\n    corpus: The corpus the bundle belongs to.\n    name: The bundle's file name in the exports folder.\n\nReturns:\n    The bundle's bytes as ``application/zip``.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false; ``404 bundle_not_found`` when no such\n        bundle lives in the folder \u2014 which covers a name trying to\n        escape it.",
+        "description": "Return one bundle as a file download.\n\nA plain ``GET`` answering with ``Content-Disposition: attachment``, so\nthe panel's Download is an ordinary link \u2014 the browser saves the file\n(and offers its own \"Show in folder\") without a cross-origin fetch.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false; ``404 bundle_not_found`` when no such\n        bundle lives in the folder \u2014 which covers a name trying to\n        escape it.",
         "operationId": "download_backup_api_backups__corpus__files__name__get",
         "parameters": [
           {
@@ -3337,7 +3337,7 @@
     },
     "/api/backups/{corpus}/restore": {
       "post": {
-        "description": "Start a background restore of one bundle and return its handle.\n\n**Restore replaces**, with no model call. For RAG, the corpus's rows in\nboth stores become the bundle's, re-rooted onto this stack's\n``DOCS_PATH`` \u2014 nothing parsed, chunked, contextualized or embedded \u2014\nand the BM25 index is rebuilt from the restored rows. For the graph, the\nengine's working directory becomes the bundle's \u2014 extracted beside the\nlive one and swapped in, the previous graph put back if the restored one\nwon't open \u2014 and nothing is re-extracted. Everything a cheap look can\nsee refuses the bundle here, before the ``202``: the list's verdict, and\na damage an earlier restore of this very file found. The sha256 of every\nmember is the run's job \u2014 it reads the bundle once, to load it, and\nnothing takes effect until every member checked out \u2014 so a bundle\ndamaged inside an intact zip fails its first run (the corpus untouched)\nand is refused here from then on.\n\nArgs:\n    corpus: The corpus to restore.\n    payload: The bundle to restore, by name.\n    runners: The process-wide backup runners.\n    preflight: The awaitable reachability check (structured 503).\n    store: The per-request vector store (the RAG corpus-lock check).\n    damaged: The process's remembered restore failures (a bundle an\n        earlier restore found damaged is refused here, before the run).\n\nReturns:\n    The new run's snapshot (state ``running``).\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` /\n        ``es_unreachable`` when a store the restore writes is down;\n        ``404 bundle_not_found`` for a name that is not a bundle in the\n        folder; ``409 corpus_busy`` while another operation holds the\n        corpus, or (RAG) an ingest in another process holds the corpus\n        lock; ``422 bundle_invalid`` for an unsound bundle, or one an\n        earlier restore found damaged; ``422 bundle_incompatible`` for\n        one from another embedding model\n        or dimension, corpus, or format version \u2014 or, for the graph,\n        another engine or engine major.minor version.",
+        "description": "Start a background restore of one bundle and return its handle.\n\n**Restore replaces**, with no model call. For RAG, the corpus's rows in\nboth stores become the bundle's, re-rooted onto this stack's\n``DOCS_PATH`` \u2014 nothing parsed, chunked, contextualized or embedded \u2014\nand the BM25 index is rebuilt from the restored rows. For the graph, the\nengine's working directory becomes the bundle's \u2014 extracted beside the\nlive one and swapped in, the previous graph put back if the restored one\nwon't open \u2014 and nothing is re-extracted. Everything a cheap look can\nsee refuses the bundle here, before the ``202``: the list's verdict, and\na damage an earlier restore of this very file found. The sha256 of every\nmember is the run's job \u2014 it reads the bundle once, to load it, and\nnothing takes effect until every member checked out \u2014 so a bundle\ndamaged inside an intact zip fails its first run (the corpus untouched)\nand is refused here from then on.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` for the graph while\n        ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` /\n        ``es_unreachable`` when a store the restore writes is down;\n        ``404 bundle_not_found`` for a name that is not a bundle in the\n        folder; ``409 corpus_busy`` while another operation holds the\n        corpus, or (RAG) an ingest in another process holds the corpus\n        lock; ``422 bundle_invalid`` for an unsound bundle, or one an\n        earlier restore found damaged; ``422 bundle_incompatible`` for\n        one from another embedding model\n        or dimension, corpus, or format version \u2014 or, for the graph,\n        another engine or engine major.minor version.",
         "operationId": "start_restore_api_backups__corpus__restore_post",
         "parameters": [
           {
@@ -3434,7 +3434,7 @@
     },
     "/api/backups/{corpus}/status": {
       "get": {
-        "description": "Stream the corpus's current (or last) backup run as SSE.\n\nFrames: ``status`` (snapshot; also terminal, with the summary \u2014 and an\nexport's saved path), ``progress`` (a RAG export's ``snapshot`` \u2192\n``documents`` \u2192 ``chunks`` \u2192 ``finalize``; a graph export's ``snapshot``\n\u2192 ``pack``, in bytes \u2192 ``finalize``; a RAG restore's ``validate`` \u2192\n``load`` \u2192 ``index`` \u2192 ``bm25``; a graph restore's ``validate`` \u2192\n``extract``, in bytes \u2192 ``swap`` \u2192 ``open``), ``log`` (relayed\n``varagity.backup`` lines).\nWith no run in this API process the stream is a single idle ``status``\nframe; after a terminal run it replays that run and closes. Never\nrefused for a disabled graph: a tab must still render what ran.\n\nArgs:\n    corpus: The corpus whose backup run to follow.\n    runners: The process-wide backup runners.\n\nYields:\n    The framed events, oldest first, then live until terminal.",
+        "description": "Stream the corpus's current (or last) backup run as SSE.\n\nNever refused for a disabled graph: a tab must still render what ran.",
         "operationId": "backup_status_api_backups__corpus__status_get",
         "parameters": [
           {
@@ -3496,7 +3496,7 @@
     },
     "/api/chat": {
       "post": {
-        "description": "Answer one question as a typed SSE stream (spec_v2 \u00a74.3).\n\nEvent order: ``retrieval`` (the provenance payload) \u2192 ``reasoning``/\n``token`` deltas, interleaved with throttled ``stats`` frames while the\nmodel server reports throughput \u2192 ``done`` (ids, full answer, usage +\nper-stage latency). A failure after the stream opened emits an in-band\n``error`` event instead. Aborted turns (client disconnect) persist\nnothing \u2014 the turn is persisted *at* ``done``.\n\n``stats`` is optional in the protocol: it appears only when the model\nserver reports its own decode counters (llama.cpp does; see\n``varagity.models.llm.GenerationTimings``), so clients must treat\nzero ``stats`` frames as normal rather than as a stalled stream.\n\nArgs:\n    plan: The validated request plan.\n\nYields:\n    The framed SSE events, in protocol order.",
+        "description": "Answer one question as a typed SSE stream.\n\nA failure after the stream opened emits an in-band ``error`` event.\nAborted turns (client disconnect) persist nothing \u2014 the turn is\npersisted *at* ``done``.\n\n``stats`` is optional in the protocol: it appears only when the model\nserver reports its own decode counters (llama.cpp does; see\n``varagity.models.llm.GenerationTimings``), so clients must treat\nzero ``stats`` frames as normal rather than as a stalled stream.",
         "operationId": "chat_api_chat_post",
         "requestBody": {
           "content": {
@@ -3573,7 +3573,7 @@
     },
     "/api/config": {
       "get": {
-        "description": "Expose the registered capabilities and valid ranges.\n\nMostly static registry contents; the two upload constraints\n(``upload_max_mb``, ``allowed_extensions``) are read from the effective\nsettings per request so the dropzone always validates against what the\nserver enforces (``ALLOWED_EXTENSIONS`` is runtime-overridable).\n\nReturns:\n    Registry contents (retrievers, chunkers, OCR engines, model types),\n    the numeric knobs' valid ranges, and the upload constraints.",
+        "description": "Expose the registered capabilities and valid ranges.\n\nMostly static registry contents; the two upload constraints\n(``upload_max_mb``, ``allowed_extensions``) are read from the effective\nsettings per request so the dropzone always validates against what the\nserver enforces (``ALLOWED_EXTENSIONS`` is runtime-overridable).",
         "operationId": "config_api_config_get",
         "responses": {
           "200": {
@@ -3595,7 +3595,7 @@
     },
     "/api/conversations": {
       "get": {
-        "description": "List every conversation, most recently updated first.\n\nArgs:\n    store: The per-request conversation store.\n\nReturns:\n    Summaries with message counts.",
+        "description": "List every conversation, most recently updated first.",
         "operationId": "list_conversations_api_conversations_get",
         "responses": {
           "200": {
@@ -3619,7 +3619,7 @@
         ]
       },
       "post": {
-        "description": "Start a conversation.\n\nArgs:\n    payload: Optional explicit title (the first chat turn auto-titles\n        otherwise).\n    store: The per-request conversation store.\n\nReturns:\n    The created conversation's summary.",
+        "description": "Start a conversation.\n\nArgs:\n    payload: Optional explicit title (the first chat turn auto-titles\n        otherwise).",
         "operationId": "create_conversation_api_conversations_post",
         "requestBody": {
           "content": {
@@ -3661,7 +3661,7 @@
     },
     "/api/conversations/{conversation_id}": {
       "delete": {
-        "description": "Delete a conversation; messages and sources cascade.\n\nArgs:\n    conversation_id: The conversation to delete.\n    store: The per-request conversation store.\n\nReturns:\n    An empty ``204`` response.\n\nRaises:\n    HTTPException: ``404 conversation_not_found`` for an unknown id.",
+        "description": "Delete a conversation; messages and sources cascade.\n\nRaises:\n    HTTPException: ``404 conversation_not_found`` for an unknown id.",
         "operationId": "delete_conversation_api_conversations__conversation_id__delete",
         "parameters": [
           {
@@ -3695,7 +3695,7 @@
         ]
       },
       "get": {
-        "description": "Fetch a full transcript: messages plus each answer's stored sources.\n\nArgs:\n    conversation_id: The conversation to fetch.\n    store: The per-request conversation store.\n\nReturns:\n    The transcript, oldest message first.\n\nRaises:\n    HTTPException: ``404 conversation_not_found`` for an unknown id.",
+        "description": "Fetch a full transcript, oldest message first, with each answer's stored sources.\n\nRaises:\n    HTTPException: ``404 conversation_not_found`` for an unknown id.",
         "operationId": "get_conversation_api_conversations__conversation_id__get",
         "parameters": [
           {
@@ -3736,7 +3736,7 @@
         ]
       },
       "patch": {
-        "description": "Move a conversation into a sidebar group, or out of one.\n\nDeliberately not a re-order: the move never bumps ``updated_at``, so\nthe recency-sorted list keeps its order.\n\nArgs:\n    conversation_id: The conversation to move.\n    payload: The target group (``group_id: null`` ungroups).\n    store: The per-request conversation store.\n\nReturns:\n    An empty ``204`` response.\n\nRaises:\n    HTTPException: ``404 group_not_found`` for an unknown target group;\n        ``404 conversation_not_found`` for an unknown conversation.",
+        "description": "Move a conversation into a sidebar group, or out of one.\n\nDeliberately not a re-order: the move never bumps ``updated_at``, so\nthe recency-sorted list keeps its order.\n\nArgs:\n    payload: The target group (``group_id: null`` ungroups).\n\nRaises:\n    HTTPException: ``404 group_not_found`` for an unknown target group;\n        ``404 conversation_not_found`` for an unknown conversation.",
         "operationId": "update_conversation_api_conversations__conversation_id__patch",
         "parameters": [
           {
@@ -3782,7 +3782,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "List every ingested document (the corpus-management table).\n\nFiles uploaded but not yet ingested don't appear here \u2014 the ``documents``\ntable records ingests; the GUI pairs this list with the upload outcomes\nit already holds. Each entry carries its ``relative_path`` under\n``DOCS_PATH`` (``None`` for sources living elsewhere) so the GUI can\ngroup the table by the folders a folder upload created.\n\nArgs:\n    store: The per-request vector store.\n\nReturns:\n    One entry per document, newest ingest first.\n\nRaises:\n    HTTPException: ``503 corpus_restoring`` while a backup restore\n        replaces the corpus (its ``TRUNCATE`` holds the table until it\n        commits).",
+        "description": "List every ingested document, newest ingest first.\n\nFiles uploaded but not yet ingested don't appear here \u2014 the ``documents``\ntable records ingests; the GUI pairs this list with the upload outcomes\nit already holds. Each entry carries its ``relative_path`` under\n``DOCS_PATH`` (``None`` for sources living elsewhere) so the GUI can\ngroup the table by the folders a folder upload created.\n\nRaises:\n    HTTPException: ``503 corpus_restoring`` while a backup restore\n        replaces the corpus (its ``TRUNCATE`` holds the table until it\n        commits).",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
@@ -3816,7 +3816,7 @@
         ]
       },
       "post": {
-        "description": "Upload file(s) into ``DOCS_PATH`` (no auto-ingest).\n\nEach file is validated and stored independently; rejected files are\nreported per-file so a mixed batch partially succeeds. A same-named\nexisting file is replaced (the re-upload flow) \u2014 its changed content\nhash makes the next ingest re-process it.\n\nWith ``paths`` (folder uploads, spec_v3 \u00a75.2), each file lands at its\nsanitized relative path under ``DOCS_PATH``, preserving nested\nstructure \u2014 structure is *identity*: ``doc_id`` hashes the relative\npath, so ``q3/notes.md`` and ``q4/notes.md`` must not collapse onto one\nname. Entries pair with ``files`` positionally; an empty-string entry\nkeeps that file on the flat path. Without ``paths`` the flat contract\nis untouched.\n\nWith ``modified`` (same positional contract), each stored file's mtime\nis restamped to the client's declared last-modified time (epoch\nmilliseconds \u2014 the browser's ``File.lastModified``), so the\n``file_modified_at`` provenance on the next ingest's chunks carries the\ndocument's clock rather than the upload instant. An empty-string entry\nkeeps that file's write time; a malformed entry is ignored per file.\n\nArgs:\n    files: The multipart file parts.\n    paths: Optional relative path per file, positionally aligned with\n        ``files``.\n    modified: Optional last-modified epoch-milliseconds per file,\n        positionally aligned with ``files``.\n\nReturns:\n    Per-file outcomes, in upload order.\n\nRaises:\n    HTTPException: ``422 paths_mismatch`` / ``422 modified_mismatch``\n        when ``paths`` / ``modified`` is present with a different\n        length than ``files`` (a positional contract must be checked,\n        not trusted); ``422 too_many_files`` / ``422\n        batch_too_large`` when the batch busts ``UPLOAD_MAX_FILES`` /\n        ``UPLOAD_MAX_TOTAL_MB`` (checked before anything is written);\n        ``422 no_file_stored`` when every file was rejected on its own\n        merits (extension/size/name/path); ``500\n        docs_path_not_writable`` when nothing landed because the server\n        couldn't write ``DOCS_PATH`` (e.g. the ``./docs`` bind mount is\n        not writable by the api container's user).",
+        "description": "Upload file(s) into ``DOCS_PATH`` (no auto-ingest).\n\nEach file is validated and stored independently; rejected files are\nreported per-file so a mixed batch partially succeeds. A same-named\nexisting file is replaced (the re-upload flow) \u2014 its changed content\nhash makes the next ingest re-process it.\n\nWith ``paths`` (folder uploads), each file lands at its\nsanitized relative path under ``DOCS_PATH``, preserving nested\nstructure \u2014 structure is *identity*: ``doc_id`` hashes the relative\npath, so ``q3/notes.md`` and ``q4/notes.md`` must not collapse onto one\nname. Entries pair with ``files`` positionally; an empty-string entry\nkeeps that file on the flat path. Without ``paths`` the flat contract\nis untouched.\n\nWith ``modified`` (same positional contract), each stored file's mtime\nis restamped to the client's declared last-modified time (epoch\nmilliseconds \u2014 the browser's ``File.lastModified``), so the\n``file_modified_at`` provenance on the next ingest's chunks carries the\ndocument's clock rather than the upload instant. An empty-string entry\nkeeps that file's write time; a malformed entry is ignored per file.\n\nRaises:\n    HTTPException: ``422 paths_mismatch`` / ``422 modified_mismatch``\n        when ``paths`` / ``modified`` is present with a different\n        length than ``files`` (a positional contract must be checked,\n        not trusted); ``422 too_many_files`` / ``422\n        batch_too_large`` when the batch busts ``UPLOAD_MAX_FILES`` /\n        ``UPLOAD_MAX_TOTAL_MB`` (checked before anything is written);\n        ``422 no_file_stored`` when every file was rejected on its own\n        merits (extension/size/name/path); ``500\n        docs_path_not_writable`` when nothing landed because the server\n        couldn't write ``DOCS_PATH`` (e.g. the ``./docs`` bind mount is\n        not writable by the api container's user).",
         "operationId": "upload_documents_api_documents_post",
         "requestBody": {
           "content": {
@@ -3858,7 +3858,7 @@
     },
     "/api/documents/delete": {
       "post": {
-        "description": "Remove several documents' chunks from both stores (bulk GUI-driven GC).\n\nThe corpus table's multi-select delete (spec_v2 \u00a74.2). A ``POST``\nsub-path rather than a body on ``DELETE`` \u2014 the set to delete is the\nrequest's subject, and bodies on ``DELETE`` are the kind of thing\nintermediaries feel free to drop.\n\nSame store ordering as the single-document delete, applied set-wise:\none ``terms`` ``delete_by_query`` against Elasticsearch first, one\n``DELETE \u2026 WHERE doc_id = ANY(\u2026)`` against pgvector last. So the\ninvariant holds for the batch exactly as it does for one document \u2014 if\nElasticsearch fails, no marker row is gone, every document still lists,\nand the whole batch is retryable. Unknown ids are reported in\n``not_found`` rather than raising: a concurrent delete must not fail\nthe rest of the batch.\n\nArgs:\n    payload: The requested ``doc_ids`` (duplicates collapse; order is\n        preserved).\n    store: The per-request vector store.\n    bm25: The per-request BM25 store.\n    gates: The process's per-corpus write gates.\n    remove_file: Also unlink each source file \u2014 honored per document,\n        only inside ``DOCS_PATH``.\n\nReturns:\n    Per-document outcomes plus the ids that had no ``documents`` row.\n\nRaises:\n    HTTPException: ``409 corpus_busy`` while a backup export or restore\n        holds the corpus; ``503 es_unreachable`` when Elasticsearch is\n        down (nothing deleted \u2014 retry when it returns).",
+        "description": "Remove several documents' chunks from both stores (bulk GUI-driven GC).\n\nThe corpus table's multi-select delete. A ``POST`` sub-path rather than\na body on ``DELETE`` \u2014 the set to delete is the request's subject, and\nbodies on ``DELETE`` are the kind of thing intermediaries feel free to\ndrop.\n\nSame store ordering as the single-document delete, applied set-wise:\none ``terms`` ``delete_by_query`` against Elasticsearch first, one\n``DELETE \u2026 WHERE doc_id = ANY(\u2026)`` against pgvector last. So the\ninvariant holds for the batch exactly as it does for one document \u2014 if\nElasticsearch fails, no marker row is gone, every document still lists,\nand the whole batch is retryable. Unknown ids are reported in\n``not_found`` rather than raising: a concurrent delete must not fail\nthe rest of the batch.\n\nArgs:\n    payload: The requested ``doc_ids`` (duplicates collapse; order is\n        preserved).\n    remove_file: Also unlink each source file \u2014 honored per document,\n        only inside ``DOCS_PATH``.\n\nRaises:\n    HTTPException: ``409 corpus_busy`` while a backup export or restore\n        holds the corpus; ``503 es_unreachable`` when Elasticsearch is\n        down (nothing deleted \u2014 retry when it returns).",
         "operationId": "delete_documents_api_documents_delete_post",
         "parameters": [
           {
@@ -3922,7 +3922,7 @@
     },
     "/api/documents/{doc_id}": {
       "delete": {
-        "description": "Remove a document's chunks from both stores (GUI-driven GC).\n\nElasticsearch first, pgvector last: the pgvector ``documents`` row is\nthe marker \u2014 if the ES delete fails, the document still lists and the\ndelete can be retried; a marker deleted first would strand ES chunks\ninvisibly (the exact v1 gap this route closes).\n\nArgs:\n    doc_id: The document to remove.\n    store: The per-request vector store.\n    bm25: The per-request BM25 store.\n    gates: The process's per-corpus write gates.\n    remove_file: Also unlink the source file \u2014 honored only when it\n        resolves inside ``DOCS_PATH`` (otherwise the next ingest would\n        simply re-add the document).\n\nReturns:\n    The deletion counts and whether the file was removed.\n\nRaises:\n    HTTPException: ``409 corpus_busy`` while a backup export or restore\n        holds the corpus; ``404 document_not_found`` for an unknown id;\n        ``503 es_unreachable`` when Elasticsearch is down (nothing\n        deleted \u2014 retry when it returns).",
+        "description": "Remove a document's chunks from both stores (GUI-driven GC).\n\nElasticsearch first, pgvector last: the pgvector ``documents`` row is\nthe marker \u2014 if the ES delete fails, the document still lists and the\ndelete can be retried; a marker deleted first would strand ES chunks\ninvisibly.\n\nArgs:\n    remove_file: Also unlink the source file \u2014 honored only when it\n        resolves inside ``DOCS_PATH`` (otherwise the next ingest would\n        simply re-add the document).\n\nRaises:\n    HTTPException: ``409 corpus_busy`` while a backup export or restore\n        holds the corpus; ``404 document_not_found`` for an unknown id;\n        ``503 es_unreachable`` when Elasticsearch is down (nothing\n        deleted \u2014 retry when it returns).",
         "operationId": "delete_document_api_documents__doc_id__delete",
         "parameters": [
           {
@@ -3995,7 +3995,7 @@
     },
     "/api/documents/{doc_id}/preview/locate": {
       "post": {
-        "description": "Find the source page containing a chunk's text, with highlight rects.\n\nThe evidence panel's locate step (ADR-010): resolve the document to an\nopenable PDF (containment + content-hash verified; PPTX via the cached\nconversion), score its pages by word coverage, and return the best page\nplus normalized highlight rectangles. Every degradable condition \u2014 kill\nswitch, unsupported format, missing/edited file, unavailable converter,\nno textual match \u2014 answers ``200 available:false`` with its reason; the\nGUI falls back to the full-text view.\n\nArgs:\n    doc_id: The chunk's parent document.\n    payload: The chunk text to locate.\n    store: The per-request vector store.\n\nReturns:\n    The located page, rects, and coverage \u2014 or the degrade reason.\n\nRaises:\n    HTTPException: ``404 document_not_found`` for an unknown id (the\n        one non-degradable condition: there is nothing to fall back\n        *to* \u2014 the GUI shows full text without asking again); ``503\n        corpus_restoring`` while a backup restore replaces the corpus\n        (the GUI falls back to full text, as for any failed locate).",
+        "description": "Find the source page containing a chunk's text, with highlight rects.\n\nThe evidence panel's locate step: resolve the document to an\nopenable PDF (containment + content-hash verified; PPTX via the cached\nconversion), score its pages by word coverage, and return the best page\nplus normalized highlight rectangles. Every degradable condition \u2014 kill\nswitch, unsupported format, missing/edited file, unavailable converter,\nno textual match \u2014 answers ``200 available:false`` with its reason; the\nGUI falls back to the full-text view.\n\nRaises:\n    HTTPException: ``404 document_not_found`` for an unknown id (the\n        one non-degradable condition: there is nothing to fall back\n        *to* \u2014 the GUI shows full text without asking again); ``503\n        corpus_restoring`` while a backup restore replaces the corpus\n        (the GUI falls back to full text, as for any failed locate).",
         "operationId": "locate_preview_api_documents__doc_id__preview_locate_post",
         "parameters": [
           {
@@ -4058,7 +4058,7 @@
     },
     "/api/documents/{doc_id}/preview/page/{page}": {
       "get": {
-        "description": "Serve one rendered page of a source document as a PNG.\n\nThe image half of the preview pair (ADR-010), immutable-cacheable:\n``doc_id`` is content-hashed and the resolution step re-verifies the\non-disk ``content_hash`` before rendering, so a drifted file 404s\n(``file_changed``) rather than serving a lying image. Degradable\nreasons are 404 codes here \u2014 an ``<img>`` can't read a JSON envelope,\nand the client only requests pages a successful locate named.\n\nArgs:\n    doc_id: The document to render.\n    page: 1-based page number (a locate response's ``page``).\n    store: The per-request vector store.\n\nReturns:\n    The PNG at ``PREVIEW_RENDER_WIDTH`` pixels wide, marked\n    ``Cache-Control: public, max-age=31536000, immutable``.\n\nRaises:\n    HTTPException: ``404 document_not_found`` for an unknown id; ``404``\n        with the degrade reason as its code (``preview_disabled`` |\n        ``unsupported_type`` | ``file_missing`` | ``file_changed`` |\n        ``conversion_unavailable`` | ``conversion_failed``) when the\n        document can't resolve; ``404 page_out_of_range`` beyond the\n        last page; ``503 corpus_restoring`` while a backup restore\n        replaces the corpus.",
+        "description": "Serve one rendered page of a source document as a PNG.\n\nThe image half of the preview pair, immutable-cacheable:\n``doc_id`` is content-hashed and the resolution step re-verifies the\non-disk ``content_hash`` before rendering, so a drifted file 404s\n(``file_changed``) rather than serving a lying image. Degradable\nreasons are 404 codes here \u2014 an ``<img>`` can't read a JSON envelope,\nand the client only requests pages a successful locate named.\n\nArgs:\n    page: 1-based page number (a locate response's ``page``).\n\nRaises:\n    HTTPException: ``404 document_not_found`` for an unknown id; ``404``\n        with the degrade reason as its code (``preview_disabled`` |\n        ``unsupported_type`` | ``file_missing`` | ``file_changed`` |\n        ``conversion_unavailable`` | ``conversion_failed``) when the\n        document can't resolve; ``404 page_out_of_range`` beyond the\n        last page; ``503 corpus_restoring`` while a backup restore\n        replaces the corpus.",
         "operationId": "preview_page_api_documents__doc_id__preview_page__page__get",
         "parameters": [
           {
@@ -4118,7 +4118,7 @@
     },
     "/api/evals": {
       "get": {
-        "description": "List every saved eval run, newest first.\n\nA file that is not a JSON object the API can send still lists, as kind\n``unreadable`` and never chartable (a run caught half-written stays\nvisible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.\nOnly files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list\nat all.\n\nArgs:\n    results_dir: The folder the evals save their runs in.\n\nReturns:\n    One entry per run, newest first (empty when the folder is missing).",
+        "description": "List every saved eval run, newest first; empty when the folder is missing.\n\nA file that is not a JSON object the API can send still lists, as kind\n``unreadable`` and never chartable (a run caught half-written stays\nvisible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.\nOnly files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list\nat all.",
         "operationId": "list_eval_runs_api_evals_get",
         "responses": {
           "200": {
@@ -4144,7 +4144,7 @@
     },
     "/api/evals/{run}": {
       "get": {
-        "description": "Return one saved eval run: its list row and its file as written.\n\nThe document comes back whole and uninterpreted \u2014 the run file is the\nsource of truth, and the page reads it the way the CLI's renderers do.\nA name opens exactly when the list would show it\n(``varagity.eval.runs.run_path``).\n\nArgs:\n    run: The run's name (``20261203T224004Z-cookbook``), as the list\n        gives it.\n    results_dir: The folder the evals save their runs in.\n\nReturns:\n    The run's summary (the row the list shows for it) and its document.\n\nRaises:\n    HTTPException: ``404 eval_run_not_found`` for any name that is not a\n        run saved in the folder \u2014 names not shaped like a run, and names\n        or symlinks leading out of the folder, included;\n        ``422 eval_run_unreadable`` when the run's file is there but is\n        not a JSON object the API can send \u2014 a run caught half-written,\n        damaged by hand, or holding text that isn't UTF-8 or nesting too\n        deep (``varagity.eval.runs.load_run``) \u2014 the runs the list\n        shows as ``unreadable``.",
+        "description": "Return one saved eval run: its list row and its file as written.\n\nThe document comes back whole and uninterpreted \u2014 the run file is the\nsource of truth, and the page reads it the way the CLI's renderers do.\nA name opens exactly when the list would show it\n(``varagity.eval.runs.run_path``).\n\nRaises:\n    HTTPException: ``404 eval_run_not_found`` for any name that is not a\n        run saved in the folder \u2014 names not shaped like a run, and names\n        or symlinks leading out of the folder, included;\n        ``422 eval_run_unreadable`` when the run's file is there but is\n        not a JSON object the API can send \u2014 a run caught half-written,\n        damaged by hand, or holding text that isn't UTF-8 or nesting too\n        deep (``varagity.eval.runs.load_run``) \u2014 the runs the list\n        shows as ``unreadable``.",
         "operationId": "get_eval_run_api_evals__run__get",
         "parameters": [
           {
@@ -4197,7 +4197,7 @@
     },
     "/api/graph/build": {
       "post": {
-        "description": "Trigger a background graph build and return its handle.\n\n**This is also how a killed build resumes.** The engine keeps document\nstatuses on disk and re-selects every in-flight or failed document, so\npressing Build again after a crash finishes the work instead of\nrepeating it \u2014 the run's summary reports what it inherited as\n``resumed``. That is why ``reingest`` is a separate, explicit flag: it\nis the one path that throws the working directory away.\n\nArgs:\n    payload: ``reingest`` (wipe and re-index \u2014 the only thing that\n        clears the graph-stale flag), plus the ``message_limit`` /\n        ``since`` bounds that make a minutes-long spot check possible on\n        an archive whose full build runs for days.\n    runner: The process-wide graph build runner.\n    preflight: The awaitable reachability check (structured 503).\n\nReturns:\n    The new run's snapshot (state ``running``).\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``409 graph_build_running`` while a build is in flight; ``409\n        corpus_busy`` while a graph backup holds the corpus (ADR-019 \u2014\n        the message names it); ``503 <service>_unreachable`` when a\n        required model service is down.",
+        "description": "Trigger a background graph build and return its handle.\n\n**This is also how a killed build resumes.** The engine keeps document\nstatuses on disk and re-selects every in-flight or failed document, so\npressing Build again after a crash finishes the work instead of\nrepeating it \u2014 the run's summary reports what it inherited as\n``resumed``. That is why ``reingest`` is a separate, explicit flag: it\nis the one path that throws the working directory away.\n\nArgs:\n    payload: ``reingest`` (wipe and re-index \u2014 the only thing that\n        clears the graph-stale flag), plus the ``message_limit`` /\n        ``since`` bounds that make a minutes-long spot check possible on\n        an archive whose full build runs for days.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``409 graph_build_running`` while a build is in flight; ``409\n        corpus_busy`` while a graph backup holds the corpus; ``503\n        <service>_unreachable`` when a required model service is down.",
         "operationId": "start_graph_build_api_graph_build_post",
         "requestBody": {
           "content": {
@@ -4269,7 +4269,7 @@
     },
     "/api/graph/build/status": {
       "get": {
-        "description": "Stream the current (or last) graph build's progress as SSE.\n\nFrames: ``status`` (snapshot; also terminal, with the summary),\n``progress`` (``scan`` \u2192 ``parse`` per file \u2192 ``bound``/``reset`` \u2192\n``index`` \u2192 sampled ``process`` ticks), ``log`` (relayed\n``varagity.graph`` lines). The stream replays from the start, so a\nbrowser opened six hours into a backfill renders the same picture one\nopened at the start did.\n\nArgs:\n    runner: The process-wide graph build runner.\n\nYields:\n    The framed events, oldest first, then live until terminal.",
+        "description": "Stream the current (or last) graph build's progress as SSE.\n\nFrames: ``status`` (snapshot; also terminal, with the summary),\n``progress`` (``scan`` \u2192 ``parse`` per file \u2192 ``bound``/``reset`` \u2192\n``index`` \u2192 sampled ``process`` ticks), ``log`` (relayed\n``varagity.graph`` lines). The stream replays from the start, so a\nbrowser opened six hours into a backfill renders the same picture one\nopened at the start did.",
         "operationId": "graph_build_status_api_graph_build_status_get",
         "responses": {
           "200": {
@@ -4306,7 +4306,7 @@
     },
     "/api/graph/documents": {
       "get": {
-        "description": "List every file in the graph corpus directory.\n\nA directory scan, not a table read: the graph's own record of what it\nindexed lives in the engine's workdir, and what this tab must show is\nwhat has been dropped in \u2014 sidecars and contacts files included. Files\nthe last build parsed also carry their ``doc_id`` and a parse summary;\nfiles no build has scanned carry ``None`` for both, because parsing a\nmulti-gigabyte database is a build's job. The reserved\n``varagity-exports/`` folder's backup bundles are never listed.\n\nArgs:\n    runner: The process-wide graph build runner (holds the last scan).\n\nReturns:\n    One entry per file, in path order.",
+        "description": "List every file in the graph corpus directory, in path order.\n\nA directory scan, not a table read: the graph's own record of what it\nindexed lives in the engine's workdir, and what this tab must show is\nwhat has been dropped in \u2014 sidecars and contacts files included. Files\nthe last build parsed also carry their ``doc_id`` and a parse summary;\nfiles no build has scanned carry ``None`` for both, because parsing a\nmulti-gigabyte database is a build's job. The reserved\n``varagity-exports/`` folder's backup bundles are never listed.",
         "operationId": "list_graph_documents_api_graph_documents_get",
         "responses": {
           "200": {
@@ -4330,7 +4330,7 @@
         ]
       },
       "post": {
-        "description": "Upload message-source file(s) into ``GRAPH_DOCS_PATH`` (no auto-build).\n\nEach file is written independently and then **sniffed**: a file no\nregistered message source claims is deleted again and reported as\n``unsupported_graph_source``, so a mixed drop partially succeeds and the\ncorpus directory never fills with unreadable files. The chunk-RAG\n``ALLOWED_EXTENSIONS`` list does not apply \u2014 contents decide.\n\nCopy the whole SQLite set \u2014 ``chat.db`` **and** its ``-wal``/``-shm``\nsidecars: a live database keeps its most recent messages in the\nwrite-ahead log, and uploading the ``.db`` alone silently loses them.\nSidecars are stored beside their database without being sniffed.\n\nArgs:\n    files: The multipart file parts.\n\nReturns:\n    Per-file outcomes, in upload order.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``422 too_many_files`` when the batch busts ``UPLOAD_MAX_FILES``;\n        ``422 no_file_stored`` when every file was rejected on its own\n        merits; ``500 graph_docs_path_not_writable`` when nothing landed\n        because the server couldn't write ``GRAPH_DOCS_PATH`` (in\n        compose, the ``./graph-docs`` bind mount must be writable by the\n        api container's user).",
+        "description": "Upload message-source file(s) into ``GRAPH_DOCS_PATH`` (no auto-build).\n\nEach file is written independently and then **sniffed**: a file no\nregistered message source claims is deleted again and reported as\n``unsupported_graph_source``, so a mixed drop partially succeeds and the\ncorpus directory never fills with unreadable files. The chunk-RAG\n``ALLOWED_EXTENSIONS`` list does not apply \u2014 contents decide.\n\nCopy the whole SQLite set \u2014 ``chat.db`` **and** its ``-wal``/``-shm``\nsidecars: a live database keeps its most recent messages in the\nwrite-ahead log, and uploading the ``.db`` alone silently loses them.\nSidecars are stored beside their database without being sniffed.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``422 too_many_files`` when the batch busts ``UPLOAD_MAX_FILES``;\n        ``422 no_file_stored`` when every file was rejected on its own\n        merits; ``500 graph_docs_path_not_writable`` when nothing landed\n        because the server couldn't write ``GRAPH_DOCS_PATH`` (in\n        compose, the ``./graph-docs`` bind mount must be writable by the\n        api container's user).",
         "operationId": "upload_graph_documents_api_graph_documents_post",
         "requestBody": {
           "content": {
@@ -4382,7 +4382,7 @@
     },
     "/api/graph/documents/{name}": {
       "delete": {
-        "description": "Remove one file from the graph corpus directory and flag the graph stale.\n\nDeleting the *source* does not retract what the graph already extracted\nfrom it \u2014 that costs a rebuild \u2014 so this sets the graph-stale flag and\nthe tab surfaces it, rather than letting the graph and its corpus\ndiverge silently (stage-2 decision #16).\n\nArgs:\n    name: The file's path relative to ``GRAPH_DOCS_PATH``.\n    store: The per-request app-settings store (the stale flag).\n    gates: The process's per-corpus write gates.\n\nReturns:\n    What was removed and whether the graph is now flagged stale.\n\nRaises:\n    HTTPException: ``409 corpus_busy`` while a backup restore holds the\n        graph (it ends by writing the bundle's own stale flag, which\n        would undo this one \u2014 checked before anything is touched);\n        ``404 graph_document_not_found`` when no such file lives inside\n        ``GRAPH_DOCS_PATH`` \u2014 which covers a path trying to escape it,\n        since an escaping path is not a file this route has, and\n        anything in the reserved ``varagity-exports/`` folder (a backup\n        bundle is not a graph source, whatever path reaches it).",
+        "description": "Remove one file from the graph corpus directory and flag the graph stale.\n\nDeleting the *source* does not retract what the graph already extracted\nfrom it \u2014 that costs a rebuild \u2014 so this sets the graph-stale flag and\nthe tab surfaces it, rather than letting the graph and its corpus\ndiverge silently.\n\nArgs:\n    name: The file's path relative to ``GRAPH_DOCS_PATH``.\n\nRaises:\n    HTTPException: ``409 corpus_busy`` while a backup restore holds the\n        graph (it ends by writing the bundle's own stale flag, which\n        would undo this one \u2014 checked before anything is touched);\n        ``404 graph_document_not_found`` when no such file lives inside\n        ``GRAPH_DOCS_PATH`` \u2014 which covers a path trying to escape it,\n        since an escaping path is not a file this route has, and\n        anything in the reserved ``varagity-exports/`` folder (a backup\n        bundle is not a graph source, whatever path reaches it).",
         "operationId": "delete_graph_document_api_graph_documents__name__delete",
         "parameters": [
           {
@@ -4445,7 +4445,7 @@
     },
     "/api/graph/entities/{name}": {
       "get": {
-        "description": "Inspect one entity: its summary, its neighbourhood, its source days.\n\nThe graph view's click-through (spec_graphrag \u00a74.4): a name in the\npicture resolves to what the engine merged about it, the relations\naround it, and \u2014 the drill-down that makes the graph answerable \u2014 the\ntranscript days it was extracted from.\n\nArgs:\n    name: The entity's name (path-encoded; extracted names may contain\n        slashes). Canonical spelling resolves directly; any other casing\n        resolves through a whole-graph lookup, because the engine's own\n        label match is exact.\n    service: The process-wide graph service.\n\nReturns:\n    The entity with its depth-1 relations and its source days.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``404 entity_not_found`` when the graph holds no such entity\n        (which includes a graph that has not been built yet);\n        ``503 graph_unavailable`` when the engine will not open.",
+        "description": "Inspect one entity: its summary, its neighbourhood, its source days.\n\nThe graph view's click-through: a name in the\npicture resolves to what the engine merged about it, the relations\naround it, and \u2014 the drill-down that makes the graph answerable \u2014 the\ntranscript days it was extracted from.\n\nArgs:\n    name: The entity's name (path-encoded; extracted names may contain\n        slashes). Canonical spelling resolves directly; any other casing\n        resolves through a whole-graph lookup, because the engine's own\n        label match is exact.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``404 entity_not_found`` when the graph holds no such entity\n        (which includes a graph that has not been built yet);\n        ``503 graph_unavailable`` when the engine will not open.",
         "operationId": "graph_entity_api_graph_entities__name__get",
         "parameters": [
           {
@@ -4508,7 +4508,7 @@
     },
     "/api/graph/export": {
       "get": {
-        "description": "Read a drawable slice of the graph (spec_graphrag \u00a74.4).\n\nThe graph view's whole data source. The default is the *whole* graph,\ndegree-ordered so the cap keeps the most connected entities, and\n``truncated`` says when the cap bit \u2014 the view surfaces that rather than\nimplying it drew everything.\n\nArgs:\n    service: The process-wide graph service.\n    label: Entity name to centre the slice on; ``\"*\"`` (the default)\n        takes the whole graph.\n    max_depth: Hops to walk out from ``label`` (ignored for ``\"*\"``).\n    max_nodes: Node cap, defaulting to its own ceiling\n        ``MAX_EXPORT_NODES`` (the view draws the fullest slice the\n        contract allows). Above it the request is a ``422`` rather than\n        a silent clamp: a caller asking for more than the view can\n        render should hear so.\n\nReturns:\n    The slice; empty (not an error) when nothing has been indexed yet.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``503 graph_unavailable`` when the engine will not open.",
+        "description": "Read a drawable slice of the graph.\n\nThe graph view's whole data source. The default is the *whole* graph,\ndegree-ordered so the cap keeps the most connected entities, and\n``truncated`` says when the cap bit \u2014 the view surfaces that rather than\nimplying it drew everything. An unbuilt graph is an empty slice, not an\nerror.\n\nArgs:\n    label: Entity name to centre the slice on; ``\"*\"`` (the default)\n        takes the whole graph.\n    max_depth: Hops to walk out from ``label`` (ignored for ``\"*\"``).\n    max_nodes: Node cap, defaulting to its own ceiling\n        ``MAX_EXPORT_NODES`` (the view draws the fullest slice the\n        contract allows). Above it the request is a ``422`` rather than\n        a silent clamp: a caller asking for more than the view can\n        render should hear so.\n\nRaises:\n    HTTPException: ``403 graph_disabled`` when the kill switch is off;\n        ``503 graph_unavailable`` when the engine will not open.",
         "operationId": "export_graph_api_graph_export_get",
         "parameters": [
           {
@@ -4586,7 +4586,7 @@
     },
     "/api/graph/status": {
       "get": {
-        "description": "Report the graph's size, staleness, and build state (the tab's poll).\n\nReads the workdir's summary sidecar rather than the graph itself, so a\npoll never walks a multi-megabyte graphml (stage-2 decision #18), and\nskips the engine entirely when nothing has been built here \u2014 an\nunbuilt graph must not make a status poll open a session and pay an\nengine's startup. ``workdir_files`` lists the workdir (a directory\nread, no file opened) by the graph export's own rule, so the backup\npanel's \"nothing built yet\" can never disagree with the export route's\n``nothing_to_export``.\n\nArgs:\n    runner: The process-wide graph build runner (build state).\n    service: The process-wide graph service (document statuses).\n    store: The per-request app-settings store (the stale flag).\n\nReturns:\n    The status snapshot; every size field is ``None``/empty when\n    nothing has been indexed, never a zero that would read like an\n    empty graph.",
+        "description": "Report the graph's size, staleness, and build state.\n\nReads the workdir's summary sidecar rather than the graph itself, so a\nstatus request never walks a multi-megabyte graphml, and skips the\nengine entirely when nothing has been built here \u2014 an unbuilt graph must\nnot make a status request open a session and pay an engine's startup.\n``workdir_files`` lists the workdir (a directory read, no file opened) by\nthe graph export's own rule, so the backup panel's \"nothing built yet\"\ncan never disagree with the export route's ``nothing_to_export``. Every\nsize field is ``None``/empty when nothing has been indexed, never a zero\nthat would read like an empty graph.",
         "operationId": "graph_status_api_graph_status_get",
         "responses": {
           "200": {
@@ -4608,7 +4608,7 @@
     },
     "/api/groups": {
       "get": {
-        "description": "List every conversation group, name order.\n\nArgs:\n    store: The per-request conversation store.\n\nReturns:\n    All groups, including empty ones.",
+        "description": "List every conversation group, name order, empty ones included.",
         "operationId": "list_groups_api_groups_get",
         "responses": {
           "200": {
@@ -4632,7 +4632,7 @@
         ]
       },
       "post": {
-        "description": "Create a conversation group.\n\nArgs:\n    payload: The new group's display name.\n    store: The per-request conversation store.\n\nReturns:\n    The created group.",
+        "description": "Create a conversation group.",
         "operationId": "create_group_api_groups_post",
         "requestBody": {
           "content": {
@@ -4674,7 +4674,7 @@
     },
     "/api/groups/{group_id}": {
       "delete": {
-        "description": "Delete a group; its conversations survive, ungrouped.\n\nArgs:\n    group_id: The group to delete.\n    store: The per-request conversation store.\n\nReturns:\n    An empty ``204`` response.\n\nRaises:\n    HTTPException: ``404 group_not_found`` for an unknown id.",
+        "description": "Delete a group; its conversations survive, ungrouped.\n\nRaises:\n    HTTPException: ``404 group_not_found`` for an unknown id.",
         "operationId": "delete_group_api_groups__group_id__delete",
         "parameters": [
           {
@@ -4710,7 +4710,7 @@
     },
     "/api/health": {
       "get": {
-        "description": "Report API liveness and per-dependency reachability.\n\nAlways ``200`` while the API process is alive \u2014 the compose healthcheck\ngates on the process, and per-dependency state lives in the body so a\nflapping backing service doesn't flap the ``api`` container.\n\nReturns:\n    The aggregate flag and each service's probe outcome.",
+        "description": "Report API liveness and per-dependency reachability.\n\nAlways ``200`` while the API process is alive \u2014 the compose healthcheck\ngates on the process, and per-dependency state lives in the body so a\nflapping backing service doesn't flap the ``api`` container.",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
@@ -4732,7 +4732,7 @@
     },
     "/api/ingest": {
       "post": {
-        "description": "Trigger a background ingest run and return its handle.\n\nArgs:\n    payload: ``reingest=true`` re-processes unchanged files (the\n        stale-corpus action; setting changes don't change content\n        hashes).\n    runner: The process-wide ingest runner.\n    preflight: The awaitable reachability check (structured 503).\n\nReturns:\n    The new run's snapshot (state ``running``).\n\nRaises:\n    HTTPException: ``409 ingest_already_running`` while a run is in\n        flight; ``409 corpus_busy`` while a backup export or restore\n        holds the corpus (ADR-019 \u2014 the message names it);\n        ``503 <service>_unreachable`` when a required backing service is\n        down.",
+        "description": "Trigger a background ingest run and return its handle.\n\nArgs:\n    payload: ``reingest=true`` re-processes unchanged files; settings\n        changes don't change content hashes, so this is how they apply.\n\nRaises:\n    HTTPException: ``409 ingest_already_running`` while a run is in\n        flight; ``409 corpus_busy`` while a backup export or restore\n        holds the corpus; ``503 <service>_unreachable`` when a backing\n        service is down.",
         "operationId": "start_ingest_api_ingest_post",
         "requestBody": {
           "content": {
@@ -4794,7 +4794,7 @@
     },
     "/api/ingest/status": {
       "get": {
-        "description": "Stream the current (or last) ingest run's progress as SSE.\n\nFrames: ``status`` (snapshot; also terminal, with the summary),\n``progress`` (per stage/file/chunk), ``log`` (relayed pipeline lines).\nWith no run in this API process the stream is a single idle ``status``\nframe; after a terminal run it replays that run and closes.\n\nArgs:\n    runner: The process-wide ingest runner.\n\nYields:\n    The framed events, oldest first, then live until terminal.",
+        "description": "Stream the current (or last) ingest run's progress as SSE.",
         "operationId": "ingest_status_api_ingest_status_get",
         "responses": {
           "200": {
@@ -4831,7 +4831,7 @@
     },
     "/api/settings": {
       "get": {
-        "description": "Report the effective settings and the corpus-stale flag.\n\nArgs:\n    store: The per-request app-settings store.\n\nReturns:\n    The overridable catalog with effective (env + override) values.",
+        "description": "Report the effective (env + override) settings and both stale flags.",
         "operationId": "read_settings_api_settings_get",
         "responses": {
           "200": {
@@ -4851,7 +4851,7 @@
         ]
       },
       "patch": {
-        "description": "Apply, validate, and persist runtime setting overrides.\n\nA ``None`` value clears that override (reverting to the env value).\nValidation runs on the *merged whole* through every config validator,\nso linked constraints (the fusion weight pair, the rerank bounds) hold\nexactly as they do for ``.env`` \u2014 an invalid patch changes nothing.\n\nArgs:\n    payload: The overrides to set or clear.\n    store: The per-request app-settings store (persistence + flag).\n    vector_store: The vector store (the corpus-emptiness check).\n    gates: The process's per-corpus write gates \u2014 during a backup\n        restore the emptiness check is skipped (see below).\n\nReturns:\n    The full post-patch catalog; ``corpus_stale`` reports whether a\n    reingest is now needed.\n\nRaises:\n    HTTPException: ``422 unknown_setting`` for a name outside the\n        catalog; ``422 invalid_settings`` when the merged settings fail\n        validation; ``503 postgres_unreachable`` if persistence fails\n        (the overrides are rolled back \u2014 the process never diverges\n        from the table).",
+        "description": "Apply, validate, and persist runtime setting overrides.\n\nA ``None`` value clears that override (reverting to the env value).\nValidation runs on the *merged whole* through every config validator,\nso linked constraints (the fusion weight pair, the rerank bounds) hold\nexactly as they do for ``.env`` \u2014 an invalid patch changes nothing.\n\nRaises:\n    HTTPException: ``422 unknown_setting`` for a name outside the\n        catalog; ``422 invalid_settings`` when the merged settings fail\n        validation; ``503 postgres_unreachable`` if persistence fails\n        (the overrides are rolled back \u2014 the process never diverges\n        from the table).",
         "operationId": "patch_settings_api_settings_patch",
         "requestBody": {
           "content": {
@@ -4893,7 +4893,7 @@
     },
     "/metrics": {
       "get": {
-        "description": "Expose the metric catalog for a Prometheus scrape.\n\nReturns:\n    The default registry rendered in the Prometheus text format\n    (``text/plain; version=0.0.4``).",
+        "description": "Expose the metric catalog for a Prometheus scrape.",
         "operationId": "metrics_metrics_get",
         "responses": {
           "200": {

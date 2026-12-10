@@ -1,8 +1,8 @@
-"""Integration tests for the v2 persistence layer and the chat API over it.
+"""Integration tests for the persistence layer and the chat API over it.
 
 Runner, store, and route against a real pgvector Postgres (testcontainers).
-Covers the spec_v2 §9.3 convergence claims (fresh vs existing volume), the
-§9.1 conversation round-trip with snapshotted sources, and a full
+Covers migration convergence (fresh vs existing volume), the conversation
+round-trip with snapshotted sources, and a full
 ``POST /api/chat`` SSE stream over ``httpx.AsyncClient`` that persists into
 the real database (fake embeddings/LLM — the GPU services are not needed).
 
@@ -94,8 +94,8 @@ class TestMigrationRunner:
             columns = _message_columns(conn)
             assert columns["condensed_query"] == ("text", "YES")
             assert columns["chat_engine"] == ("text", "YES")
-            # …and the stage-2 pair (006), nullable by design: NULL is
-            # "pre-stage-2 history" and, for graph_evidence, "it degraded".
+            # …and the graph-turn pair (006), nullable by design: NULL is
+            # "history from before the graph" and, for graph_evidence, "it degraded".
             assert columns["target_corpus"] == ("text", "YES")
             assert columns["graph_evidence"] == ("jsonb", "YES")
             # Idempotent: a second run applies nothing and changes nothing.
@@ -117,8 +117,8 @@ class TestMigrationRunner:
     ) -> None:
         """003/004 alone reconcile a v2-shaped volume; both paths converge.
 
-        The invariant behind plan decisions #11/#13: an existing volume
-        (001+002 applied, rows present) and a fresh volume must end with the
+        The invariant that keeps schema.sql and the migrations in step: an existing
+        volume (001+002 applied, rows present) and a fresh volume must end with the
         byte-identical messages shape, and the reconciling run must apply
         exactly the two v3 migrations without touching existing rows.
         """
@@ -207,7 +207,7 @@ class TestConversationStoreRoundTrip:
             assert assistant.retrieval_method == "hybrid"
             assert assistant.latency_ms == {"retrieval": 120, "generation": 900, "total": 1020}
             assert assistant.reasoning == "let me see"
-            # The v3 §8 snapshot columns round-trip (migrations 003/004).
+            # The condense snapshot columns round-trip (migrations 003/004).
             assert assistant.condensed_query == "what is the kelp corridor?"
             assert assistant.chat_engine == "condense_context"
             assert [s.rank for s in assistant.sources] == [1, 2]
@@ -221,7 +221,7 @@ class TestConversationStoreRoundTrip:
             assert summaries[0].message_count == 2
 
     def test_a_graph_turn_round_trips_through_the_006_columns(self, migrated_conninfo: str) -> None:
-        """★ The stage-2 turn, real Postgres: JSONB evidence + day snapshots."""
+        """A graph turn, real Postgres: JSONB evidence + day snapshots."""
         with ConversationStore(migrated_conninfo) as store:
             created = store.create_conversation()
             store.append_message(created.conversation_id, "user", "what about Bob?")
@@ -270,7 +270,7 @@ class TestConversationStoreRoundTrip:
     def test_a_degraded_graph_turn_records_the_request_with_null_evidence(
         self, migrated_conninfo: str
     ) -> None:
-        """★ ADR-017's honest record survives the round trip."""
+        """The turn records what was asked for, not what answered, across the round trip."""
         with ConversationStore(migrated_conninfo) as store:
             created = store.create_conversation()
             store.append_message(
@@ -456,10 +456,9 @@ class TestChatStreamPersistsToPostgres:
             assert detail["messages"][1]["condensed_query"] is None  # simple: verbatim
             assert detail["messages"][1]["chat_engine"] == "simple"
 
-            # Turn 2: a condensed follow-up in the same conversation — the
-            # spec_v3 §8 wire round-trip: engine rewrite → real columns →
-            # REST transcript (the history the engine read is turn 1's,
-            # loaded from the real recent_turns).
+            # Turn 2: a condensed follow-up in the same conversation — the wire
+            # round-trip: engine rewrite → real columns → REST transcript (the
+            # history the engine read is turn 1's, loaded from the real recent_turns).
             app.dependency_overrides[get_llm] = lambda: CondensingFakeLLM()
             async with client.stream(
                 "POST",

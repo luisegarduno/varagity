@@ -1,4 +1,4 @@
-"""Unit tests for the backup runner and its API routes (ADR-019).
+"""Unit tests for the backup runner and its API routes.
 
 The runner executes injected export and restore flows (the
 ``test_api_ingest.py`` pattern), so no Prefect or postgres is touched — but
@@ -95,10 +95,8 @@ def scripted_flow(
     """An export-flow double running the real export over a fake snapshot.
 
     Args:
-        docs_root: The tmp corpus root (its fake rows live inside it).
         hold: When given, the flow blocks on it first (the ``running`` state
             becomes observable deterministically).
-        fail_with: Raise this instead of exporting.
     """
 
     def flow(dest: Path, *, ingest_settings: dict[str, str], on_progress: Any = None) -> RagExport:
@@ -120,14 +118,7 @@ def scripted_restore_flow(
     bm25: FakeRebuildBM25 | None = None,
     hold: threading.Event | None = None,
 ) -> Callable[..., RagRestore]:
-    """A restore-flow double: the real restore over fake stores, then the stale derivation.
-
-    Args:
-        docs_root: The tmp corpus root (the re-rooting target).
-        store: The fake vector store to replace (a fresh one by default).
-        bm25: The fake BM25 store to rebuild (a fresh one by default).
-        hold: When given, the flow blocks on it first.
-    """
+    """A restore-flow double: the real restore over fake stores, then the stale derivation."""
 
     def flow(
         bundle: Path,
@@ -253,7 +244,7 @@ class TestRunnerLifecycle:
             runner.start("export")
         assert caught.value.holder == "ingest"
         assert gate.holder == "ingest"  # untouched by the refusal
-        assert runner.snapshot() is None  # no run was created
+        assert runner.snapshot() is None
 
     async def test_live_subscription_streams_until_terminal(self, docs_root: Path) -> None:
         hold = threading.Event()
@@ -328,7 +319,7 @@ class TestRunnerLifecycle:
         assert all("too quiet" not in log.message for log in logs)
 
     async def test_side_by_side_runs_relay_only_their_own_lines(self, docs_root: Path) -> None:
-        """★ Both corpora log to `varagity.backup`; each feed carries its own run's lines."""
+        """Both corpora log to `varagity.backup`; each feed carries its own run's lines."""
         both_running = threading.Barrier(2, timeout=5)
         rag_logged = threading.Event()
 
@@ -508,7 +499,7 @@ async def stream_body(app: FastAPI, path: str) -> str:
 
 class TestRoutes:
     async def test_export_round_trip(self, docs_root: Path) -> None:
-        """★ 202 → replayed SSE → listed → served as an attachment."""
+        """202 → replayed SSE → listed → served as an attachment."""
         runner = make_runner(docs_root)
         app = make_app(runner)
 
@@ -566,7 +557,7 @@ class TestRoutes:
         response = await request(make_app(runner, documents=0), "POST", "/api/backups/rag/export")
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "nothing_to_export"
-        assert runner.snapshot() is None  # refused before any run existed
+        assert runner.snapshot() is None
 
     async def test_an_unreachable_postgres_is_a_structured_503(self, docs_root: Path) -> None:
         calls: list[tuple[str, str]] = []
@@ -710,9 +701,6 @@ class TestRoutes:
         assert events == [("status", {"run": None})]
 
 
-# ── restore (phase 2) ─────────────────────────────────────────────────────
-
-
 class TestRestoreRunner:
     async def test_a_completed_restore_replays_its_four_stages(self, docs_root: Path) -> None:
         bundle = exported_bundle(docs_root)
@@ -833,7 +821,7 @@ async def restore(app: FastAPI, name: str) -> httpx.Response:
 
 class TestRestoreRoute:
     async def test_restore_round_trip(self, docs_root: Path) -> None:
-        """★ 202 → the replayed stream walks the four stages → completed."""
+        """202 → the replayed stream walks the four stages → completed."""
         bundle = exported_bundle(docs_root)
         runner = make_runner(docs_root)
         app = make_app(runner)
@@ -874,12 +862,12 @@ class TestRestoreRoute:
             f"cannot restore {bundle.name}: Embedded with test-model — this stack embeds with "
             "BAAI/bge-m3."
         )
-        assert runner.snapshot() is None  # refused before any run existed
+        assert runner.snapshot() is None
 
     async def test_a_damaged_bundle_fails_its_run_untouched_and_is_then_refused(
         self, docs_root: Path
     ) -> None:
-        """★ Neither the list nor the route hashes; the run does — once — and remembers it."""
+        """Neither the list nor the route hashes; the run does — once — and remembers it."""
         bundle = exported_bundle(docs_root)
         with zipfile.ZipFile(bundle) as archive:
             chunks = archive.read(CHUNKS_MEMBER)
@@ -1114,7 +1102,7 @@ class TestListedVerdicts:
         assert memory.reason("rag", listing) == "broken"
         assert memory.reason("graph", listing) is None  # per corpus
         memory.remember("rag", "gone.zip", docs_root / "gone.zip", "never stat-able")  # no-op
-        assert get_damaged_bundles() is get_damaged_bundles()  # one per process
+        assert get_damaged_bundles() is get_damaged_bundles()
         # The restore route's lookup: by the file as it is now.
         assert memory.reason_for("rag", bundle.name, bundle) == "broken"
         assert memory.reason_for("graph", bundle.name, bundle) is None
@@ -1123,9 +1111,6 @@ class TestListedVerdicts:
         assert memory.reason_for("rag", bundle.name, bundle) is None
         # The runners and the routes share the process's one memory.
         assert BackupRunner("rag")._damaged is get_damaged_bundles()
-
-
-# ── the graph export (phase 3) ────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -1193,7 +1178,7 @@ class TestGraphExport:
     async def test_graph_export_round_trip(
         self, docs_root: Path, graph_stack: GraphService, tmp_path: Path
     ) -> None:
-        """★ 202 → snapshot · pack · finalize replayed → listed with its engine → served."""
+        """202 → snapshot · pack · finalize replayed → listed with its engine → served."""
         build_workdir(graph_stack.workdir)
         runner = make_graph_runner(graph_stack)
         app = graph_app(docs_root, runner)
@@ -1252,7 +1237,7 @@ class TestGraphExport:
         assert error["message"] == (
             "nothing has been built into the graph yet — build it before exporting"
         )
-        assert runner.snapshot() is None  # refused before any run existed
+        assert runner.snapshot() is None
 
     async def test_the_preflight_is_asked_about_the_graph_export(
         self, docs_root: Path, graph_stack: GraphService
@@ -1442,9 +1427,6 @@ class TestDisabledGraph:
         assert response.status_code == 200
 
 
-# ── the graph restore (phase 4) ───────────────────────────────────────────
-
-
 def graph_bundle(service: GraphService, tmp_path: Path, *, stale: bool = False) -> Path:
     """Build the service's graph and export it into the graph's exports folder."""
     build_workdir(service.workdir)
@@ -1464,7 +1446,7 @@ class TestGraphRestore:
     async def test_graph_restore_round_trip(
         self, docs_root: Path, graph_stack: GraphService, tmp_path: Path
     ) -> None:
-        """★ 202 → validate · extract · swap · open replayed → the workdir is the bundle's again."""
+        """202 → validate · extract · swap · open replayed → the workdir is the bundle's again."""
         bundle = graph_bundle(graph_stack, tmp_path)
         exported = workdir_bytes(graph_stack)
         (graph_stack.workdir / "kv_store_full_docs.json").write_bytes(b'{"since": "the backup"}')
@@ -1534,7 +1516,7 @@ class TestGraphRestore:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """★ A lightrag-hku 1.4.9 bundle lists with its reason and is refused, never converted."""
+        """A lightrag-hku 1.4.9 bundle lists with its reason and is refused, never converted."""
         monkeypatch.setitem(GRAPH_ENGINE_REGISTRY, "lightrag", FakeEngine())  # runs 1.5.4
         old = EngineFormat(name="lightrag", package="lightrag-hku", version="1.4.9")
         monkeypatch.setitem(GRAPH_ENGINE_REGISTRY, "_old_probe", FakeEngine(storage=old))
@@ -1555,7 +1537,7 @@ class TestGraphRestore:
         error = response.json()["error"]
         assert error["code"] == "bundle_incompatible"
         assert error["message"] == f"cannot restore {bundle.name}: {reason}"
-        assert runner.snapshot() is None  # refused before any run existed
+        assert runner.snapshot() is None
 
     async def test_a_damaged_graph_bundle_fails_its_run_untouched_and_is_then_refused(
         self, docs_root: Path, graph_stack: GraphService, tmp_path: Path

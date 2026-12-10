@@ -1,37 +1,6 @@
-"""Corpus document routes: upload, list, delete (spec_v2 §4.2, spec_v3 §5).
+"""Corpus document routes: upload, list, delete, and the page-preview pair.
 
-``POST /api/documents`` writes multipart uploads into ``DOCS_PATH``
-(validated against ``ALLOWED_EXTENSIONS`` + ``UPLOAD_MAX_MB``, **no
-auto-ingest** — ingestion is its own explicit action). v3 adds optional
-per-file relative ``paths`` (folder uploads): structure is *identity*, not
-decoration — ``doc_id`` hashes the path relative to ``DOCS_PATH``, so
-``q3/notes.md`` and ``q4/notes.md`` must land at distinct paths or the
-second silently replaces the first. The optional per-file ``modified``
-entries (epoch milliseconds, the browser's ``File.lastModified``) restamp
-each stored file's mtime, so the ``file_modified_at`` chunk provenance
-reflects the *document's* clock instead of the upload's. ``GET`` lists the ``documents`` table
-with each document's extraction mix and its path relative to ``DOCS_PATH``
-(the GUI's folder-grouping key). ``DELETE`` removes a document's chunks
-from **both** stores — the v1 gap ("removing a file does not remove its
-chunks") turned into GUI-driven GC — Elasticsearch first, pgvector last,
-mirroring the reingest ordering rationale (the ``documents`` row is the
-idempotency marker, so it must go last); with ``?remove_file=true`` the
-source file is also unlinked when it lives inside ``DOCS_PATH``, so the
-next ingest can't resurrect the document. ``POST /api/documents/delete``
-is the same operation over a set (the corpus table's multi-select): the
-same ordering applied set-wise, in one round trip per store instead of one
-per document. Both deletes answer ``409 corpus_busy`` while a backup export
-or restore holds the corpus (ADR-019) — a restore is replacing the very
-rows a delete would remove — and every route that reads the tables (the
-list, the previews) answers ``503 corpus_restoring`` during a restore
-rather than wait out its ``TRUNCATE`` for the length of the load.
-
-The ``…/preview/locate`` + ``…/preview/page/{page}`` pair (ADR-010) backs
-the evidence panel's page preview: locate scores the source document's
-pages for a chunk's text and returns highlight rects; the page route
-serves the rendered PNG. Both degrade per-document (``available:false`` /
-a 404 with the reason as its code) rather than 500 — the GUI falls back
-to the full-text view.
+Uploads never auto-ingest: ingestion is its own explicit action.
 """
 
 import contextlib
@@ -80,18 +49,18 @@ router = APIRouter(tags=["documents"])
 
 BM25StoreDep = Annotated[ElasticsearchBM25, Depends(get_bm25_store)]
 
-# The operations whose hold on the corpus refuses a delete: a backup's. An
-# ingest holding the gate does not — deletes beside an ingest are as they
-# always were.
+# The operations whose hold on the corpus refuses a delete: a backup's (a
+# restore is replacing the very rows a delete would remove). An ingest
+# holding the gate does not — deletes beside an ingest are as they always were.
 _DELETE_BLOCKING: frozenset[Operation] = frozenset({"export", "restore"})
 
 # Uploads stream to disk in slices so an oversized file aborts at the cap
 # instead of buffering whole.
 _COPY_CHUNK_BYTES = 1 << 20
 
-# Structural shape limits for relative upload paths (spec_v3 §5.2) —
-# generous for real corpora, tight enough that hostile input can't smuggle
-# absurdity past the per-segment rules. Depth is the configured cap
+# Structural shape limits for relative upload paths — generous for real
+# corpora, tight enough that hostile input can't smuggle absurdity past the
+# per-segment rules. Depth is the configured cap
 # (``UPLOAD_MAX_PATH_DEPTH``); these two are not worth configuring.
 _MAX_PATH_CHARS = 1024
 _MAX_SEGMENT_CHARS = 255
@@ -112,15 +81,6 @@ _RESERVED_SEGMENTS = frozenset(
 
 
 def _safe_name(raw: str | None) -> str | None:
-    """Reduce an upload's client-supplied name to a safe basename.
-
-    Args:
-        raw: The multipart filename as sent by the browser.
-
-    Returns:
-        The bare file name, or ``None`` when nothing safe remains (empty,
-        path-only, or a dotfile-with-no-stem like ``".pdf"``).
-    """
     if raw is None:
         return None
     name = Path(raw.replace("\\", "/")).name.strip()
@@ -130,11 +90,11 @@ def _safe_name(raw: str | None) -> str | None:
 
 
 def _safe_relative_path(raw: str) -> PurePosixPath | None:
-    """Reduce a client-supplied relative path to a safe, contained one (spec_v3 §5.2).
+    """Reduce a client-supplied relative path to a safe, contained one, or ``None``.
 
-    The layered defense, rules 1–5 of the spec (rule 6 — the ``resolve()``
-    containment backstop — lives at the write site; rule 7 — the
-    ``paths``/``files`` pairing contract — in the route):
+    The layered defense, rules 1–5 (rule 6 — the ``resolve()`` containment
+    backstop — lives at the write site; rule 7 — the ``paths``/``files``
+    pairing contract — in the route):
 
     1. No absolute paths, no drive letters, no ``..`` segments.
     2. No empty segments, no ``.``-prefixed segments (dotfiles, ``.git/``),
@@ -153,12 +113,6 @@ def _safe_relative_path(raw: str) -> PurePosixPath | None:
     any character that NFKC-normalizes to a path separator or colon are
     rejected outright: this route never decodes or normalizes them into
     effect, and nothing downstream should get the chance to.
-
-    Args:
-        raw: One client-supplied relative path (a ``paths[]`` form entry).
-
-    Returns:
-        The normalized relative path, or ``None`` when anything is off.
     """
     if not raw or len(raw) > _MAX_PATH_CHARS:
         return None
@@ -188,12 +142,6 @@ def _upload_size(upload: UploadFile) -> int:
 
     Starlette fills ``UploadFile.size`` while parsing the body; the seek
     fallback covers parts constructed without it (tests, other servers).
-
-    Args:
-        upload: The multipart part.
-
-    Returns:
-        The part's size in bytes.
     """
     if upload.size is not None:
         return upload.size
@@ -220,7 +168,6 @@ def _apply_client_mtime(target: Path, raw_modified: str | None) -> None:
     returns rather than failing an upload that already succeeded.
 
     Args:
-        target: The just-written file.
         raw_modified: Epoch **milliseconds** as a decimal string, or
             ``None``/``""`` to keep the write time.
     """
@@ -257,18 +204,15 @@ def _store_upload(
     sniffing the stored bytes instead — a copied ``chat.db`` is routinely
     renamed, so its name proves nothing.
 
-    Both surfaces refuse the reserved backup folder (ADR-019): a path whose
+    Both surfaces refuse the reserved backup folder: a path whose
     first segment is ``varagity-exports`` — or a flat file of that name,
     which would occupy the folder's place — is reported as
     ``reserved_path``, so no upload can ever land among the bundles.
 
     Args:
-        upload: The multipart part (spooled by Starlette).
-        docs_root: The corpus directory to write into.
-        max_bytes: The per-file cap, in bytes.
         raw_path: The client-declared relative path for this file (folder
-            uploads, spec_v3 §5.2). ``None`` or ``""`` keeps the flat
-            single-file contract byte-identical.
+            uploads). ``None`` or ``""`` keeps the flat single-file contract
+            byte-identical.
         raw_modified: The client-declared last-modified time for this file
             (epoch milliseconds), applied to the stored file's mtime.
             ``None`` or ``""`` keeps the write time.
@@ -314,11 +258,10 @@ def _store_upload(
 
     target = docs_root / name if relative is None else docs_root.joinpath(*relative.parts)
     if relative is not None:
-        # Rule 6 — the containment backstop (spec_v3 §5.2): even if rules
-        # 1–5 had a hole, or a symlink inside the corpus points out of it,
-        # nothing is written outside DOCS_PATH. Mirrors the delete route's
-        # check; OSError (a dangling symlink in the prefix) counts as
-        # outside. docs_root is resolved at the call site, as it was inline.
+        # Rule 6 — the containment backstop: even if rules 1–5 had a hole,
+        # or a symlink inside the corpus points out of it, nothing is
+        # written outside DOCS_PATH. Mirrors the delete route's check;
+        # OSError (a dangling symlink in the prefix) counts as outside.
         resolved = resolve_contained(target, docs_root.resolve())
         if resolved is None:
             return UploadedFileOut(
@@ -375,7 +318,7 @@ def upload_documents(
     existing file is replaced (the re-upload flow) — its changed content
     hash makes the next ingest re-process it.
 
-    With ``paths`` (folder uploads, spec_v3 §5.2), each file lands at its
+    With ``paths`` (folder uploads), each file lands at its
     sanitized relative path under ``DOCS_PATH``, preserving nested
     structure — structure is *identity*: ``doc_id`` hashes the relative
     path, so ``q3/notes.md`` and ``q4/notes.md`` must not collapse onto one
@@ -389,16 +332,6 @@ def upload_documents(
     ``file_modified_at`` provenance on the next ingest's chunks carries the
     document's clock rather than the upload instant. An empty-string entry
     keeps that file's write time; a malformed entry is ignored per file.
-
-    Args:
-        files: The multipart file parts.
-        paths: Optional relative path per file, positionally aligned with
-            ``files``.
-        modified: Optional last-modified epoch-milliseconds per file,
-            positionally aligned with ``files``.
-
-    Returns:
-        Per-file outcomes, in upload order.
 
     Raises:
         HTTPException: ``422 paths_mismatch`` / ``422 modified_mismatch``
@@ -507,19 +440,13 @@ def upload_documents(
     responses={503: {"model": ErrorResponse}},
 )
 def list_documents(store: VectorStoreDep) -> list[DocumentOut]:
-    """List every ingested document (the corpus-management table).
+    """List every ingested document, newest ingest first.
 
     Files uploaded but not yet ingested don't appear here — the ``documents``
     table records ingests; the GUI pairs this list with the upload outcomes
     it already holds. Each entry carries its ``relative_path`` under
     ``DOCS_PATH`` (``None`` for sources living elsewhere) so the GUI can
     group the table by the folders a folder upload created.
-
-    Args:
-        store: The per-request vector store.
-
-    Returns:
-        One entry per document, newest ingest first.
 
     Raises:
         HTTPException: ``503 corpus_restoring`` while a backup restore
@@ -548,10 +475,6 @@ def _prune_empty_parents(directory: Path, docs_root: Path) -> None:
     ``DOCS_PATH`` itself. Best-effort by design: ``rmdir`` refusing a
     non-empty directory (say, a concurrent upload into it) is the stop
     condition, not an error.
-
-    Args:
-        directory: The deleted file's (resolved) parent directory.
-        docs_root: The resolved ``DOCS_PATH`` — the exclusive upper bound.
     """
     current = directory
     while current != docs_root and current.is_relative_to(docs_root):
@@ -570,12 +493,6 @@ def _remove_source_file(info: DocumentInfo) -> bool:
     corpus directory is not this route's business either way. Folders the
     unlink empties are pruned too, so deleting a folder upload's documents
     doesn't strand empty directory shells in the corpus.
-
-    Args:
-        info: The (already deleted) document's stored metadata.
-
-    Returns:
-        Whether the file was removed.
     """
     docs_root = Path(get_settings().DOCS_PATH).resolve()
     source = Path(info.source)
@@ -595,15 +512,6 @@ def _remove_source_file(info: DocumentInfo) -> bool:
 
 
 def _es_unreachable(error: TransportError) -> HTTPException:
-    """Build the structured 503 for a downed Elasticsearch.
-
-    Args:
-        error: The transport failure raised by the BM25 store.
-
-    Returns:
-        The ``503 es_unreachable`` to raise — nothing has been deleted from
-        either store, so the caller can simply retry.
-    """
     return HTTPException(
         status_code=503,
         detail={
@@ -629,19 +537,12 @@ def delete_document(
     Elasticsearch first, pgvector last: the pgvector ``documents`` row is
     the marker — if the ES delete fails, the document still lists and the
     delete can be retried; a marker deleted first would strand ES chunks
-    invisibly (the exact v1 gap this route closes).
+    invisibly.
 
     Args:
-        doc_id: The document to remove.
-        store: The per-request vector store.
-        bm25: The per-request BM25 store.
-        gates: The process's per-corpus write gates.
         remove_file: Also unlink the source file — honored only when it
             resolves inside ``DOCS_PATH`` (otherwise the next ingest would
             simply re-add the document).
-
-    Returns:
-        The deletion counts and whether the file was removed.
 
     Raises:
         HTTPException: ``409 corpus_busy`` while a backup export or restore
@@ -688,10 +589,10 @@ def delete_documents(
 ) -> DocumentBulkDeleteResponse:
     """Remove several documents' chunks from both stores (bulk GUI-driven GC).
 
-    The corpus table's multi-select delete (spec_v2 §4.2). A ``POST``
-    sub-path rather than a body on ``DELETE`` — the set to delete is the
-    request's subject, and bodies on ``DELETE`` are the kind of thing
-    intermediaries feel free to drop.
+    The corpus table's multi-select delete. A ``POST`` sub-path rather than
+    a body on ``DELETE`` — the set to delete is the request's subject, and
+    bodies on ``DELETE`` are the kind of thing intermediaries feel free to
+    drop.
 
     Same store ordering as the single-document delete, applied set-wise:
     one ``terms`` ``delete_by_query`` against Elasticsearch first, one
@@ -705,14 +606,8 @@ def delete_documents(
     Args:
         payload: The requested ``doc_ids`` (duplicates collapse; order is
             preserved).
-        store: The per-request vector store.
-        bm25: The per-request BM25 store.
-        gates: The process's per-corpus write gates.
         remove_file: Also unlink each source file — honored per document,
             only inside ``DOCS_PATH``.
-
-    Returns:
-        Per-document outcomes plus the ids that had no ``documents`` row.
 
     Raises:
         HTTPException: ``409 corpus_busy`` while a backup export or restore
@@ -753,18 +648,6 @@ def delete_documents(
 
 
 def _get_document_or_404(store: ContextualVectorDB, doc_id: str) -> DocumentInfo:
-    """Fetch one document row or raise the structured 404.
-
-    Args:
-        store: The per-request vector store.
-        doc_id: The document's stable id.
-
-    Returns:
-        The document's stored metadata.
-
-    Raises:
-        HTTPException: ``404 document_not_found`` for an unknown id.
-    """
     info = store.get_document(doc_id)
     if info is None:
         raise HTTPException(
@@ -784,21 +667,13 @@ def locate_preview(
 ) -> PreviewLocateResponse:
     """Find the source page containing a chunk's text, with highlight rects.
 
-    The evidence panel's locate step (ADR-010): resolve the document to an
+    The evidence panel's locate step: resolve the document to an
     openable PDF (containment + content-hash verified; PPTX via the cached
     conversion), score its pages by word coverage, and return the best page
     plus normalized highlight rectangles. Every degradable condition — kill
     switch, unsupported format, missing/edited file, unavailable converter,
     no textual match — answers ``200 available:false`` with its reason; the
     GUI falls back to the full-text view.
-
-    Args:
-        doc_id: The chunk's parent document.
-        payload: The chunk text to locate.
-        store: The per-request vector store.
-
-    Returns:
-        The located page, rects, and coverage — or the degrade reason.
 
     Raises:
         HTTPException: ``404 document_not_found`` for an unknown id (the
@@ -843,7 +718,7 @@ def locate_preview(
 def preview_page(doc_id: str, page: int, store: VectorStoreDep) -> Response:
     """Serve one rendered page of a source document as a PNG.
 
-    The image half of the preview pair (ADR-010), immutable-cacheable:
+    The image half of the preview pair, immutable-cacheable:
     ``doc_id`` is content-hashed and the resolution step re-verifies the
     on-disk ``content_hash`` before rendering, so a drifted file 404s
     (``file_changed``) rather than serving a lying image. Degradable
@@ -851,13 +726,7 @@ def preview_page(doc_id: str, page: int, store: VectorStoreDep) -> Response:
     and the client only requests pages a successful locate named.
 
     Args:
-        doc_id: The document to render.
         page: 1-based page number (a locate response's ``page``).
-        store: The per-request vector store.
-
-    Returns:
-        The PNG at ``PREVIEW_RENDER_WIDTH`` pixels wide, marked
-        ``Cache-Control: public, max-age=31536000, immutable``.
 
     Raises:
         HTTPException: ``404 document_not_found`` for an unknown id; ``404``

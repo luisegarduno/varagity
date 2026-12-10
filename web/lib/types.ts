@@ -13,21 +13,13 @@ export interface paths {
         };
         /**
          * List Backups
-         * @description List the backup bundles in a corpus's ``varagity-exports/`` folder.
+         * @description List the backup bundles in a corpus's ``varagity-exports/`` folder, newest first.
          *
          *     A directory read plus one small member per bundle — the manifest is
          *     found through each zip's central directory, so a folder of large
          *     bundles lists in milliseconds. Each entry carries the cheap restore
          *     verdict (no hashing — a restore hashes, and a damage it finds is
          *     remembered here).
-         *
-         *     Args:
-         *         corpus: The corpus whose backups to list.
-         *         damaged: The process's remembered restore failures.
-         *
-         *     Returns:
-         *         One entry per bundle file, newest first (empty when the folder does
-         *         not exist yet).
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` for the graph while
@@ -61,16 +53,6 @@ export interface paths {
          *     snapshot of the corpus; for the graph, the engine's workdir copied under
          *     the graph's write lock, while graph chat keeps answering.
          *
-         *     Args:
-         *         corpus: The corpus to export.
-         *         runners: The process-wide backup runners.
-         *         preflight: The awaitable reachability check (structured 503).
-         *         store: The per-request vector store (the RAG nothing-to-export
-         *             check).
-         *
-         *     Returns:
-         *         The new run's snapshot (state ``running``).
-         *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` for the graph while
          *             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` when
@@ -102,13 +84,6 @@ export interface paths {
          *     A plain ``GET`` answering with ``Content-Disposition: attachment``, so
          *     the panel's Download is an ordinary link — the browser saves the file
          *     (and offers its own "Show in folder") without a cross-origin fetch.
-         *
-         *     Args:
-         *         corpus: The corpus the bundle belongs to.
-         *         name: The bundle's file name in the exports folder.
-         *
-         *     Returns:
-         *         The bundle's bytes as ``application/zip``.
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` for the graph while
@@ -152,18 +127,6 @@ export interface paths {
          *     damaged inside an intact zip fails its first run (the corpus untouched)
          *     and is refused here from then on.
          *
-         *     Args:
-         *         corpus: The corpus to restore.
-         *         payload: The bundle to restore, by name.
-         *         runners: The process-wide backup runners.
-         *         preflight: The awaitable reachability check (structured 503).
-         *         store: The per-request vector store (the RAG corpus-lock check).
-         *         damaged: The process's remembered restore failures (a bundle an
-         *             earlier restore found damaged is refused here, before the run).
-         *
-         *     Returns:
-         *         The new run's snapshot (state ``running``).
-         *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` for the graph while
          *             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` /
@@ -195,23 +158,7 @@ export interface paths {
          * Backup Status
          * @description Stream the corpus's current (or last) backup run as SSE.
          *
-         *     Frames: ``status`` (snapshot; also terminal, with the summary — and an
-         *     export's saved path), ``progress`` (a RAG export's ``snapshot`` →
-         *     ``documents`` → ``chunks`` → ``finalize``; a graph export's ``snapshot``
-         *     → ``pack``, in bytes → ``finalize``; a RAG restore's ``validate`` →
-         *     ``load`` → ``index`` → ``bm25``; a graph restore's ``validate`` →
-         *     ``extract``, in bytes → ``swap`` → ``open``), ``log`` (relayed
-         *     ``varagity.backup`` lines).
-         *     With no run in this API process the stream is a single idle ``status``
-         *     frame; after a terminal run it replays that run and closes. Never
-         *     refused for a disabled graph: a tab must still render what ran.
-         *
-         *     Args:
-         *         corpus: The corpus whose backup run to follow.
-         *         runners: The process-wide backup runners.
-         *
-         *     Yields:
-         *         The framed events, oldest first, then live until terminal.
+         *     Never refused for a disabled graph: a tab must still render what ran.
          */
         get: operations["backup_status_api_backups__corpus__status_get"];
         put?: never;
@@ -233,25 +180,16 @@ export interface paths {
         put?: never;
         /**
          * Chat
-         * @description Answer one question as a typed SSE stream (spec_v2 §4.3).
+         * @description Answer one question as a typed SSE stream.
          *
-         *     Event order: ``retrieval`` (the provenance payload) → ``reasoning``/
-         *     ``token`` deltas, interleaved with throttled ``stats`` frames while the
-         *     model server reports throughput → ``done`` (ids, full answer, usage +
-         *     per-stage latency). A failure after the stream opened emits an in-band
-         *     ``error`` event instead. Aborted turns (client disconnect) persist
-         *     nothing — the turn is persisted *at* ``done``.
+         *     A failure after the stream opened emits an in-band ``error`` event.
+         *     Aborted turns (client disconnect) persist nothing — the turn is
+         *     persisted *at* ``done``.
          *
          *     ``stats`` is optional in the protocol: it appears only when the model
          *     server reports its own decode counters (llama.cpp does; see
          *     ``varagity.models.llm.GenerationTimings``), so clients must treat
          *     zero ``stats`` frames as normal rather than as a stalled stream.
-         *
-         *     Args:
-         *         plan: The validated request plan.
-         *
-         *     Yields:
-         *         The framed SSE events, in protocol order.
          */
         post: operations["chat_api_chat_post"];
         delete?: never;
@@ -275,10 +213,6 @@ export interface paths {
          *     (``upload_max_mb``, ``allowed_extensions``) are read from the effective
          *     settings per request so the dropzone always validates against what the
          *     server enforces (``ALLOWED_EXTENSIONS`` is runtime-overridable).
-         *
-         *     Returns:
-         *         Registry contents (retrievers, chunkers, OCR engines, model types),
-         *         the numeric knobs' valid ranges, and the upload constraints.
          */
         get: operations["config_api_config_get"];
         put?: never;
@@ -299,12 +233,6 @@ export interface paths {
         /**
          * List Conversations
          * @description List every conversation, most recently updated first.
-         *
-         *     Args:
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         Summaries with message counts.
          */
         get: operations["list_conversations_api_conversations_get"];
         put?: never;
@@ -315,10 +243,6 @@ export interface paths {
          *     Args:
          *         payload: Optional explicit title (the first chat turn auto-titles
          *             otherwise).
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         The created conversation's summary.
          */
         post: operations["create_conversation_api_conversations_post"];
         delete?: never;
@@ -336,14 +260,7 @@ export interface paths {
         };
         /**
          * Get Conversation
-         * @description Fetch a full transcript: messages plus each answer's stored sources.
-         *
-         *     Args:
-         *         conversation_id: The conversation to fetch.
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         The transcript, oldest message first.
+         * @description Fetch a full transcript, oldest message first, with each answer's stored sources.
          *
          *     Raises:
          *         HTTPException: ``404 conversation_not_found`` for an unknown id.
@@ -354,13 +271,6 @@ export interface paths {
         /**
          * Delete Conversation
          * @description Delete a conversation; messages and sources cascade.
-         *
-         *     Args:
-         *         conversation_id: The conversation to delete.
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         An empty ``204`` response.
          *
          *     Raises:
          *         HTTPException: ``404 conversation_not_found`` for an unknown id.
@@ -376,12 +286,7 @@ export interface paths {
          *     the recency-sorted list keeps its order.
          *
          *     Args:
-         *         conversation_id: The conversation to move.
          *         payload: The target group (``group_id: null`` ungroups).
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         An empty ``204`` response.
          *
          *     Raises:
          *         HTTPException: ``404 group_not_found`` for an unknown target group;
@@ -399,19 +304,13 @@ export interface paths {
         };
         /**
          * List Documents
-         * @description List every ingested document (the corpus-management table).
+         * @description List every ingested document, newest ingest first.
          *
          *     Files uploaded but not yet ingested don't appear here — the ``documents``
          *     table records ingests; the GUI pairs this list with the upload outcomes
          *     it already holds. Each entry carries its ``relative_path`` under
          *     ``DOCS_PATH`` (``None`` for sources living elsewhere) so the GUI can
          *     group the table by the folders a folder upload created.
-         *
-         *     Args:
-         *         store: The per-request vector store.
-         *
-         *     Returns:
-         *         One entry per document, newest ingest first.
          *
          *     Raises:
          *         HTTPException: ``503 corpus_restoring`` while a backup restore
@@ -429,7 +328,7 @@ export interface paths {
          *     existing file is replaced (the re-upload flow) — its changed content
          *     hash makes the next ingest re-process it.
          *
-         *     With ``paths`` (folder uploads, spec_v3 §5.2), each file lands at its
+         *     With ``paths`` (folder uploads), each file lands at its
          *     sanitized relative path under ``DOCS_PATH``, preserving nested
          *     structure — structure is *identity*: ``doc_id`` hashes the relative
          *     path, so ``q3/notes.md`` and ``q4/notes.md`` must not collapse onto one
@@ -443,16 +342,6 @@ export interface paths {
          *     ``file_modified_at`` provenance on the next ingest's chunks carries the
          *     document's clock rather than the upload instant. An empty-string entry
          *     keeps that file's write time; a malformed entry is ignored per file.
-         *
-         *     Args:
-         *         files: The multipart file parts.
-         *         paths: Optional relative path per file, positionally aligned with
-         *             ``files``.
-         *         modified: Optional last-modified epoch-milliseconds per file,
-         *             positionally aligned with ``files``.
-         *
-         *     Returns:
-         *         Per-file outcomes, in upload order.
          *
          *     Raises:
          *         HTTPException: ``422 paths_mismatch`` / ``422 modified_mismatch``
@@ -487,10 +376,10 @@ export interface paths {
          * Delete Documents
          * @description Remove several documents' chunks from both stores (bulk GUI-driven GC).
          *
-         *     The corpus table's multi-select delete (spec_v2 §4.2). A ``POST``
-         *     sub-path rather than a body on ``DELETE`` — the set to delete is the
-         *     request's subject, and bodies on ``DELETE`` are the kind of thing
-         *     intermediaries feel free to drop.
+         *     The corpus table's multi-select delete. A ``POST`` sub-path rather than
+         *     a body on ``DELETE`` — the set to delete is the request's subject, and
+         *     bodies on ``DELETE`` are the kind of thing intermediaries feel free to
+         *     drop.
          *
          *     Same store ordering as the single-document delete, applied set-wise:
          *     one ``terms`` ``delete_by_query`` against Elasticsearch first, one
@@ -504,14 +393,8 @@ export interface paths {
          *     Args:
          *         payload: The requested ``doc_ids`` (duplicates collapse; order is
          *             preserved).
-         *         store: The per-request vector store.
-         *         bm25: The per-request BM25 store.
-         *         gates: The process's per-corpus write gates.
          *         remove_file: Also unlink each source file — honored per document,
          *             only inside ``DOCS_PATH``.
-         *
-         *     Returns:
-         *         Per-document outcomes plus the ids that had no ``documents`` row.
          *
          *     Raises:
          *         HTTPException: ``409 corpus_busy`` while a backup export or restore
@@ -542,19 +425,12 @@ export interface paths {
          *     Elasticsearch first, pgvector last: the pgvector ``documents`` row is
          *     the marker — if the ES delete fails, the document still lists and the
          *     delete can be retried; a marker deleted first would strand ES chunks
-         *     invisibly (the exact v1 gap this route closes).
+         *     invisibly.
          *
          *     Args:
-         *         doc_id: The document to remove.
-         *         store: The per-request vector store.
-         *         bm25: The per-request BM25 store.
-         *         gates: The process's per-corpus write gates.
          *         remove_file: Also unlink the source file — honored only when it
          *             resolves inside ``DOCS_PATH`` (otherwise the next ingest would
          *             simply re-add the document).
-         *
-         *     Returns:
-         *         The deletion counts and whether the file was removed.
          *
          *     Raises:
          *         HTTPException: ``409 corpus_busy`` while a backup export or restore
@@ -581,21 +457,13 @@ export interface paths {
          * Locate Preview
          * @description Find the source page containing a chunk's text, with highlight rects.
          *
-         *     The evidence panel's locate step (ADR-010): resolve the document to an
+         *     The evidence panel's locate step: resolve the document to an
          *     openable PDF (containment + content-hash verified; PPTX via the cached
          *     conversion), score its pages by word coverage, and return the best page
          *     plus normalized highlight rectangles. Every degradable condition — kill
          *     switch, unsupported format, missing/edited file, unavailable converter,
          *     no textual match — answers ``200 available:false`` with its reason; the
          *     GUI falls back to the full-text view.
-         *
-         *     Args:
-         *         doc_id: The chunk's parent document.
-         *         payload: The chunk text to locate.
-         *         store: The per-request vector store.
-         *
-         *     Returns:
-         *         The located page, rects, and coverage — or the degrade reason.
          *
          *     Raises:
          *         HTTPException: ``404 document_not_found`` for an unknown id (the
@@ -622,7 +490,7 @@ export interface paths {
          * Preview Page
          * @description Serve one rendered page of a source document as a PNG.
          *
-         *     The image half of the preview pair (ADR-010), immutable-cacheable:
+         *     The image half of the preview pair, immutable-cacheable:
          *     ``doc_id`` is content-hashed and the resolution step re-verifies the
          *     on-disk ``content_hash`` before rendering, so a drifted file 404s
          *     (``file_changed``) rather than serving a lying image. Degradable
@@ -630,13 +498,7 @@ export interface paths {
          *     and the client only requests pages a successful locate named.
          *
          *     Args:
-         *         doc_id: The document to render.
          *         page: 1-based page number (a locate response's ``page``).
-         *         store: The per-request vector store.
-         *
-         *     Returns:
-         *         The PNG at ``PREVIEW_RENDER_WIDTH`` pixels wide, marked
-         *         ``Cache-Control: public, max-age=31536000, immutable``.
          *
          *     Raises:
          *         HTTPException: ``404 document_not_found`` for an unknown id; ``404``
@@ -665,19 +527,13 @@ export interface paths {
         };
         /**
          * List Eval Runs
-         * @description List every saved eval run, newest first.
+         * @description List every saved eval run, newest first; empty when the folder is missing.
          *
          *     A file that is not a JSON object the API can send still lists, as kind
          *     ``unreadable`` and never chartable (a run caught half-written stays
          *     visible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.
          *     Only files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list
          *     at all.
-         *
-         *     Args:
-         *         results_dir: The folder the evals save their runs in.
-         *
-         *     Returns:
-         *         One entry per run, newest first (empty when the folder is missing).
          */
         get: operations["list_eval_runs_api_evals_get"];
         put?: never;
@@ -703,14 +559,6 @@ export interface paths {
          *     source of truth, and the page reads it the way the CLI's renderers do.
          *     A name opens exactly when the list would show it
          *     (``varagity.eval.runs.run_path``).
-         *
-         *     Args:
-         *         run: The run's name (``20261203T224004Z-cookbook``), as the list
-         *             gives it.
-         *         results_dir: The folder the evals save their runs in.
-         *
-         *     Returns:
-         *         The run's summary (the row the list shows for it) and its document.
          *
          *     Raises:
          *         HTTPException: ``404 eval_run_not_found`` for any name that is not a
@@ -756,18 +604,12 @@ export interface paths {
          *             clears the graph-stale flag), plus the ``message_limit`` /
          *             ``since`` bounds that make a minutes-long spot check possible on
          *             an archive whose full build runs for days.
-         *         runner: The process-wide graph build runner.
-         *         preflight: The awaitable reachability check (structured 503).
-         *
-         *     Returns:
-         *         The new run's snapshot (state ``running``).
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
          *             ``409 graph_build_running`` while a build is in flight; ``409
-         *             corpus_busy`` while a graph backup holds the corpus (ADR-019 —
-         *             the message names it); ``503 <service>_unreachable`` when a
-         *             required model service is down.
+         *             corpus_busy`` while a graph backup holds the corpus; ``503
+         *             <service>_unreachable`` when a required model service is down.
          */
         post: operations["start_graph_build_api_graph_build_post"];
         delete?: never;
@@ -793,12 +635,6 @@ export interface paths {
          *     ``varagity.graph`` lines). The stream replays from the start, so a
          *     browser opened six hours into a backfill renders the same picture one
          *     opened at the start did.
-         *
-         *     Args:
-         *         runner: The process-wide graph build runner.
-         *
-         *     Yields:
-         *         The framed events, oldest first, then live until terminal.
          */
         get: operations["graph_build_status_api_graph_build_status_get"];
         put?: never;
@@ -818,7 +654,7 @@ export interface paths {
         };
         /**
          * List Graph Documents
-         * @description List every file in the graph corpus directory.
+         * @description List every file in the graph corpus directory, in path order.
          *
          *     A directory scan, not a table read: the graph's own record of what it
          *     indexed lives in the engine's workdir, and what this tab must show is
@@ -827,12 +663,6 @@ export interface paths {
          *     files no build has scanned carry ``None`` for both, because parsing a
          *     multi-gigabyte database is a build's job. The reserved
          *     ``varagity-exports/`` folder's backup bundles are never listed.
-         *
-         *     Args:
-         *         runner: The process-wide graph build runner (holds the last scan).
-         *
-         *     Returns:
-         *         One entry per file, in path order.
          */
         get: operations["list_graph_documents_api_graph_documents_get"];
         put?: never;
@@ -850,12 +680,6 @@ export interface paths {
          *     sidecars: a live database keeps its most recent messages in the
          *     write-ahead log, and uploading the ``.db`` alone silently loses them.
          *     Sidecars are stored beside their database without being sniffed.
-         *
-         *     Args:
-         *         files: The multipart file parts.
-         *
-         *     Returns:
-         *         Per-file outcomes, in upload order.
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
@@ -890,15 +714,10 @@ export interface paths {
          *     Deleting the *source* does not retract what the graph already extracted
          *     from it — that costs a rebuild — so this sets the graph-stale flag and
          *     the tab surfaces it, rather than letting the graph and its corpus
-         *     diverge silently (stage-2 decision #16).
+         *     diverge silently.
          *
          *     Args:
          *         name: The file's path relative to ``GRAPH_DOCS_PATH``.
-         *         store: The per-request app-settings store (the stale flag).
-         *         gates: The process's per-corpus write gates.
-         *
-         *     Returns:
-         *         What was removed and whether the graph is now flagged stale.
          *
          *     Raises:
          *         HTTPException: ``409 corpus_busy`` while a backup restore holds the
@@ -927,7 +746,7 @@ export interface paths {
          * Graph Entity
          * @description Inspect one entity: its summary, its neighbourhood, its source days.
          *
-         *     The graph view's click-through (spec_graphrag §4.4): a name in the
+         *     The graph view's click-through: a name in the
          *     picture resolves to what the engine merged about it, the relations
          *     around it, and — the drill-down that makes the graph answerable — the
          *     transcript days it was extracted from.
@@ -937,10 +756,6 @@ export interface paths {
          *             slashes). Canonical spelling resolves directly; any other casing
          *             resolves through a whole-graph lookup, because the engine's own
          *             label match is exact.
-         *         service: The process-wide graph service.
-         *
-         *     Returns:
-         *         The entity with its depth-1 relations and its source days.
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
@@ -966,15 +781,15 @@ export interface paths {
         };
         /**
          * Export Graph
-         * @description Read a drawable slice of the graph (spec_graphrag §4.4).
+         * @description Read a drawable slice of the graph.
          *
          *     The graph view's whole data source. The default is the *whole* graph,
          *     degree-ordered so the cap keeps the most connected entities, and
          *     ``truncated`` says when the cap bit — the view surfaces that rather than
-         *     implying it drew everything.
+         *     implying it drew everything. An unbuilt graph is an empty slice, not an
+         *     error.
          *
          *     Args:
-         *         service: The process-wide graph service.
          *         label: Entity name to centre the slice on; ``"*"`` (the default)
          *             takes the whole graph.
          *         max_depth: Hops to walk out from ``label`` (ignored for ``"*"``).
@@ -983,9 +798,6 @@ export interface paths {
          *             contract allows). Above it the request is a ``422`` rather than
          *             a silent clamp: a caller asking for more than the view can
          *             render should hear so.
-         *
-         *     Returns:
-         *         The slice; empty (not an error) when nothing has been indexed yet.
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
@@ -1009,26 +821,17 @@ export interface paths {
         };
         /**
          * Graph Status
-         * @description Report the graph's size, staleness, and build state (the tab's poll).
+         * @description Report the graph's size, staleness, and build state.
          *
          *     Reads the workdir's summary sidecar rather than the graph itself, so a
-         *     poll never walks a multi-megabyte graphml (stage-2 decision #18), and
-         *     skips the engine entirely when nothing has been built here — an
-         *     unbuilt graph must not make a status poll open a session and pay an
-         *     engine's startup. ``workdir_files`` lists the workdir (a directory
-         *     read, no file opened) by the graph export's own rule, so the backup
-         *     panel's "nothing built yet" can never disagree with the export route's
-         *     ``nothing_to_export``.
-         *
-         *     Args:
-         *         runner: The process-wide graph build runner (build state).
-         *         service: The process-wide graph service (document statuses).
-         *         store: The per-request app-settings store (the stale flag).
-         *
-         *     Returns:
-         *         The status snapshot; every size field is ``None``/empty when
-         *         nothing has been indexed, never a zero that would read like an
-         *         empty graph.
+         *     status request never walks a multi-megabyte graphml, and skips the
+         *     engine entirely when nothing has been built here — an unbuilt graph must
+         *     not make a status request open a session and pay an engine's startup.
+         *     ``workdir_files`` lists the workdir (a directory read, no file opened) by
+         *     the graph export's own rule, so the backup panel's "nothing built yet"
+         *     can never disagree with the export route's ``nothing_to_export``. Every
+         *     size field is ``None``/empty when nothing has been indexed, never a zero
+         *     that would read like an empty graph.
          */
         get: operations["graph_status_api_graph_status_get"];
         put?: never;
@@ -1048,26 +851,13 @@ export interface paths {
         };
         /**
          * List Groups
-         * @description List every conversation group, name order.
-         *
-         *     Args:
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         All groups, including empty ones.
+         * @description List every conversation group, name order, empty ones included.
          */
         get: operations["list_groups_api_groups_get"];
         put?: never;
         /**
          * Create Group
          * @description Create a conversation group.
-         *
-         *     Args:
-         *         payload: The new group's display name.
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         The created group.
          */
         post: operations["create_group_api_groups_post"];
         delete?: never;
@@ -1089,13 +879,6 @@ export interface paths {
         /**
          * Delete Group
          * @description Delete a group; its conversations survive, ungrouped.
-         *
-         *     Args:
-         *         group_id: The group to delete.
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         An empty ``204`` response.
          *
          *     Raises:
          *         HTTPException: ``404 group_not_found`` for an unknown id.
@@ -1120,9 +903,6 @@ export interface paths {
          *     Always ``200`` while the API process is alive — the compose healthcheck
          *     gates on the process, and per-dependency state lives in the body so a
          *     flapping backing service doesn't flap the ``api`` container.
-         *
-         *     Returns:
-         *         The aggregate flag and each service's probe outcome.
          */
         get: operations["health_api_health_get"];
         put?: never;
@@ -1147,21 +927,14 @@ export interface paths {
          * @description Trigger a background ingest run and return its handle.
          *
          *     Args:
-         *         payload: ``reingest=true`` re-processes unchanged files (the
-         *             stale-corpus action; setting changes don't change content
-         *             hashes).
-         *         runner: The process-wide ingest runner.
-         *         preflight: The awaitable reachability check (structured 503).
-         *
-         *     Returns:
-         *         The new run's snapshot (state ``running``).
+         *         payload: ``reingest=true`` re-processes unchanged files; settings
+         *             changes don't change content hashes, so this is how they apply.
          *
          *     Raises:
          *         HTTPException: ``409 ingest_already_running`` while a run is in
          *             flight; ``409 corpus_busy`` while a backup export or restore
-         *             holds the corpus (ADR-019 — the message names it);
-         *             ``503 <service>_unreachable`` when a required backing service is
-         *             down.
+         *             holds the corpus; ``503 <service>_unreachable`` when a backing
+         *             service is down.
          */
         post: operations["start_ingest_api_ingest_post"];
         delete?: never;
@@ -1180,17 +953,6 @@ export interface paths {
         /**
          * Ingest Status
          * @description Stream the current (or last) ingest run's progress as SSE.
-         *
-         *     Frames: ``status`` (snapshot; also terminal, with the summary),
-         *     ``progress`` (per stage/file/chunk), ``log`` (relayed pipeline lines).
-         *     With no run in this API process the stream is a single idle ``status``
-         *     frame; after a terminal run it replays that run and closes.
-         *
-         *     Args:
-         *         runner: The process-wide ingest runner.
-         *
-         *     Yields:
-         *         The framed events, oldest first, then live until terminal.
          */
         get: operations["ingest_status_api_ingest_status_get"];
         put?: never;
@@ -1210,13 +972,7 @@ export interface paths {
         };
         /**
          * Read Settings
-         * @description Report the effective settings and the corpus-stale flag.
-         *
-         *     Args:
-         *         store: The per-request app-settings store.
-         *
-         *     Returns:
-         *         The overridable catalog with effective (env + override) values.
+         * @description Report the effective (env + override) settings and both stale flags.
          */
         get: operations["read_settings_api_settings_get"];
         put?: never;
@@ -1232,17 +988,6 @@ export interface paths {
          *     Validation runs on the *merged whole* through every config validator,
          *     so linked constraints (the fusion weight pair, the rerank bounds) hold
          *     exactly as they do for ``.env`` — an invalid patch changes nothing.
-         *
-         *     Args:
-         *         payload: The overrides to set or clear.
-         *         store: The per-request app-settings store (persistence + flag).
-         *         vector_store: The vector store (the corpus-emptiness check).
-         *         gates: The process's per-corpus write gates — during a backup
-         *             restore the emptiness check is skipped (see below).
-         *
-         *     Returns:
-         *         The full post-patch catalog; ``corpus_stale`` reports whether a
-         *         reingest is now needed.
          *
          *     Raises:
          *         HTTPException: ``422 unknown_setting`` for a name outside the
@@ -1264,10 +1009,6 @@ export interface paths {
         /**
          * Metrics
          * @description Expose the metric catalog for a Prometheus scrape.
-         *
-         *     Returns:
-         *         The default registry rendered in the Prometheus text format
-         *         (``text/plain; version=0.0.4``).
          */
         get: operations["metrics_metrics_get"];
         put?: never;

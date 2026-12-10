@@ -435,7 +435,7 @@ def condense_settings(settings_env: Callable[..., None]) -> None:
 async def test_condense_rewrite_reaches_event_retriever_and_persistence(
     app: FastAPI, store_state: dict[str, Any], condense_settings: None
 ) -> None:
-    """★ The spec_v3 §4.7 wire, end to end at the route.
+    """The condensed query's wire, end to end at the route.
 
     With history and the condense_context override, the retrieval event
     carries the think-stripped rewrite, the retriever searches with it,
@@ -514,7 +514,7 @@ async def test_history_limit_reads_condense_history_turns(
 async def test_a_rag_restore_answers_503_corpus_restoring_before_any_query(
     app: FastAPI, store_state: dict[str, Any]
 ) -> None:
-    """★ The tables are being replaced: refused up front, never half-retrieved (ADR-019)."""
+    """The tables are being replaced: refused up front, never half-retrieved."""
     import json
 
     app.state.gates["rag"].claim("restore")
@@ -524,7 +524,7 @@ async def test_a_rag_restore_answers_503_corpus_restoring_before_any_query(
     error = json.loads(body)["error"]
     assert error["code"] == "corpus_restoring"
     assert "document corpus is being restored" in error["message"]
-    assert app.state.fake_retriever.queries == []  # no retrieval ran
+    assert app.state.fake_retriever.queries == []
     assert store_state["messages"] == []
 
 
