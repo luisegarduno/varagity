@@ -41,7 +41,7 @@ def _encoding() -> tiktoken.Encoding | None:
     """
     try:
         return tiktoken.get_encoding("cl100k_base")
-    except Exception:  # noqa: BLE001 — any load failure (network, cache perms) degrades the same way
+    except Exception:  # any load failure (network, cache perms) degrades the same way
         logger.warning(
             "tiktoken cl100k_base unavailable (offline?); token counts fall back to "
             "a chars/%d approximation",

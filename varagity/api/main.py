@@ -159,10 +159,10 @@ def _warm_registries() -> None:
     warming them costs nothing and makes ``GRAPH_ENGINE`` resolvable and the
     upload sniff's message-source registry populated.
     """
-    import varagity.chunking  # noqa: F401
-    import varagity.graph.engines  # noqa: F401
-    import varagity.graph.sources  # noqa: F401
-    import varagity.ingest.parsers  # noqa: F401
+    import varagity.chunking
+    import varagity.graph.engines
+    import varagity.graph.sources
+    import varagity.ingest.parsers
     import varagity.retrieval  # noqa: F401
 
 
@@ -315,7 +315,7 @@ class StructuredServerErrors:
                 status_code=500,
                 content=_error_payload("internal_error", f"{type(error).__name__}: {error}"),
             )
-            await response(scope, receive, send)  # type: ignore[arg-type]
+            await response(scope, receive, send)
 
 
 def _install_sse_event_schemas(app: FastAPI) -> None:

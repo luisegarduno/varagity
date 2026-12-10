@@ -22,26 +22,26 @@ from varagity.config import get_settings
 # Must precede the prefect import chain below (see the module docstring).
 os.environ.setdefault("PREFECT_API_URL", get_settings().PREFECT_API_URL)
 
-from varagity.pipeline.backup_flow import (  # noqa: E402
+from varagity.pipeline.backup_flow import (
     graph_export_flow,
     graph_restore_flow,
     rag_export_flow,
     rag_restore_flow,
 )
-from varagity.pipeline.eval_flow import (  # noqa: E402
+from varagity.pipeline.eval_flow import (
     chat_eval_flow,
     cookbook_eval_flow,
     eval_flow,
     graph_eval_flow,
     ocr_benchmark_flow,
 )
-from varagity.pipeline.graph_flow import (  # noqa: E402
+from varagity.pipeline.graph_flow import (
     GraphBatches,
     graph_build_flow,
     graph_query_stream_flow,
 )
-from varagity.pipeline.ingest_flow import ingest_flow  # noqa: E402
-from varagity.pipeline.query_flow import query_flow, query_stream_flow  # noqa: E402
+from varagity.pipeline.ingest_flow import ingest_flow
+from varagity.pipeline.query_flow import query_flow, query_stream_flow
 
 __all__ = [
     "GraphBatches",

@@ -57,7 +57,7 @@ class TestCatalog:
 
     def test_choices_come_from_the_registries(self) -> None:
         """A new registry file must appear in the drawer automatically."""
-        import varagity.chunking  # noqa: F401 — trigger self-registration
+        import varagity.chunking  # trigger self-registration
         import varagity.retrieval  # noqa: F401
 
         choices = {
