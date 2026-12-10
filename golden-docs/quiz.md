@@ -724,9 +724,10 @@ out of scope for now; it gets its own set later.
       disconnect frees the GPU between tokens.
     - The cost: pipeline calls block threads, so concurrency is bounded by the
       threadpool — acceptable for the single-user posture. Related: the API
-      runs a **single uvicorn worker** so process-local state (the in-memory
-      ingest runner, the Prometheus registry) stays coherent; scale with
-      container replicas, not `--workers`. Every error, unhandled 500s
+      runs as **one process** (a single uvicorn worker, one container),
+      because the runners, the corpus gates, the graph's single writer and
+      the Prometheus registry are process-local state; neither `--workers`
+      nor a second replica is safe. Every error, unhandled 500s
       included, is enveloped as `{error: {code, message}}` by a pure-ASGI
       middleware seated inside CORS, so cross-origin browsers see the real
       error instead of `TypeError: Failed to fetch`.
