@@ -143,8 +143,6 @@ function BeamPulse({
  */
 export function CodebaseMapView() {
   const map = CODEBASE_MAP;
-  // The checked-in, drift-guarded ELK snapshot — synchronous, so the map is
-  // interactive the moment it hydrates (no elkjs in the browser).
   const layout = useMemo(() => precomputedLayout(), []);
   const { nodes, foldedEdges, positions, groupBands, edges, chips, bounds } = layout;
 
@@ -154,7 +152,6 @@ export function CodebaseMapView() {
   const reactId = useId();
   const hintId = `${reactId}-hint`;
 
-  // ── Pan/zoom, imperatively ────────────────────────────────────────────────
   const graphRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const viewportSize = useRef<{ w: number; h: number } | null>(null);
@@ -495,7 +492,6 @@ export function CodebaseMapView() {
           className="absolute top-0 left-0 origin-top-left"
           style={{ width: bounds.w, height: bounds.h, opacity: 0 }}
         >
-          {/* Group containers — labeled vertical stacks. */}
           {groupBands.map((band) => (
             <div
               key={band.id}
@@ -520,7 +516,6 @@ export function CodebaseMapView() {
             </div>
           ))}
 
-          {/* Edges: soft orthogonal runs, drawing themselves in. */}
           <svg
             aria-hidden
             width={bounds.w}
@@ -571,7 +566,6 @@ export function CodebaseMapView() {
             })}
           </svg>
 
-          {/* Discrete traveling beams — one per edge, sparse and staggered. */}
           {edges.map((e, i) => {
             const sourceKind = nodesById.get(foldedEdges[e.orig[0]].from)?.kind ?? "entry";
             return (
@@ -645,7 +639,6 @@ export function CodebaseMapView() {
         </div>
       </div>
 
-      {/* Usage hint the section's aria-describedby points at. */}
       <p id={hintId} className="sr-only">
         Interactive architecture map. Tab reaches each component; Enter or
         Space spotlights its downstream flow and opens its details; Escape

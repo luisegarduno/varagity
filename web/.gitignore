@@ -39,6 +39,6 @@ next-env.d.ts
 
 # The repo-root .gitignore (a Python template) ignores `lib/`; re-include
 # this Next.js source dir. lib/types.ts is generated (`bun run gen:types`) but
-# committed: `bun run build` imports it and it can't be regenerated at Docker
-# build time (no API reachable then); regenerate to catch wire-contract drift.
+# committed: `bun run build` imports it, and the image's build context (web/)
+# can't see the golden-docs/openapi.json it's generated from.
 !lib/

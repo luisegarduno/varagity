@@ -5,7 +5,7 @@ services:
     # Pinned build. `server-cuda` is a moving tag that upstream re-points at
     # each new build, and one such build changed a server default under us
     # (see --parallel below). Bump it on purpose, then re-check what the LLM
-    # client relies on. b12888 has all four (checked 2026-12-02): one slot
+    # client relies on. b12888 has all four: one slot
     # under --parallel 1, /tokenize at the server root, HTTP 400
     # exceed_context_size_error for a prompt over the window, and
     # finish_reason=length when a generation reaches the window.
@@ -27,7 +27,7 @@ services:
     # ~8k contextualization prompts cached on different slots then exhaust
     # the pool mid-decode ("Context size has been exceeded"). One slot = the
     # full window per request, plus stable prompt-cache reuse across a
-    # document's chunks (spec §9.4).
+    # document's chunks.
     command: >
       -m /models/${BASE_MODEL}
       --host 0.0.0.0 --port 8080
@@ -140,8 +140,8 @@ services:
     ports:
       - "4200:4200"
     volumes:
-      # Default SQLite backing store lives here (plan decision #5); reset
-      # with `docker compose down -v` like the other stateful services.
+      # Default SQLite backing store lives here; reset with
+      # `docker compose down -v` like the other stateful services.
       - prefect:/root/.prefect
     environment:
       PREFECT_SERVER_ANALYTICS_ENABLED: false
@@ -152,7 +152,7 @@ services:
       PREFECT_UI_API_URL: /api
     healthcheck:
       # The base image ships no curl/wget — probe with the stdlib, as the
-      # official Prefect compose example does (research §2.6).
+      # official Prefect compose example does.
       test:
         [
           "CMD",
@@ -176,9 +176,9 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      # Uploads land here via POST /api/documents; mounted now so
-      # the API and the CLI app agree on the corpus from day one. The image's
-      # user uid defaults to 1000 to match the host owner of ./docs — writes
+      # Uploads land here via POST /api/documents, and the CLI app mounts
+      # the same folder, so both see one corpus. The image's user uid
+      # defaults to 1000 to match the host owner of ./docs — writes
       # (uploads, per-doc delete) need it (see Dockerfile.api).
       - ./docs:/app/docs
       # The GraphRAG message corpus (copied chat.db files + their -wal/-shm
@@ -187,9 +187,9 @@ services:
       - ./graph-docs:/app/graph-docs
       # The graph engine's self-stored working directory. A named volume,
       # mounted into the **api service only**: the engine's storages are
-      # single-writer per working directory (ADR-017), so exactly one
-      # process may ever open them — which is why graph builds are
-      # API-only and there is deliberately no CLI graph build.
+      # single-writer per working directory, so exactly one process may ever
+      # open them — which is why graph builds are API-only and there is
+      # deliberately no CLI graph build.
       - graphdata:/app/graph-data
       # Saved eval runs, written on the host by `main.py eval*`. Read-only:
       # /evals lists and reads them, and nothing in the API writes here.
@@ -291,8 +291,8 @@ services:
     container_name: grafana
     image: grafana/grafana:12.3.8
     volumes:
-      # Provisioned datasource + dashboards (spec_v2 §6.3): `docker compose
-      # up` yields working dashboards with no click-ops.
+      # Provisioned datasource + dashboards: `docker compose up` yields
+      # working dashboards with no click-ops.
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
@@ -318,7 +318,7 @@ services:
       - varagity-net
     restart: unless-stopped
 
-  # Optional (plan decision #10): orchestration-level flow/task-run metrics
+  # Optional: orchestration-level flow/task-run metrics
   # polled from the Prefect API. Off by default; enable with
   # `docker compose --profile prefect-exporter up -d`. Scraped in-network
   # (port 8000) — no host port (the api service owns host 8000).
@@ -332,9 +332,9 @@ services:
     environment:
       # The exporter windows its flow-RUN queries to the last OFFSET_MINUTES
       # (default 3 — main.py:22, metrics/flow_runs.py). Our flows are bursty
-      # and rare, so a 3-minute window reads 0 for the same reason increase()
-      # over the ingest counters does (spec_v3 §6.1). 24h answers "did
-      # anything run today?". prefect_flows_total is unwindowed and unaffected.
+      # and rare, so a 3-minute window almost always reads 0. 24h answers
+      # "did anything run today?". prefect_flows_total is unwindowed and
+      # unaffected.
       OFFSET_MINUTES: "1440"
       # MUST keep the /api suffix: metrics/healthz.py builds its probe as
       # f"{url}/health" with no fixup and SystemExit()s on failure — a wrong
@@ -424,7 +424,7 @@ services:
       # Model cache for PDF parsing, surviving rebuilds (one-time downloads):
       # Docling's layout/table models land in ~/.cache/huggingface, EasyOCR
       # weights are pinned under ~/.cache/docling/models/EasyOcr — one volume
-      # over ~/.cache covers both (verified at implementation).
+      # over ~/.cache covers both.
       - model_cache:/home/user/.cache
     depends_on:
       postgres:

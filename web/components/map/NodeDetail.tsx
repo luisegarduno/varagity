@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 
 import { Glyph, KIND_META } from "./MapNode";
 
-/** Fixed popover width; the view uses it to clamp inside the canvas. */
 export const DETAIL_WIDTH = 248;
 
 /** The popover card, absolutely positioned over the canvas by the view. */

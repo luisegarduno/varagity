@@ -1,5 +1,5 @@
 /**
- * Drift guard for the docs-site map bundle (ADR-018).
+ * Drift guard for the docs-site map bundle.
  *
  * `golden-docs/assets/map/` is a checked-in `vite build` of `web/docs-map/`
  * — the `openapi.json` idiom — and this suite fails when the sources it was

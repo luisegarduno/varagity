@@ -1,5 +1,4 @@
-# The web GUI service (spec_v2 §4): Next.js standalone output behind :3000.
-# To build: docker build -t varagity-web ./web
+# The web GUI service: Next.js standalone output behind :3000.
 
 # bun is the package manager only (install + running the build script);
 # Node stays the runtime — the run stage below remains node:22.

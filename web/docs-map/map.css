@@ -1,5 +1,5 @@
 /*
- * Stylesheet entry of the docs-site map bundle (ADR-018).
+ * Stylesheet entry of the docs-site map bundle.
  *
  * The app's globals.css is imported whole — the tokens, the `.dark` variant,
  * the map keyframes and the agent-card beam — so the docs page and /map can

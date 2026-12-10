@@ -1,12 +1,6 @@
-# Two parallel jobs on every push (spec §15.3), plus a
-# main-only publish:
-#   checks — Python gates: ruff lint/format, mypy, unit tests (coverage
-#            floor 90%), strict mkdocs build.
-#   web    — frontend gates: eslint, lib/types.ts against the API snapshot,
-#            Vitest unit tests (lib/ coverage floor), production next build.
-#   pages  — publishes the site/ tree built by `checks` to GitHub Pages.
-# Integration, e2e, and Playwright suites stay local on demand — they need
-# Docker-heavy testcontainers and the live GPU stack.
+# The Python and web gates on every push, and the docs site published from
+# main. Integration, e2e, and Playwright suites stay local on demand — they
+# need Docker-heavy testcontainers and the live GPU stack.
 name: CI
 
 on:

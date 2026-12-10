@@ -37,34 +37,6 @@ _EXCLUDED = (
 # does. Each entry is a list of path prefixes. A sweep deletes its area once the
 # area is clean, and the last test below fails on an area with nothing left to exempt.
 _NOT_YET_SWEPT: dict[str, list[str]] = {
-    "infra and the map": [
-        ".env.example",
-        ".gitignore",
-        ".dockerignore",
-        "docker-compose.yml",
-        "Dockerfile",
-        "Dockerfile.api",
-        "pyproject.toml",
-        "mkdocs.yml",
-        ".pre-commit-config.yaml",
-        ".github/workflows/ci.yml",
-        "observability/prometheus/prometheus.yml",
-        "observability/grafana/provisioning/",
-        "scripts/",
-        "web/Dockerfile",
-        "web/.gitignore",
-        "web/app/map/page.tsx",
-        "web/app/globals.css",
-        "web/components/map/",
-        "web/docs-map/",
-        "web/lib/codebase-map",
-        "web/lib/map-layout.ts",
-        "web/lib/utils.ts",
-        "web/lib/__tests__/codebase-map.test.ts",
-        "web/lib/__tests__/map-layout.test.ts",
-        "web/lib/__tests__/docs-map.test.ts",
-        "web/e2e/map.spec.ts",
-    ],
     "CLAUDE.md": ["CLAUDE.md"],
 }
 

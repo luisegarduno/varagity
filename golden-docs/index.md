@@ -95,9 +95,10 @@ This site is the **as-built documentation** of the system (v1 + v2):
 
     ---
 
-    `spec.md` and `spec_v2.md` at the repository root are the forward-looking
-    designs this system was built from; `thoughts/shared/plans/` holds the
-    vertical slices each build followed.
+    `spec.md`, `spec_v2.md`, `spec_v3.md` and the per-feature specs are the
+    forward-looking designs this system was built from. They sit beside the
+    plans each build followed in `thoughts/tasks/<feature>/`, a working folder
+    the repository doesn't track; these pages describe what was built.
 
     [:octicons-arrow-right-24: Visit the repository](https://github.com/luisegarduno/varagity)
 

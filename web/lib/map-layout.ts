@@ -61,8 +61,6 @@ async function getElk(): Promise<ELK> {
   return elkInstance;
 }
 
-// --- Folding (foglamp's fold-graph) ----------------------------------------
-
 /** One model/tool chip folded into a card. */
 export interface ModelChip {
   label: string;
@@ -87,7 +85,6 @@ const FOLDED_KINDS = new Set<MapNode["kind"]>(["model", "tool"]);
  * fan-in arrows. Edges touching folded nodes are dropped; structural edges
  * are kept.
  *
- * @param map - The curated map.
  * @returns The renderable nodes/edges plus the per-card chip lists.
  */
 export function condense(map: CodebaseMap): CondensedMap {
@@ -113,7 +110,7 @@ export function condense(map: CodebaseMap): CondensedMap {
   return { nodes, edges, chips };
 }
 
-// --- Card sizing (matches components/map/MapNode.tsx) ----------------------
+// Card sizing: these must match the rendered card in components/map/MapNode.tsx.
 
 /** Header row height — a card with no chips is exactly this tall. */
 const HEAD_H = 56;
@@ -129,8 +126,6 @@ function nodeHeight(chipCount: number): number {
   if (chipCount === 0) return HEAD_H;
   return HEAD_H + chipCount * CHIP_ROW_H + 12;
 }
-
-// --- Geometry types --------------------------------------------------------
 
 /** An axis-aligned rectangle — a node's placed box. */
 export interface NodeBox {
@@ -187,7 +182,6 @@ const GROUP_PAD = { top: 46, right: 16, bottom: 16, left: 16 };
 /**
  * Lay out the whole map, foglamp-style.
  *
- * @param map - The curated codebase map.
  * @returns Placed nodes, group containers, chip lists, routed edges, and the
  *   canvas size.
  */
@@ -226,7 +220,7 @@ export async function layoutGraph(map: CodebaseMap): Promise<MapLayout> {
   const groupIdOf = (name: string): string => `group:${groupNames.indexOf(name)}`;
   const groupOfNode = (id: string): string | undefined => nodeById.get(id)?.group;
 
-  // ── Pass A: each group in isolation, top-to-bottom ────────────────────────
+  // Pass A: each group in isolation, top-to-bottom.
   const groupLayouts = new Map<
     string,
     {
@@ -296,7 +290,7 @@ export async function layoutGraph(map: CodebaseMap): Promise<MapLayout> {
     });
   }
 
-  // ── Pass B: root graph — ungrouped nodes + group boxes, left-to-right ────
+  // Pass B: the root graph (ungrouped nodes + group boxes), left-to-right.
   // Cross-group edges are remapped to the group box and deduped.
   interface RootEdge {
     from: string;
@@ -372,11 +366,10 @@ export async function layoutGraph(map: CodebaseMap): Promise<MapLayout> {
   const rootPos = new Map<string, { x: number; y: number }>();
   for (const c of rootRes.children ?? []) rootPos.set(c.id, { x: c.x ?? 0, y: c.y ?? 0 });
 
-  // ── Row snap ──────────────────────────────────────────────────────────────
-  // ELK's placement often leaves items that read as one row a few px apart.
-  // Cluster root-level items whose vertical centers are within SNAP_TOL and
-  // align each cluster to its mean center. Edge endpoints shift to match,
-  // keeping orthogonal routes orthogonal.
+  // Row snap: ELK's placement often leaves items that read as one row a few
+  // px apart. Cluster root-level items whose vertical centers are within
+  // SNAP_TOL and align each cluster to its mean center. Edge endpoints shift
+  // to match, keeping orthogonal routes orthogonal.
   const SNAP_TOL = 20;
   const rowDelta = new Map<string, number>();
   {
@@ -441,7 +434,6 @@ export async function layoutGraph(map: CodebaseMap): Promise<MapLayout> {
     return p;
   }
 
-  // ── Compose absolute coordinates ──────────────────────────────────────────
   const positions = new Map<string, NodeBox>();
   for (const n of ungrouped) {
     const p = rootPos.get(n.id) ?? { x: 0, y: 0 };
@@ -518,11 +510,11 @@ export async function layoutGraph(map: CodebaseMap): Promise<MapLayout> {
     });
   });
 
-  // ── Empty-band squeeze ────────────────────────────────────────────────────
-  // Any interior band (horizontal or vertical) that contains no nodes, groups,
-  // labels, or parallel edge runs is compressed to BAND_KEEP. The remap is
-  // piecewise-linear and monotonic per axis, so orthogonal routes stay
-  // orthogonal and nothing can overlap that didn't before.
+  // Empty-band squeeze: any interior band (horizontal or vertical) that
+  // contains no nodes, groups, labels, or parallel edge runs is compressed to
+  // BAND_KEEP. The remap is piecewise-linear and monotonic per axis, so
+  // orthogonal routes stay orthogonal and nothing can overlap that didn't
+  // before.
   {
     const xOcc: Interval[] = [];
     const yOcc: Interval[] = [];
@@ -721,7 +713,6 @@ export function polylineLength(points: { x: number; y: number }[]): number {
   return length;
 }
 
-// --- Precomputed snapshot ---------------------------------------------------
 // The map data is static, so the ELK pass runs at authoring time and ships as
 // `codebase-map.layout.json` (the drift-guarded `openapi.json` pattern): the
 // page imports the snapshot synchronously — instant hydration, and elkjs

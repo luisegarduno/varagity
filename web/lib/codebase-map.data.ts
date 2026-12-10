@@ -2,19 +2,18 @@
  * The curated codebase map — the checked-in, hand-maintained picture of how
  * Varagity fits together (ADR-015; update rule in golden-docs/architecture.md).
  *
- * This is the condensed graph adopted one-shot (26 nodes) from a 2026-07-20
- * foglamp scan of the repo; the scan artifact is not retained, so this
- * literal is the source of truth, edited by hand as the architecture moves
- * (the GraphRAG corpus joined 2026-08-13, corpus backups 2026-11-09, the
- * saved eval runs and Phoenix 2026-12-06): one node per moving part, model
- * usage expressed as edges into the three `model` nodes (the renderer folds
- * those into on-card chips), and four groups (Ingestion · Query path ·
- * Graph corpus · Observability) drawn as containers.
+ * Adopted from a foglamp scan of the repo whose artifact is not retained, so
+ * this literal is the source of truth, edited by hand as the architecture
+ * moves: one node per moving part, model usage expressed as edges into the
+ * three `model` nodes (the renderer folds those into on-card chips), and four
+ * groups (Ingestion · Query path · Graph corpus · Observability) drawn as
+ * containers.
  *
  * Authored as a TS literal ending in `satisfies CodebaseMap` so the
  * `kind`/`EdgeKind` unions genuinely type-check — a JSON literal would widen
- * to `string` (microsoft/TypeScript#26552). Every `sourceRef` is
- * drift-guarded by `__tests__/codebase-map.test.ts` against the repo root.
+ * to `string` and silently accept a typo (microsoft/TypeScript#26552). Every
+ * `sourceRef` is drift-guarded by `__tests__/codebase-map.test.ts` against
+ * the repo root.
  */
 
 import type { CodebaseMap } from "./codebase-map";
@@ -34,8 +33,8 @@ export const CODEBASE_MAP = {
     { id: "e5-large", label: "multilingual-e5-large", domain: "huggingface.co" },
     { id: "bge-reranker", label: "bge-reranker-v2-m3", domain: "huggingface.co" },
   ],
-  // The pluggable families (the four @register registries + the OCR factory,
-  // spec §5.1) and the preview capability — internal, so no favicon domains.
+  // The pluggable families (the six registries + the OCR factory) and the
+  // preview capability — internal, so no favicon domains.
   topTools: [
     { id: "parsers", label: "Parser registry" },
     { id: "chunkers", label: "Chunker registry" },
@@ -65,8 +64,8 @@ export const CODEBASE_MAP = {
         label: "Next.js chat GUI",
         kind: "entry",
         sub: "web/ · :3000",
-        // The map's update rule applied to itself (ADR-015): pinning /map's
-        // own page here means deleting the map route fails the drift guard.
+        // The map's update rule applied to itself: pinning /map's own page
+        // here means deleting the map route fails the drift guard.
         sourceRef: "web/app/map/page.tsx",
         detail:
           "SSE chat with an evidence panel, corpus manager, live settings drawer, command palette, a sigma.js /graph view of the message graph, and /map and /evals (saved eval runs) behind developer mode.",
@@ -116,7 +115,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "pdf · text · office · web",
         group: "Ingestion",
-        sourceRef: "varagity/ingest/parsers/pdf.py:190",
+        sourceRef: "varagity/ingest/parsers/pdf.py:142",
         detail:
           "Docling-based PDF, office and web parsing with a two-pass OCR fallback for scanned or textless PDFs (ADR-004).",
       },
@@ -126,7 +125,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "5 strategies",
         group: "Ingestion",
-        sourceRef: "varagity/chunking/recursive_character.py:19",
+        sourceRef: "varagity/chunking/recursive_character.py:18",
         detail:
           "recursive_character (default), token_based, markdown_aware, semantic, docling_hybrid — default decided by a fact-anchored benchmark sweep; CHUNK_SIZE unit is per-strategy.",
       },
@@ -136,7 +135,7 @@ export const CODEBASE_MAP = {
         kind: "agent",
         sub: "LLM blurb per chunk",
         group: "Ingestion",
-        sourceRef: "varagity/context/contextual.py:75",
+        sourceRef: "varagity/context/contextual.py:213",
         detail:
           "Anthropic-style contextual retrieval: an LLM situating blurb per chunk, prepended before embedding and BM25 indexing. Overruns degrade to no-context, never a failed ingest.",
       },
@@ -147,7 +146,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "Prefect · retrieve→answer",
         group: "Query path",
-        sourceRef: "varagity/pipeline/query_flow.py:276",
+        sourceRef: "varagity/pipeline/query_flow.py:267",
         detail:
           "Retrieve → (rerank) → answer, streaming. Every RetrievedChunk carries a RetrievalTrace — per-arm ranks, fused score, rerank delta — rendered identically by CLI, GUI and history.",
       },
@@ -167,7 +166,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "semantic·bm25·hybrid·reranked·hyde",
         group: "Query path",
-        sourceRef: "varagity/retrieval/hybrid.py:125",
+        sourceRef: "varagity/retrieval/hybrid.py:100",
         detail:
           "hybrid fuses both arms (0.8 dense / 0.2 BM25) and hydrates rows from pgvector; reranked composes a base retriever (over-fetch, cross-encode, keep 5); hyde drafts a passage for the dense arm (ADR-016).",
       },
@@ -177,7 +176,7 @@ export const CODEBASE_MAP = {
         kind: "agent",
         sub: "grounded + cited",
         group: "Query path",
-        sourceRef: "varagity/generation/answer.py:162",
+        sourceRef: "varagity/generation/answer.py:149",
         detail:
           "Streams an answer grounded strictly in retrieved context with [SOURCE] citations; the web app rewrites those to chips before markdown parsing.",
       },
@@ -216,7 +215,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "Prefect · extract→upsert",
         group: "Graph corpus",
-        sourceRef: "varagity/pipeline/graph_flow.py:85",
+        sourceRef: "varagity/pipeline/graph_flow.py:74",
         detail:
           "Resumable, API-only build — the API process is the graph's single writer (GraphService, single-flight). The manifest's content hash per doc_key turns re-exports into delete-then-reinsert.",
       },
@@ -226,7 +225,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "imessage · structural dispatch",
         group: "Graph corpus",
-        sourceRef: "varagity/graph/sources/imessage.py:96",
+        sourceRef: "varagity/graph/sources/imessage.py:90",
         detail:
           "A registry chosen by sniffing the bytes (matches()), not config: an iMessage chat.db becomes thread-day transcripts keyed doc_key = {thread_id}::{day-span}.",
       },
@@ -236,7 +235,7 @@ export const CODEBASE_MAP = {
         kind: "agent",
         sub: "lightrag · retrieval-only",
         group: "Graph corpus",
-        sourceRef: "varagity/graph/engines/lightrag.py:503",
+        sourceRef: "varagity/graph/engines/lightrag.py:460",
         detail:
           "LightRAG extracts entities/relations with the chat LLM + e5, and retrieves via aquery_data — the repo writes the answers (ADR-017). Import-light: lightrag loads only inside session().",
       },
@@ -246,7 +245,7 @@ export const CODEBASE_MAP = {
         kind: "service",
         sub: "Prefect · retrieve→answer",
         group: "Graph corpus",
-        sourceRef: "varagity/pipeline/graph_flow.py:191",
+        sourceRef: "varagity/pipeline/graph_flow.py:145",
         detail:
           "A chat turn targets the graph via ChatRequest.corpus — same condense, SSE protocol and evidence panel as chunk RAG. GRAPH_ENABLED=false degrades it to a document answer, labelled.",
       },
@@ -365,7 +364,7 @@ export const CODEBASE_MAP = {
         label: "OCR engines",
         kind: "external",
         sub: "EasyOCR · Tesseract",
-        sourceRef: "varagity/ingest/parsers/pdf.py:104",
+        sourceRef: "varagity/ingest/parsers/pdf.py:82",
         detail:
           "Factory in the PDF parser; EasyOCR is the benchmark-decided default (error-free where Tesseract drops words), Tesseract trades accuracy for ~5x speed.",
       },

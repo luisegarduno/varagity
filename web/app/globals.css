@@ -4,8 +4,8 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Cross-wave contracts: keep these utilities in the compiled CSS even
-   before any markup applies them (utilities are otherwise tree-shaken). */
+/* Keep these utilities in the compiled CSS even when no markup applies them
+   (utilities are otherwise tree-shaken). */
 @source inline("prose-chat");
 @source inline("animate-stage-pulse");
 
@@ -53,8 +53,8 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Motion vocabulary (spec_v2 §4.8): keyframes live in @theme so later waves
-   get `animate-evidence-pulse` / `animate-stage-pulse` utilities for free. */
+/* Motion vocabulary: keyframes live in @theme, so the
+   `animate-evidence-pulse` / `animate-stage-pulse` utilities come for free. */
 @theme {
   --animate-evidence-pulse: evidence-pulse 0.9s ease-out 2;
   --animate-stage-pulse: stage-pulse 2.4s ease-in-out infinite;
@@ -82,7 +82,7 @@
 }
 
 /*
- * Design tokens — "quiet, editorial, precise" (spec_v2 §4.8).
+ * Design tokens — "quiet, editorial, precise".
  *
  * One accent variable pair (`--accent-hue` + `--accent-chroma`) drives every
  * colored token: `--primary`, `--ring`, the sidebar accents, text selection,
@@ -452,8 +452,6 @@
   }
 }
 
-/* --- Message graph (sigma canvas; components/graph/*) ------------------- */
-
 /* `@react-sigma/core` ships these two rules in a stylesheet that also pins a
    white canvas background on `:root` — unusable on the dark theme, and
    `div.react-sigma` outranks a utility class. They are the whole of what
@@ -470,8 +468,6 @@ div.sigma-container {
   height: 100%;
   width: 100%;
 }
-
-/* --- Codebase map (foglamp-style surface; components/map/*) ------------- */
 
 /* The map card shadow: light theme leans on borders + a soft drop, dark
    theme on inset highlights + stacked drops (the foglamp treatment). */

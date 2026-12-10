@@ -8,7 +8,7 @@
 # Usage:
 #   ./scripts/create_worktree.sh [--existing-branch <branch>] [worktree-name] [base-branch]
 
-set -e  # Exit on any error
+set -e
 
 # Always operate from the repository root, regardless of where the script is invoked from
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -16,7 +16,6 @@ cd "$REPO_ROOT"
 
 REMOTE=origin
 
-# Function to generate a unique worktree name
 generate_unique_name() {
     local adjectives=("swift" "bright" "clever" "smooth" "quick" "clean" "sharp" "neat" "cool" "fast")
     local nouns=("fix" "task" "work" "dev" "patch" "branch" "code" "build" "test" "run")
@@ -28,7 +27,6 @@ generate_unique_name() {
     echo "${adj}_${noun}_${timestamp}"
 }
 
-# Parse flags
 EXISTING_BRANCH=""
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -46,7 +44,6 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Get worktree name from parameter, the existing branch, or generate one
 if [ -n "$1" ]; then
     WORKTREE_NAME="$1"
 elif [ -n "$EXISTING_BRANCH" ]; then
@@ -59,7 +56,7 @@ fi
 # Keep the full name for the git branch, but use stripped version for directory
 WORKTREE_DIR_NAME="${WORKTREE_NAME##*/}"
 
-# Get base branch from second parameter or use current branch (fall back to HEAD when detached)
+# The current branch is empty when HEAD is detached, so fall back to HEAD itself
 CURRENT_BRANCH="$(git branch --show-current)"
 BASE_BRANCH=${2:-${CURRENT_BRANCH:-HEAD}}
 
@@ -76,10 +73,8 @@ WORKTREE_PATH="${WORKTREES_BASE}/${WORKTREE_DIR_NAME}"
 echo "🌳 Creating worktree: ${WORKTREE_NAME}"
 echo "📁 Location: ${WORKTREE_PATH}"
 
-# Create worktrees base directory if needed
 mkdir -p "$WORKTREES_BASE"
 
-# Check if worktree already exists
 if [ -d "$WORKTREE_PATH" ]; then
     echo "❌ Error: Worktree directory already exists: $WORKTREE_PATH"
     exit 1
@@ -91,9 +86,7 @@ git fetch "$REMOTE" 2>/dev/null || echo "⚠️  Could not fetch from ${REMOTE}"
 # Tracks whether this script created the branch, so cleanup never deletes a pre-existing branch
 CREATED_BRANCH=0
 
-# Create worktree
 if [ -n "$EXISTING_BRANCH" ]; then
-    # Check if it's a remote branch (starts with origin/)
     if [[ "$EXISTING_BRANCH" == ${REMOTE}/* ]]; then
         LOCAL_BRANCH_NAME="${EXISTING_BRANCH#${REMOTE}/}"
 

@@ -9,9 +9,9 @@ answers.
 
 This page describes the system **as built**. The forward-looking designs —
 `spec.md` (v1), `spec_v2.md` (v2), `spec_v3.md` (v3), and the per-feature
-specs (`spec_graphrag.md` among them), the documents the `§` references in
-docstrings point at — are untracked working papers under
-`thoughts/shared/tasks/<feature-or-version>/`.
+specs (`spec_graphrag.md` among them), the documents the `§` references on
+this page point at — and the plans each build followed are untracked working
+papers under `thoughts/tasks/<feature>/`, so a fresh clone doesn't have them.
 
 ## Service topology
 

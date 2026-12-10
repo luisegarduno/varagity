@@ -4,7 +4,7 @@
  * The icons were fetched once at authoring time into `public/map-icons/`
  * (the map never fetches icons from the network — house privacy rule), and
  * the Next app serves that folder at the site root, so the default prefix is
- * absolute. The docs-site bundle (`web/docs-map/`, ADR-018) ships the same
+ * absolute. The docs-site bundle (`web/docs-map/`) ships the same
  * PNGs beside its own page and provides a *relative* prefix instead: GitHub
  * Pages serves the site under a repository subpath, where `/map-icons/…`
  * would miss. Every icon `src` resolves through {@link useIconSrc}; nothing
