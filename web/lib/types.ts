@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/api/health": {
+    "/api/backups/{corpus}": {
         parameters: {
             query?: never;
             header?: never;
@@ -12,19 +12,248 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Health
-         * @description Report API liveness and per-dependency reachability.
+         * List Backups
+         * @description List the backup bundles in a corpus's ``varagity-exports/`` folder.
          *
-         *     Always ``200`` while the API process is alive — the compose healthcheck
-         *     gates on the process, and per-dependency state lives in the body so a
-         *     flapping backing service doesn't flap the ``api`` container.
+         *     A directory read plus one small member per bundle — the manifest is
+         *     found through each zip's central directory, so a folder of large
+         *     bundles lists in milliseconds. Each entry carries the cheap restore
+         *     verdict (no hashing — a restore hashes, and a damage it finds is
+         *     remembered here).
+         *
+         *     Args:
+         *         corpus: The corpus whose backups to list.
+         *         damaged: The process's remembered restore failures.
          *
          *     Returns:
-         *         The aggregate flag and each service's probe outcome.
+         *         One entry per bundle file, newest first (empty when the folder does
+         *         not exist yet).
+         *
+         *     Raises:
+         *         HTTPException: ``403 graph_disabled`` for the graph while
+         *             ``GRAPH_ENABLED`` is false.
          */
-        get: operations["health_api_health_get"];
+        get: operations["list_backups_api_backups__corpus__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backups/{corpus}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Export
+         * @description Start a background export and return its handle.
+         *
+         *     The bundle is written into ``<corpus root>/varagity-exports/`` as
+         *     ``varagity-<corpus>-<UTC yyyymmdd-HHMM>.zip`` (a same-minute repeat gets
+         *     a ``-2`` suffix — never a replace): for RAG, from one consistent
+         *     snapshot of the corpus; for the graph, the engine's workdir copied under
+         *     the graph's write lock, while graph chat keeps answering.
+         *
+         *     Args:
+         *         corpus: The corpus to export.
+         *         runners: The process-wide backup runners.
+         *         preflight: The awaitable reachability check (structured 503).
+         *         store: The per-request vector store (the RAG nothing-to-export
+         *             check).
+         *
+         *     Returns:
+         *         The new run's snapshot (state ``running``).
+         *
+         *     Raises:
+         *         HTTPException: ``403 graph_disabled`` for the graph while
+         *             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` when
+         *             the database is down; ``422 nothing_to_export`` when nothing is
+         *             ingested (or, for the graph, nothing has been built); ``500
+         *             docs_path_not_writable`` / ``graph_docs_path_not_writable`` when
+         *             the exports folder can't be written; ``409 corpus_busy`` while
+         *             any operation — another export, an ingest or build, a restore —
+         *             holds the corpus (the message names it).
+         */
+        post: operations["start_export_api_backups__corpus__export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backups/{corpus}/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Backup
+         * @description Return one bundle as a file download.
+         *
+         *     A plain ``GET`` answering with ``Content-Disposition: attachment``, so
+         *     the panel's Download is an ordinary link — the browser saves the file
+         *     (and offers its own "Show in folder") without a cross-origin fetch.
+         *
+         *     Args:
+         *         corpus: The corpus the bundle belongs to.
+         *         name: The bundle's file name in the exports folder.
+         *
+         *     Returns:
+         *         The bundle's bytes as ``application/zip``.
+         *
+         *     Raises:
+         *         HTTPException: ``403 graph_disabled`` for the graph while
+         *             ``GRAPH_ENABLED`` is false; ``404 bundle_not_found`` when no such
+         *             bundle lives in the folder — which covers a name trying to
+         *             escape it.
+         */
+        get: operations["download_backup_api_backups__corpus__files__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backups/{corpus}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Restore
+         * @description Start a background restore of one bundle and return its handle.
+         *
+         *     **Restore replaces**, with no model call. For RAG, the corpus's rows in
+         *     both stores become the bundle's, re-rooted onto this stack's
+         *     ``DOCS_PATH`` — nothing parsed, chunked, contextualized or embedded —
+         *     and the BM25 index is rebuilt from the restored rows. For the graph, the
+         *     engine's working directory becomes the bundle's — extracted beside the
+         *     live one and swapped in, the previous graph put back if the restored one
+         *     won't open — and nothing is re-extracted. Everything a cheap look can
+         *     see refuses the bundle here, before the ``202``: the list's verdict, and
+         *     a damage an earlier restore of this very file found. The sha256 of every
+         *     member is the run's job — it reads the bundle once, to load it, and
+         *     nothing takes effect until every member checked out — so a bundle
+         *     damaged inside an intact zip fails its first run (the corpus untouched)
+         *     and is refused here from then on.
+         *
+         *     Args:
+         *         corpus: The corpus to restore.
+         *         payload: The bundle to restore, by name.
+         *         runners: The process-wide backup runners.
+         *         preflight: The awaitable reachability check (structured 503).
+         *         store: The per-request vector store (the RAG corpus-lock check).
+         *         damaged: The process's remembered restore failures (a bundle an
+         *             earlier restore found damaged is refused here, before the run).
+         *
+         *     Returns:
+         *         The new run's snapshot (state ``running``).
+         *
+         *     Raises:
+         *         HTTPException: ``403 graph_disabled`` for the graph while
+         *             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` /
+         *             ``es_unreachable`` when a store the restore writes is down;
+         *             ``404 bundle_not_found`` for a name that is not a bundle in the
+         *             folder; ``409 corpus_busy`` while another operation holds the
+         *             corpus, or (RAG) an ingest in another process holds the corpus
+         *             lock; ``422 bundle_invalid`` for an unsound bundle, or one an
+         *             earlier restore found damaged; ``422 bundle_incompatible`` for
+         *             one from another embedding model
+         *             or dimension, corpus, or format version — or, for the graph,
+         *             another engine or engine major.minor version.
+         */
+        post: operations["start_restore_api_backups__corpus__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backups/{corpus}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Backup Status
+         * @description Stream the corpus's current (or last) backup run as SSE.
+         *
+         *     Frames: ``status`` (snapshot; also terminal, with the summary — and an
+         *     export's saved path), ``progress`` (a RAG export's ``snapshot`` →
+         *     ``documents`` → ``chunks`` → ``finalize``; a graph export's ``snapshot``
+         *     → ``pack``, in bytes → ``finalize``; a RAG restore's ``validate`` →
+         *     ``load`` → ``index`` → ``bm25``; a graph restore's ``validate`` →
+         *     ``extract``, in bytes → ``swap`` → ``open``), ``log`` (relayed
+         *     ``varagity.backup`` lines).
+         *     With no run in this API process the stream is a single idle ``status``
+         *     frame; after a terminal run it replays that run and closes. Never
+         *     refused for a disabled graph: a tab must still render what ran.
+         *
+         *     Args:
+         *         corpus: The corpus whose backup run to follow.
+         *         runners: The process-wide backup runners.
+         *
+         *     Yields:
+         *         The framed events, oldest first, then live until terminal.
+         */
+        get: operations["backup_status_api_backups__corpus__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat
+         * @description Answer one question as a typed SSE stream (spec_v2 §4.3).
+         *
+         *     Event order: ``retrieval`` (the provenance payload) → ``reasoning``/
+         *     ``token`` deltas, interleaved with throttled ``stats`` frames while the
+         *     model server reports throughput → ``done`` (ids, full answer, usage +
+         *     per-stage latency). A failure after the stream opened emits an in-band
+         *     ``error`` event instead. Aborted turns (client disconnect) persist
+         *     nothing — the turn is persisted *at* ``done``.
+         *
+         *     ``stats`` is optional in the protocol: it appears only when the model
+         *     server reports its own decode counters (llama.cpp does; see
+         *     :class:`~varagity.models.llm.GenerationTimings`), so clients must treat
+         *     zero ``stats`` frames as normal rather than as a stalled stream.
+         *
+         *     Args:
+         *         plan: The validated request plan.
+         *
+         *     Yields:
+         *         The framed SSE events, in protocol order.
+         */
+        post: operations["chat_api_chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -161,164 +390,6 @@ export interface paths {
         patch: operations["update_conversation_api_conversations__conversation_id__patch"];
         trace?: never;
     };
-    "/api/groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Groups
-         * @description List every conversation group, name order.
-         *
-         *     Args:
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         All groups, including empty ones.
-         */
-        get: operations["list_groups_api_groups_get"];
-        put?: never;
-        /**
-         * Create Group
-         * @description Create a conversation group.
-         *
-         *     Args:
-         *         payload: The new group's display name.
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         The created group.
-         */
-        post: operations["create_group_api_groups_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/groups/{group_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Group
-         * @description Delete a group; its conversations survive, ungrouped.
-         *
-         *     Args:
-         *         group_id: The group to delete.
-         *         store: The per-request conversation store.
-         *
-         *     Returns:
-         *         An empty ``204`` response.
-         *
-         *     Raises:
-         *         HTTPException: ``404 group_not_found`` for an unknown id.
-         */
-        delete: operations["delete_group_api_groups__group_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Chat
-         * @description Answer one question as a typed SSE stream (spec_v2 §4.3).
-         *
-         *     Event order: ``retrieval`` (the provenance payload) → ``reasoning``/
-         *     ``token`` deltas, interleaved with throttled ``stats`` frames while the
-         *     model server reports throughput → ``done`` (ids, full answer, usage +
-         *     per-stage latency). A failure after the stream opened emits an in-band
-         *     ``error`` event instead. Aborted turns (client disconnect) persist
-         *     nothing — the turn is persisted *at* ``done``.
-         *
-         *     ``stats`` is optional in the protocol: it appears only when the model
-         *     server reports its own decode counters (llama.cpp does; see
-         *     :class:`~varagity.models.llm.GenerationTimings`), so clients must treat
-         *     zero ``stats`` frames as normal rather than as a stalled stream.
-         *
-         *     Args:
-         *         plan: The validated request plan.
-         *
-         *     Yields:
-         *         The framed SSE events, in protocol order.
-         */
-        post: operations["chat_api_chat_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read Settings
-         * @description Report the effective settings and the corpus-stale flag.
-         *
-         *     Args:
-         *         store: The per-request app-settings store.
-         *
-         *     Returns:
-         *         The overridable catalog with effective (env + override) values.
-         */
-        get: operations["read_settings_api_settings_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Patch Settings
-         * @description Apply, validate, and persist runtime setting overrides.
-         *
-         *     A ``None`` value clears that override (reverting to the env value).
-         *     Validation runs on the *merged whole* through every config validator,
-         *     so linked constraints (the fusion weight pair, the rerank bounds) hold
-         *     exactly as they do for ``.env`` — an invalid patch changes nothing.
-         *
-         *     Args:
-         *         payload: The overrides to set or clear.
-         *         store: The per-request app-settings store (persistence + flag).
-         *         vector_store: The vector store (the corpus-emptiness check).
-         *         gates: The process's per-corpus write gates — during a backup
-         *             restore the emptiness check is skipped (see below).
-         *
-         *     Returns:
-         *         The full post-patch catalog; ``corpus_stale`` reports whether a
-         *         reingest is now needed.
-         *
-         *     Raises:
-         *         HTTPException: ``422 unknown_setting`` for a name outside the
-         *             catalog; ``422 invalid_settings`` when the merged settings fail
-         *             validation; ``503 postgres_unreachable`` if persistence fails
-         *             (the overrides are rolled back — the process never diverges
-         *             from the table).
-         */
-        patch: operations["patch_settings_api_settings_patch"];
-        trace?: never;
-    };
     "/api/documents": {
         parameters: {
             query?: never;
@@ -403,49 +474,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/documents/{doc_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Document
-         * @description Remove a document's chunks from both stores (GUI-driven GC).
-         *
-         *     Elasticsearch first, pgvector last: the pgvector ``documents`` row is
-         *     the marker — if the ES delete fails, the document still lists and the
-         *     delete can be retried; a marker deleted first would strand ES chunks
-         *     invisibly (the exact v1 gap this route closes).
-         *
-         *     Args:
-         *         doc_id: The document to remove.
-         *         store: The per-request vector store.
-         *         bm25: The per-request BM25 store.
-         *         gates: The process's per-corpus write gates.
-         *         remove_file: Also unlink the source file — honored only when it
-         *             resolves inside ``DOCS_PATH`` (otherwise the next ingest would
-         *             simply re-add the document).
-         *
-         *     Returns:
-         *         The deletion counts and whether the file was removed.
-         *
-         *     Raises:
-         *         HTTPException: ``409 corpus_busy`` while a backup export or restore
-         *             holds the corpus; ``404 document_not_found`` for an unknown id;
-         *             ``503 es_unreachable`` when Elasticsearch is down (nothing
-         *             deleted — retry when it returns).
-         */
-        delete: operations["delete_document_api_documents__doc_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/documents/delete": {
         parameters: {
             query?: never;
@@ -492,6 +520,49 @@ export interface paths {
          */
         post: operations["delete_documents_api_documents_delete_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{doc_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Document
+         * @description Remove a document's chunks from both stores (GUI-driven GC).
+         *
+         *     Elasticsearch first, pgvector last: the pgvector ``documents`` row is
+         *     the marker — if the ES delete fails, the document still lists and the
+         *     delete can be retried; a marker deleted first would strand ES chunks
+         *     invisibly (the exact v1 gap this route closes).
+         *
+         *     Args:
+         *         doc_id: The document to remove.
+         *         store: The per-request vector store.
+         *         bm25: The per-request BM25 store.
+         *         gates: The process's per-corpus write gates.
+         *         remove_file: Also unlink the source file — honored only when it
+         *             resolves inside ``DOCS_PATH`` (otherwise the next ingest would
+         *             simply re-add the document).
+         *
+         *     Returns:
+         *         The deletion counts and whether the file was removed.
+         *
+         *     Raises:
+         *         HTTPException: ``409 corpus_busy`` while a backup export or restore
+         *             holds the corpus; ``404 document_not_found`` for an unknown id;
+         *             ``503 es_unreachable`` when Elasticsearch is down (nothing
+         *             deleted — retry when it returns).
+         */
+        delete: operations["delete_document_api_documents__doc_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -585,7 +656,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/ingest": {
+    "/api/evals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Eval Runs
+         * @description List every saved eval run, newest first.
+         *
+         *     A file that is not a JSON object the API can send still lists, as kind
+         *     ``unreadable`` and never chartable (a run caught half-written stays
+         *     visible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.
+         *     Only files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list
+         *     at all.
+         *
+         *     Args:
+         *         results_dir: The folder the evals save their runs in.
+         *
+         *     Returns:
+         *         One entry per run, newest first (empty when the folder is missing).
+         */
+        get: operations["list_eval_runs_api_evals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evals/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Eval Run
+         * @description Return one saved eval run: its list row and its file as written.
+         *
+         *     The document comes back whole and uninterpreted — the run file is the
+         *     source of truth, and the page reads it the way the CLI's renderers do.
+         *     A name opens exactly when the list would show it
+         *     (:func:`~varagity.eval.runs.run_path`).
+         *
+         *     Args:
+         *         run: The run's name (``20261203T224004Z-cookbook``), as the list
+         *             gives it.
+         *         results_dir: The folder the evals save their runs in.
+         *
+         *     Returns:
+         *         The run's summary (the row the list shows for it) and its document.
+         *
+         *     Raises:
+         *         HTTPException: ``404 eval_run_not_found`` for any name that is not a
+         *             run saved in the folder — names not shaped like a run, and names
+         *             or symlinks leading out of the folder, included;
+         *             ``422 eval_run_unreadable`` when the run's file is there but is
+         *             not a JSON object the API can send — a run caught half-written,
+         *             damaged by hand, or holding text that isn't UTF-8 or nesting too
+         *             deep (:func:`~varagity.eval.runs.load_run`) — the runs the list
+         *             shows as ``unreadable``.
+         */
+        get: operations["get_eval_run_api_evals__run__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/build": {
         parameters: {
             query?: never;
             header?: never;
@@ -595,34 +741,42 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start Ingest
-         * @description Trigger a background ingest run and return its handle.
+         * Start Graph Build
+         * @description Trigger a background graph build and return its handle.
+         *
+         *     **This is also how a killed build resumes.** The engine keeps document
+         *     statuses on disk and re-selects every in-flight or failed document, so
+         *     pressing Build again after a crash finishes the work instead of
+         *     repeating it — the run's summary reports what it inherited as
+         *     ``resumed``. That is why ``reingest`` is a separate, explicit flag: it
+         *     is the one path that throws the working directory away.
          *
          *     Args:
-         *         payload: ``reingest=true`` re-processes unchanged files (the
-         *             stale-corpus action; setting changes don't change content
-         *             hashes).
-         *         runner: The process-wide ingest runner.
+         *         payload: ``reingest`` (wipe and re-index — the only thing that
+         *             clears the graph-stale flag), plus the ``message_limit`` /
+         *             ``since`` bounds that make a minutes-long spot check possible on
+         *             an archive whose full build runs for days.
+         *         runner: The process-wide graph build runner.
          *         preflight: The awaitable reachability check (structured 503).
          *
          *     Returns:
          *         The new run's snapshot (state ``running``).
          *
          *     Raises:
-         *         HTTPException: ``409 ingest_already_running`` while a run is in
-         *             flight; ``409 corpus_busy`` while a backup export or restore
-         *             holds the corpus (ADR-019 — the message names it);
-         *             ``503 <service>_unreachable`` when a required backing service is
-         *             down.
+         *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
+         *             ``409 graph_build_running`` while a build is in flight; ``409
+         *             corpus_busy`` while a graph backup holds the corpus (ADR-019 —
+         *             the message names it); ``503 <service>_unreachable`` when a
+         *             required model service is down.
          */
-        post: operations["start_ingest_api_ingest_post"];
+        post: operations["start_graph_build_api_graph_build_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/ingest/status": {
+    "/api/graph/build/status": {
         parameters: {
             query?: never;
             header?: never;
@@ -630,21 +784,23 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Ingest Status
-         * @description Stream the current (or last) ingest run's progress as SSE.
+         * Graph Build Status
+         * @description Stream the current (or last) graph build's progress as SSE.
          *
          *     Frames: ``status`` (snapshot; also terminal, with the summary),
-         *     ``progress`` (per stage/file/chunk), ``log`` (relayed pipeline lines).
-         *     With no run in this API process the stream is a single idle ``status``
-         *     frame; after a terminal run it replays that run and closes.
+         *     ``progress`` (``scan`` → ``parse`` per file → ``bound``/``reset`` →
+         *     ``index`` → sampled ``process`` ticks), ``log`` (relayed
+         *     ``varagity.graph`` lines). The stream replays from the start, so a
+         *     browser opened six hours into a backfill renders the same picture one
+         *     opened at the start did.
          *
          *     Args:
-         *         runner: The process-wide ingest runner.
+         *         runner: The process-wide graph build runner.
          *
          *     Yields:
          *         The framed events, oldest first, then live until terminal.
          */
-        get: operations["ingest_status_api_ingest_status_get"];
+        get: operations["graph_build_status_api_graph_build_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -760,115 +916,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/graph/build": {
+    "/api/graph/entities/{name}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Start Graph Build
-         * @description Trigger a background graph build and return its handle.
+         * Graph Entity
+         * @description Inspect one entity: its summary, its neighbourhood, its source days.
          *
-         *     **This is also how a killed build resumes.** The engine keeps document
-         *     statuses on disk and re-selects every in-flight or failed document, so
-         *     pressing Build again after a crash finishes the work instead of
-         *     repeating it — the run's summary reports what it inherited as
-         *     ``resumed``. That is why ``reingest`` is a separate, explicit flag: it
-         *     is the one path that throws the working directory away.
+         *     The graph view's click-through (spec_graphrag §4.4): a name in the
+         *     picture resolves to what the engine merged about it, the relations
+         *     around it, and — the drill-down that makes the graph answerable — the
+         *     transcript days it was extracted from.
          *
          *     Args:
-         *         payload: ``reingest`` (wipe and re-index — the only thing that
-         *             clears the graph-stale flag), plus the ``message_limit`` /
-         *             ``since`` bounds that make a minutes-long spot check possible on
-         *             an archive whose full build runs for days.
-         *         runner: The process-wide graph build runner.
-         *         preflight: The awaitable reachability check (structured 503).
+         *         name: The entity's name (path-encoded; extracted names may contain
+         *             slashes). Canonical spelling resolves directly; any other casing
+         *             resolves through a whole-graph lookup, because the engine's own
+         *             label match is exact.
+         *         service: The process-wide graph service.
          *
          *     Returns:
-         *         The new run's snapshot (state ``running``).
+         *         The entity with its depth-1 relations and its source days.
          *
          *     Raises:
          *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
-         *             ``409 graph_build_running`` while a build is in flight; ``409
-         *             corpus_busy`` while a graph backup holds the corpus (ADR-019 —
-         *             the message names it); ``503 <service>_unreachable`` when a
-         *             required model service is down.
+         *             ``404 entity_not_found`` when the graph holds no such entity
+         *             (which includes a graph that has not been built yet);
+         *             ``503 graph_unavailable`` when the engine will not open.
          */
-        post: operations["start_graph_build_api_graph_build_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/graph/build/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Graph Build Status
-         * @description Stream the current (or last) graph build's progress as SSE.
-         *
-         *     Frames: ``status`` (snapshot; also terminal, with the summary),
-         *     ``progress`` (``scan`` → ``parse`` per file → ``bound``/``reset`` →
-         *     ``index`` → sampled ``process`` ticks), ``log`` (relayed
-         *     ``varagity.graph`` lines). The stream replays from the start, so a
-         *     browser opened six hours into a backfill renders the same picture one
-         *     opened at the start did.
-         *
-         *     Args:
-         *         runner: The process-wide graph build runner.
-         *
-         *     Yields:
-         *         The framed events, oldest first, then live until terminal.
-         */
-        get: operations["graph_build_status_api_graph_build_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/graph/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Graph Status
-         * @description Report the graph's size, staleness, and build state (the tab's poll).
-         *
-         *     Reads the workdir's summary sidecar rather than the graph itself, so a
-         *     poll never walks a multi-megabyte graphml (stage-2 decision #18), and
-         *     skips the engine entirely when nothing has been built here — an
-         *     unbuilt graph must not make a status poll open a session and pay an
-         *     engine's startup. ``workdir_files`` lists the workdir (a directory
-         *     read, no file opened) by the graph export's own rule, so the backup
-         *     panel's "nothing built yet" can never disagree with the export route's
-         *     ``nothing_to_export``.
-         *
-         *     Args:
-         *         runner: The process-wide graph build runner (build state).
-         *         service: The process-wide graph service (document statuses).
-         *         store: The per-request app-settings store (the stale flag).
-         *
-         *     Returns:
-         *         The status snapshot; every size field is ``None``/empty when
-         *         nothing has been indexed, never a zero that would read like an
-         *         empty graph.
-         */
-        get: operations["graph_status_api_graph_status_get"];
+        get: operations["graph_entity_api_graph_entities__name__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -920,7 +1000,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/graph/entities/{name}": {
+    "/api/graph/status": {
         parameters: {
             query?: never;
             header?: never;
@@ -928,31 +1008,29 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Graph Entity
-         * @description Inspect one entity: its summary, its neighbourhood, its source days.
+         * Graph Status
+         * @description Report the graph's size, staleness, and build state (the tab's poll).
          *
-         *     The graph view's click-through (spec_graphrag §4.4): a name in the
-         *     picture resolves to what the engine merged about it, the relations
-         *     around it, and — the drill-down that makes the graph answerable — the
-         *     transcript days it was extracted from.
+         *     Reads the workdir's summary sidecar rather than the graph itself, so a
+         *     poll never walks a multi-megabyte graphml (stage-2 decision #18), and
+         *     skips the engine entirely when nothing has been built here — an
+         *     unbuilt graph must not make a status poll open a session and pay an
+         *     engine's startup. ``workdir_files`` lists the workdir (a directory
+         *     read, no file opened) by the graph export's own rule, so the backup
+         *     panel's "nothing built yet" can never disagree with the export route's
+         *     ``nothing_to_export``.
          *
          *     Args:
-         *         name: The entity's name (path-encoded; extracted names may contain
-         *             slashes). Canonical spelling resolves directly; any other casing
-         *             resolves through a whole-graph lookup, because the engine's own
-         *             label match is exact.
-         *         service: The process-wide graph service.
+         *         runner: The process-wide graph build runner (build state).
+         *         service: The process-wide graph service (document statuses).
+         *         store: The per-request app-settings store (the stale flag).
          *
          *     Returns:
-         *         The entity with its depth-1 relations and its source days.
-         *
-         *     Raises:
-         *         HTTPException: ``403 graph_disabled`` when the kill switch is off;
-         *             ``404 entity_not_found`` when the graph holds no such entity
-         *             (which includes a graph that has not been built yet);
-         *             ``503 graph_unavailable`` when the engine will not open.
+         *         The status snapshot; every size field is ``None``/empty when
+         *         nothing has been indexed, never a zero that would read like an
+         *         empty graph.
          */
-        get: operations["graph_entity_api_graph_entities__name__get"];
+        get: operations["graph_status_api_graph_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -961,7 +1039,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/backups/{corpus}": {
+    "/api/groups": {
         parameters: {
             query?: never;
             header?: never;
@@ -969,28 +1047,84 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Backups
-         * @description List the backup bundles in a corpus's ``varagity-exports/`` folder.
-         *
-         *     A directory read plus one small member per bundle — the manifest is
-         *     found through each zip's central directory, so a folder of large
-         *     bundles lists in milliseconds. Each entry carries the cheap restore
-         *     verdict (no hashing — a restore hashes, and a damage it finds is
-         *     remembered here).
+         * List Groups
+         * @description List every conversation group, name order.
          *
          *     Args:
-         *         corpus: The corpus whose backups to list.
-         *         damaged: The process's remembered restore failures.
+         *         store: The per-request conversation store.
          *
          *     Returns:
-         *         One entry per bundle file, newest first (empty when the folder does
-         *         not exist yet).
+         *         All groups, including empty ones.
+         */
+        get: operations["list_groups_api_groups_get"];
+        put?: never;
+        /**
+         * Create Group
+         * @description Create a conversation group.
+         *
+         *     Args:
+         *         payload: The new group's display name.
+         *         store: The per-request conversation store.
+         *
+         *     Returns:
+         *         The created group.
+         */
+        post: operations["create_group_api_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Group
+         * @description Delete a group; its conversations survive, ungrouped.
+         *
+         *     Args:
+         *         group_id: The group to delete.
+         *         store: The per-request conversation store.
+         *
+         *     Returns:
+         *         An empty ``204`` response.
          *
          *     Raises:
-         *         HTTPException: ``403 graph_disabled`` for the graph while
-         *             ``GRAPH_ENABLED`` is false.
+         *         HTTPException: ``404 group_not_found`` for an unknown id.
          */
-        get: operations["list_backups_api_backups__corpus__get"];
+        delete: operations["delete_group_api_groups__group_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health
+         * @description Report API liveness and per-dependency reachability.
+         *
+         *     Always ``200`` while the API process is alive — the compose healthcheck
+         *     gates on the process, and per-dependency state lives in the body so a
+         *     flapping backing service doesn't flap the ``api`` container.
+         *
+         *     Returns:
+         *         The aggregate flag and each service's probe outcome.
+         */
+        get: operations["health_api_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -999,7 +1133,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/backups/{corpus}/export": {
+    "/api/ingest": {
         parameters: {
             query?: never;
             header?: never;
@@ -1009,102 +1143,34 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start Export
-         * @description Start a background export and return its handle.
-         *
-         *     The bundle is written into ``<corpus root>/varagity-exports/`` as
-         *     ``varagity-<corpus>-<UTC yyyymmdd-HHMM>.zip`` (a same-minute repeat gets
-         *     a ``-2`` suffix — never a replace): for RAG, from one consistent
-         *     snapshot of the corpus; for the graph, the engine's workdir copied under
-         *     the graph's write lock, while graph chat keeps answering.
+         * Start Ingest
+         * @description Trigger a background ingest run and return its handle.
          *
          *     Args:
-         *         corpus: The corpus to export.
-         *         runners: The process-wide backup runners.
+         *         payload: ``reingest=true`` re-processes unchanged files (the
+         *             stale-corpus action; setting changes don't change content
+         *             hashes).
+         *         runner: The process-wide ingest runner.
          *         preflight: The awaitable reachability check (structured 503).
-         *         store: The per-request vector store (the RAG nothing-to-export
-         *             check).
          *
          *     Returns:
          *         The new run's snapshot (state ``running``).
          *
          *     Raises:
-         *         HTTPException: ``403 graph_disabled`` for the graph while
-         *             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` when
-         *             the database is down; ``422 nothing_to_export`` when nothing is
-         *             ingested (or, for the graph, nothing has been built); ``500
-         *             docs_path_not_writable`` / ``graph_docs_path_not_writable`` when
-         *             the exports folder can't be written; ``409 corpus_busy`` while
-         *             any operation — another export, an ingest or build, a restore —
-         *             holds the corpus (the message names it).
+         *         HTTPException: ``409 ingest_already_running`` while a run is in
+         *             flight; ``409 corpus_busy`` while a backup export or restore
+         *             holds the corpus (ADR-019 — the message names it);
+         *             ``503 <service>_unreachable`` when a required backing service is
+         *             down.
          */
-        post: operations["start_export_api_backups__corpus__export_post"];
+        post: operations["start_ingest_api_ingest_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/backups/{corpus}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Restore
-         * @description Start a background restore of one bundle and return its handle.
-         *
-         *     **Restore replaces**, with no model call. For RAG, the corpus's rows in
-         *     both stores become the bundle's, re-rooted onto this stack's
-         *     ``DOCS_PATH`` — nothing parsed, chunked, contextualized or embedded —
-         *     and the BM25 index is rebuilt from the restored rows. For the graph, the
-         *     engine's working directory becomes the bundle's — extracted beside the
-         *     live one and swapped in, the previous graph put back if the restored one
-         *     won't open — and nothing is re-extracted. Everything a cheap look can
-         *     see refuses the bundle here, before the ``202``: the list's verdict, and
-         *     a damage an earlier restore of this very file found. The sha256 of every
-         *     member is the run's job — it reads the bundle once, to load it, and
-         *     nothing takes effect until every member checked out — so a bundle
-         *     damaged inside an intact zip fails its first run (the corpus untouched)
-         *     and is refused here from then on.
-         *
-         *     Args:
-         *         corpus: The corpus to restore.
-         *         payload: The bundle to restore, by name.
-         *         runners: The process-wide backup runners.
-         *         preflight: The awaitable reachability check (structured 503).
-         *         store: The per-request vector store (the RAG corpus-lock check).
-         *         damaged: The process's remembered restore failures (a bundle an
-         *             earlier restore found damaged is refused here, before the run).
-         *
-         *     Returns:
-         *         The new run's snapshot (state ``running``).
-         *
-         *     Raises:
-         *         HTTPException: ``403 graph_disabled`` for the graph while
-         *             ``GRAPH_ENABLED`` is false; ``503 postgres_unreachable`` /
-         *             ``es_unreachable`` when a store the restore writes is down;
-         *             ``404 bundle_not_found`` for a name that is not a bundle in the
-         *             folder; ``409 corpus_busy`` while another operation holds the
-         *             corpus, or (RAG) an ingest in another process holds the corpus
-         *             lock; ``422 bundle_invalid`` for an unsound bundle, or one an
-         *             earlier restore found damaged; ``422 bundle_incompatible`` for
-         *             one from another embedding model
-         *             or dimension, corpus, or format version — or, for the graph,
-         *             another engine or engine major.minor version.
-         */
-        post: operations["start_restore_api_backups__corpus__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/backups/{corpus}/status": {
+    "/api/ingest/status": {
         parameters: {
             query?: never;
             header?: never;
@@ -1112,28 +1178,21 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Backup Status
-         * @description Stream the corpus's current (or last) backup run as SSE.
+         * Ingest Status
+         * @description Stream the current (or last) ingest run's progress as SSE.
          *
-         *     Frames: ``status`` (snapshot; also terminal, with the summary — and an
-         *     export's saved path), ``progress`` (a RAG export's ``snapshot`` →
-         *     ``documents`` → ``chunks`` → ``finalize``; a graph export's ``snapshot``
-         *     → ``pack``, in bytes → ``finalize``; a RAG restore's ``validate`` →
-         *     ``load`` → ``index`` → ``bm25``; a graph restore's ``validate`` →
-         *     ``extract``, in bytes → ``swap`` → ``open``), ``log`` (relayed
-         *     ``varagity.backup`` lines).
+         *     Frames: ``status`` (snapshot; also terminal, with the summary),
+         *     ``progress`` (per stage/file/chunk), ``log`` (relayed pipeline lines).
          *     With no run in this API process the stream is a single idle ``status``
-         *     frame; after a terminal run it replays that run and closes. Never
-         *     refused for a disabled graph: a tab must still render what ran.
+         *     frame; after a terminal run it replays that run and closes.
          *
          *     Args:
-         *         corpus: The corpus whose backup run to follow.
-         *         runners: The process-wide backup runners.
+         *         runner: The process-wide ingest runner.
          *
          *     Yields:
          *         The framed events, oldest first, then live until terminal.
          */
-        get: operations["backup_status_api_backups__corpus__status_get"];
+        get: operations["ingest_status_api_ingest_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1142,7 +1201,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/backups/{corpus}/files/{name}": {
+    "/api/settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -1150,108 +1209,49 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download Backup
-         * @description Return one bundle as a file download.
-         *
-         *     A plain ``GET`` answering with ``Content-Disposition: attachment``, so
-         *     the panel's Download is an ordinary link — the browser saves the file
-         *     (and offers its own "Show in folder") without a cross-origin fetch.
+         * Read Settings
+         * @description Report the effective settings and the corpus-stale flag.
          *
          *     Args:
-         *         corpus: The corpus the bundle belongs to.
-         *         name: The bundle's file name in the exports folder.
+         *         store: The per-request app-settings store.
          *
          *     Returns:
-         *         The bundle's bytes as ``application/zip``.
+         *         The overridable catalog with effective (env + override) values.
+         */
+        get: operations["read_settings_api_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Settings
+         * @description Apply, validate, and persist runtime setting overrides.
+         *
+         *     A ``None`` value clears that override (reverting to the env value).
+         *     Validation runs on the *merged whole* through every config validator,
+         *     so linked constraints (the fusion weight pair, the rerank bounds) hold
+         *     exactly as they do for ``.env`` — an invalid patch changes nothing.
+         *
+         *     Args:
+         *         payload: The overrides to set or clear.
+         *         store: The per-request app-settings store (persistence + flag).
+         *         vector_store: The vector store (the corpus-emptiness check).
+         *         gates: The process's per-corpus write gates — during a backup
+         *             restore the emptiness check is skipped (see below).
+         *
+         *     Returns:
+         *         The full post-patch catalog; ``corpus_stale`` reports whether a
+         *         reingest is now needed.
          *
          *     Raises:
-         *         HTTPException: ``403 graph_disabled`` for the graph while
-         *             ``GRAPH_ENABLED`` is false; ``404 bundle_not_found`` when no such
-         *             bundle lives in the folder — which covers a name trying to
-         *             escape it.
+         *         HTTPException: ``422 unknown_setting`` for a name outside the
+         *             catalog; ``422 invalid_settings`` when the merged settings fail
+         *             validation; ``503 postgres_unreachable`` if persistence fails
+         *             (the overrides are rolled back — the process never diverges
+         *             from the table).
          */
-        get: operations["download_backup_api_backups__corpus__files__name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/evals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Eval Runs
-         * @description List every saved eval run, newest first.
-         *
-         *     A file that is not a JSON object the API can send still lists, as kind
-         *     ``unreadable`` and never chartable (a run caught half-written stays
-         *     visible): exactly the runs ``GET /api/evals/{run}`` answers 422 for.
-         *     Only files named like a run (``{YYYYMMDDTHHMMSSZ}-{tag}.json``) list
-         *     at all.
-         *
-         *     Args:
-         *         results_dir: The folder the evals save their runs in.
-         *
-         *     Returns:
-         *         One entry per run, newest first (empty when the folder is missing).
-         */
-        get: operations["list_eval_runs_api_evals_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/evals/{run}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Eval Run
-         * @description Return one saved eval run: its list row and its file as written.
-         *
-         *     The document comes back whole and uninterpreted — the run file is the
-         *     source of truth, and the page reads it the way the CLI's renderers do.
-         *     A name opens exactly when the list would show it
-         *     (:func:`~varagity.eval.runs.run_path`).
-         *
-         *     Args:
-         *         run: The run's name (``20261203T224004Z-cookbook``), as the list
-         *             gives it.
-         *         results_dir: The folder the evals save their runs in.
-         *
-         *     Returns:
-         *         The run's summary (the row the list shows for it) and its document.
-         *
-         *     Raises:
-         *         HTTPException: ``404 eval_run_not_found`` for any name that is not a
-         *             run saved in the folder — names not shaped like a run, and names
-         *             or symlinks leading out of the folder, included;
-         *             ``422 eval_run_unreadable`` when the run's file is there but is
-         *             not a JSON object the API can send — a run caught half-written,
-         *             damaged by hand, or holding text that isn't UTF-8 or nesting too
-         *             deep (:func:`~varagity.eval.runs.load_run`) — the runs the list
-         *             shows as ``unreadable``.
-         */
-        get: operations["get_eval_run_api_evals__run__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
+        patch: operations["patch_settings_api_settings_patch"];
         trace?: never;
     };
     "/metrics": {
@@ -1282,1506 +1282,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /**
-         * BackupRestoreRequest
-         * @description Body of ``POST /api/backups/{corpus}/restore`` (ADR-019).
-         *
-         *     Attributes:
-         *         name: The bundle to restore — a file name in the corpus's
-         *             ``varagity-exports/`` folder, as the backups list reports it.
-         */
-        BackupRestoreRequest: {
-            /** Name */
-            name: string;
-        };
-        /**
-         * BackupRunOut
-         * @description One backup run's state (``POST /api/backups/{corpus}/export`` or ``/restore``).
-         *
-         *     Attributes:
-         *         run_id: The run handle.
-         *         corpus: The corpus being backed up or restored.
-         *         operation: What the run does — ``export`` writes a new bundle,
-         *             ``restore`` replaces the corpus with one.
-         *         state: ``running`` | ``completed`` | ``failed``.
-         *         bundle: An export's: the file it wrote (set once it is published —
-         *             an export names nothing until its bundle is whole). A restore's:
-         *             the bundle it restores, from the start.
-         *         saved_to: Where an export's bundle landed, relative to the checkout
-         *             (``docs/varagity-exports/<name>``, or
-         *             ``graph-docs/varagity-exports/<name>`` for the graph) — the path
-         *             "Copy path" copies, right in both host and compose mode.
-         *             ``None`` for a restore.
-         *         started_at: When the run started.
-         *         finished_at: When it reached a terminal state (``None`` while
-         *             running).
-         *         error: The run-level failure (``failed`` only).
-         *         summary: The final counters (``completed`` only).
-         */
-        BackupRunOut: {
-            /** Run Id */
-            run_id: string;
-            /**
-             * Corpus
-             * @enum {string}
-             */
-            corpus: "rag" | "graph";
-            /**
-             * Operation
-             * @enum {string}
-             */
-            operation: "export" | "restore";
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "running" | "completed" | "failed";
-            /** Bundle */
-            bundle?: string | null;
-            /** Saved To */
-            saved_to?: string | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Finished At */
-            finished_at?: string | null;
-            /** Error */
-            error?: string | null;
-            summary?: components["schemas"]["BackupSummaryOut"] | null;
-        };
-        /**
-         * BackupSummaryOut
-         * @description What a completed backup run did (terminal runs only).
-         *
-         *     Attributes:
-         *         counts: An export's: what the bundle holds — ``documents`` and
-         *             ``chunks`` for a RAG bundle; ``thread_days``, ``messages`` and
-         *             (when the graph reported them) ``entities`` and ``relations``
-         *             for a graph bundle. A RAG restore's: what it wrote —
-         *             ``documents``, ``chunks``, and ``bm25`` (the chunks the rebuilt
-         *             index holds). A graph restore's: what the restored graph holds,
-         *             by its bundle's counts.
-         *         size_bytes: The bundle's size on disk.
-         *         wall_clock_s: Seconds from the snapshot to the published bundle (an
-         *             export), from validation to a searchable index (a RAG restore),
-         *             or from validation to an open graph (a graph restore).
-         *         stale: A restore's: whether it left the corpus flagged stale — for
-         *             RAG, the bundle was stale at export or its rows were made under
-         *             other ingest settings; for the graph, the bundle was stale at
-         *             export. ``None`` for an export.
-         */
-        BackupSummaryOut: {
-            /** Counts */
-            counts: {
-                [key: string]: number;
-            };
-            /** Size Bytes */
-            size_bytes: number;
-            /** Wall Clock S */
-            wall_clock_s: number;
-            /** Stale */
-            stale?: boolean | null;
-        };
-        /** Body_upload_documents_api_documents_post */
-        Body_upload_documents_api_documents_post: {
-            /** Files */
-            files: string[];
-            /** Paths */
-            paths?: string[] | null;
-            /** Modified */
-            modified?: string[] | null;
-        };
-        /** Body_upload_graph_documents_api_graph_documents_post */
-        Body_upload_graph_documents_api_graph_documents_post: {
-            /** Files */
-            files: string[];
-        };
-        /**
-         * BundleManifestOut
-         * @description A backup bundle's ``bundle.json``, as the backups list reports it (ADR-019).
-         *
-         *     The file format's own model (:class:`varagity.backup.bundle.BundleManifest`)
-         *     on the wire unchanged — the panel shows what a bundle holds (``counts``)
-         *     and what it was made under (the embedding model and dimension, a RAG
-         *     bundle's ingest settings, a graph bundle's engine format, the stale
-         *     flag) straight from the manifest.
-         */
-        BundleManifestOut: {
-            /**
-             * Format
-             * @constant
-             */
-            format: "varagity-backup";
-            /** Version */
-            version: number;
-            /**
-             * Corpus
-             * @enum {string}
-             */
-            corpus: "rag" | "graph";
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Embedding Model */
-            embedding_model: string;
-            /** Embedding Dim */
-            embedding_dim: number;
-            /** Stale */
-            stale: boolean;
-            /** Counts */
-            counts: {
-                [key: string]: number;
-            };
-            /** Ingest Settings */
-            ingest_settings?: {
-                [key: string]: string;
-            } | null;
-            engine?: components["schemas"]["EngineFormat"] | null;
-            /** Members */
-            members: components["schemas"]["BundleMember"][];
-        };
-        /**
-         * BundleMember
-         * @description One data member of a bundle, as its manifest records it.
-         *
-         *     Attributes:
-         *         name: The member's path inside the zip.
-         *         size_bytes: Its uncompressed size.
-         *         sha256: The hex sha256 of its uncompressed bytes — what a restore
-         *             verifies before it touches a store.
-         */
-        BundleMember: {
-            /** Name */
-            name: string;
-            /** Size Bytes */
-            size_bytes: number;
-            /** Sha256 */
-            sha256: string;
-        };
-        /**
-         * BundleOut
-         * @description One bundle file in ``GET /api/backups/{corpus}`` (ADR-019).
-         *
-         *     The verdict fields are the *cheap* check — the zip's directory and its
-         *     manifest, never a hash (a restore hashes every member as it loads it,
-         *     before anything takes effect). A bundle damaged inside an intact zip
-         *     therefore lists as restorable until a restore fails on it; from then
-         *     on, until its size or mtime changes, it lists as damaged (and a
-         *     restore of it is refused up front).
-         *
-         *     Attributes:
-         *         name: The bundle's file name in the corpus's ``varagity-exports/``
-         *             folder — the key the download and restore routes take.
-         *         size_bytes: Its size on disk.
-         *         modified_at: Its mtime (UTC).
-         *         manifest: Its ``bundle.json``, or ``None`` when the file has none or
-         *             it is unreadable — a zip copied into the folder by hand is
-         *             listed, never hidden.
-         *         restorable: Whether nothing the cheap check sees refuses a restore.
-         *         reason: Why the bundle can't be restored (``None`` when it can): an
-         *             unreadable manifest, another format version or corpus, another
-         *             embedding model or dimension, a graph bundle another engine (or
-         *             another major.minor version of this one) wrote, an unsafe or
-         *             unexpected member, a member whose recorded size differs from the
-         *             zip's, or a damage a restore already found.
-         *         drift: The reingest-affecting settings the bundle's rows were made
-         *             under that differ from this stack's — restoring it flags the
-         *             corpus stale. Empty when they match (or there is no manifest).
-         */
-        BundleOut: {
-            /** Name */
-            name: string;
-            /** Size Bytes */
-            size_bytes: number;
-            /**
-             * Modified At
-             * Format: date-time
-             */
-            modified_at: string;
-            manifest?: components["schemas"]["BundleManifestOut"] | null;
-            /** Restorable */
-            restorable: boolean;
-            /** Reason */
-            reason: string | null;
-            /** Drift */
-            drift: string[];
-        };
-        /**
-         * ChatOverrides
-         * @description Per-request overrides of query-time settings (spec_v2 §4.2).
-         *
-         *     Unknown fields are rejected so a typo'd override fails loudly instead
-         *     of silently running with defaults.
-         *
-         *     Attributes:
-         *         retrieval_method: Registry name of the retrieval method for this
-         *             question only (``semantic`` | ``bm25`` | ``hybrid`` |
-         *             ``reranked`` | ``hyde``).
-         *         top_k: Number of chunks retrieved for this question only.
-         *         chat_engine: Registry name of the chat engine for this question
-         *             only (``simple`` | ``condense_context`` — spec_v3 §4.2).
-         */
-        ChatOverrides: {
-            /** Retrieval Method */
-            retrieval_method?: string | null;
-            /** Top K */
-            top_k?: number | null;
-            /** Chat Engine */
-            chat_engine?: string | null;
-        };
-        /**
-         * ChatRequest
-         * @description Body of ``POST /api/chat`` (spec_v2 §4.2, spec_graphrag §4.2).
-         *
-         *     Attributes:
-         *         query: The user's question.
-         *         conversation_id: Existing conversation to append the turn to; a new
-         *             conversation is created when omitted.
-         *         overrides: Optional per-request setting overrides.
-         *         corpus: Which corpus to answer from — ``"rag"`` (the chunk corpus,
-         *             the default when omitted) or ``"graph"`` (the message archive).
-         *             The **router-fillable** field: automatic routing is out of scope
-         *             (spec_graphrag §6), so today the composer sets it and later a
-         *             router fills the same field, changing no contract.
-         */
-        ChatRequest: {
-            /** Query */
-            query: string;
-            /** Conversation Id */
-            conversation_id?: string | null;
-            overrides?: components["schemas"]["ChatOverrides"] | null;
-            /** Corpus */
-            corpus?: ("rag" | "graph") | null;
-        };
-        /**
-         * ConfigResponse
-         * @description Response of ``GET /api/config`` — static capabilities (spec_v2 §4.2).
-         *
-         *     The GUI builds its settings controls from this, so a newly registered
-         *     implementation (one file + one import) appears in the UI automatically.
-         *
-         *     Attributes:
-         *         retrievers: Registered retrieval method names.
-         *         chunkers: Registered chunking strategy names.
-         *         ocr_engines: Available OCR engine names.
-         *         model_types: Valid ``get_model`` types.
-         *         llm_model_types: The chat-capable subset of ``model_types`` — the
-         *             ``CHAT_MODEL_TYPE`` vocabulary the composer quick-toggle offers.
-         *         ranges: Valid ranges for the numeric query-time knobs, keyed by
-         *             setting name (lowercase).
-         *         upload_max_mb: Effective per-file upload cap (``UPLOAD_MAX_MB``) —
-         *             the dropzone validates against it client-side.
-         *         allowed_extensions: Effective ingestable extensions
-         *             (``ALLOWED_EXTENSIONS``, normalized with leading dots), sorted.
-         *         preview_enabled: Whether the page-preview endpoints are on
-         *             (``PREVIEW_ENABLED``, read-only here — the knob is env-only) —
-         *             off, the GUI skips preview eligibility entirely.
-         */
-        ConfigResponse: {
-            /** Retrievers */
-            retrievers: string[];
-            /** Chunkers */
-            chunkers: string[];
-            /** Ocr Engines */
-            ocr_engines: string[];
-            /** Model Types */
-            model_types: string[];
-            /** Llm Model Types */
-            llm_model_types: string[];
-            /** Ranges */
-            ranges: {
-                [key: string]: components["schemas"]["NumericRange"];
-            };
-            /** Upload Max Mb */
-            upload_max_mb: number;
-            /** Allowed Extensions */
-            allowed_extensions: string[];
-            /** Preview Enabled */
-            preview_enabled: boolean;
-        };
-        /**
-         * ConversationCreateRequest
-         * @description Body of ``POST /api/conversations``.
-         *
-         *     Attributes:
-         *         title: Optional explicit title; defaults to the placeholder the
-         *             first chat turn auto-replaces.
-         */
-        ConversationCreateRequest: {
-            /** Title */
-            title?: string | null;
-        };
-        /**
-         * ConversationDetailOut
-         * @description Response of ``GET /api/conversations/{id}`` — the full transcript.
-         *
-         *     Attributes:
-         *         conversation_id: The app-generated id.
-         *         title: Current title.
-         *         created_at: Creation timestamp.
-         *         updated_at: Last-turn timestamp.
-         *         messages: All messages, oldest first, each with its sources.
-         */
-        ConversationDetailOut: {
-            /** Conversation Id */
-            conversation_id: string;
-            /** Title */
-            title: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Messages */
-            messages: components["schemas"]["MessageOut"][];
-        };
-        /**
-         * ConversationSummaryOut
-         * @description One conversation in the ``GET /api/conversations`` list.
-         *
-         *     Attributes:
-         *         conversation_id: The app-generated id.
-         *         title: Current title.
-         *         created_at: Creation timestamp.
-         *         updated_at: Last-turn timestamp (list ordering key).
-         *         message_count: Number of persisted messages.
-         *         group_id: Sidebar group the conversation is filed under (``None``
-         *             = ungrouped).
-         */
-        ConversationSummaryOut: {
-            /** Conversation Id */
-            conversation_id: string;
-            /** Title */
-            title: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Message Count */
-            message_count: number;
-            /** Group Id */
-            group_id?: string | null;
-        };
-        /**
-         * ConversationUpdateRequest
-         * @description Body of ``PATCH /api/conversations/{conversation_id}``.
-         *
-         *     Unknown fields are rejected so a typo'd patch fails loudly instead of
-         *     silently doing nothing.
-         *
-         *     Attributes:
-         *         group_id: Sidebar group to file the conversation under, or ``None``
-         *             to ungroup it. Required — it is the route's only mutable field,
-         *             so an empty patch is a validation error, not a silent no-op.
-         */
-        ConversationUpdateRequest: {
-            /** Group Id */
-            group_id: string | null;
-        };
-        /**
-         * DocumentBulkDeleteRequest
-         * @description Body of ``POST /api/documents/delete`` (spec_v2 §4.2).
-         *
-         *     Attributes:
-         *         doc_ids: The documents to remove, at least one. Duplicates collapse
-         *             and unknown ids are reported rather than fatal, so the corpus
-         *             table's selection can be posted as-is.
-         */
-        DocumentBulkDeleteRequest: {
-            /** Doc Ids */
-            doc_ids: string[];
-        };
-        /**
-         * DocumentBulkDeleteResponse
-         * @description Response of ``POST /api/documents/delete`` (spec_v2 §4.2).
-         *
-         *     Attributes:
-         *         deleted: Per-document outcomes, in requested order (duplicates
-         *             collapsed) — the same shape a single delete returns.
-         *         not_found: Requested ids that no longer had a ``documents`` row.
-         *             Reported, never fatal: a concurrent delete (another tab, a
-         *             reingest) must not fail the rest of the batch.
-         */
-        DocumentBulkDeleteResponse: {
-            /** Deleted */
-            deleted: components["schemas"]["DocumentDeleteResponse"][];
-            /** Not Found */
-            not_found: string[];
-        };
-        /**
-         * DocumentDeleteResponse
-         * @description Response of ``DELETE /api/documents/{doc_id}`` (spec_v2 §4.2).
-         *
-         *     Also one entry of a bulk delete's ``deleted`` list.
-         *
-         *     Attributes:
-         *         doc_id: The deleted document.
-         *         chunks_deleted: Chunks removed (the pgvector count; the
-         *             Elasticsearch ``delete_by_query`` removes the same identity-
-         *             addressed set).
-         *         file_removed: Whether the source file was also deleted from
-         *             ``DOCS_PATH`` (requested via ``?remove_file=true`` and only
-         *             honored inside the corpus directory).
-         */
-        DocumentDeleteResponse: {
-            /** Doc Id */
-            doc_id: string;
-            /** Chunks Deleted */
-            chunks_deleted: number;
-            /** File Removed */
-            file_removed: boolean;
-        };
-        /**
-         * DocumentOut
-         * @description One corpus document in the ``GET /api/documents`` list (spec_v2 §4.2).
-         *
-         *     Attributes:
-         *         doc_id: The document's stable id.
-         *         file_name: Base name of the source file.
-         *         source: Absolute file path recorded at ingest time.
-         *         relative_path: The source's path relative to the corpus directory
-         *             (``DOCS_PATH``), POSIX-separated — folder uploads (spec_v3
-         *             §5.2) keep their structure, and this is the GUI's grouping key
-         *             for folding the corpus table back into those folders. ``None``
-         *             when the source doesn't resolve inside ``DOCS_PATH`` (a
-         *             document ingested from elsewhere lists flat).
-         *         file_type: File extension without the dot (``pdf``, ``docx``, …).
-         *         content_hash: sha256 of the source file's bytes at ingest time.
-         *         n_chunks: Chunks ingested (``0`` = no extractable text).
-         *         ingested_at: When the document (last) landed in the stores.
-         *         extraction_mix: Chunk count per extraction method (``text`` /
-         *             ``ocr`` / ``ocr_fallback``).
-         */
-        DocumentOut: {
-            /** Doc Id */
-            doc_id: string;
-            /** File Name */
-            file_name: string;
-            /** Source */
-            source: string;
-            /** Relative Path */
-            relative_path?: string | null;
-            /** File Type */
-            file_type: string;
-            /** Content Hash */
-            content_hash: string;
-            /** N Chunks */
-            n_chunks: number;
-            /**
-             * Ingested At
-             * Format: date-time
-             */
-            ingested_at: string;
-            /** Extraction Mix */
-            extraction_mix: {
-                [key: string]: number;
-            };
-        };
-        /**
-         * EngineFormat
-         * @description Which engine wrote a graph's working directory, in which version of its files.
-         *
-         *     A graph backup is the workdir verbatim (ADR-019), so it is only as
-         *     portable as the engine's on-disk format: a bundle records this beside
-         *     its files, and a restore holds it to the running engine's. The engine
-         *     reports its own format (:meth:`~varagity.graph.base.GraphEngine.storage_format`)
-         *     — the registry is pluggable, so nothing outside an adapter names a
-         *     library.
-         *
-         *     Attributes:
-         *         name: The engine's registry name — what ``GRAPH_ENGINE`` selects, and
-         *             the name of its working directory (``lightrag``).
-         *         package: The distribution whose code reads and writes the files
-         *             (``lightrag-hku``).
-         *         version: That distribution's installed version (``1.5.4``).
-         */
-        EngineFormat: {
-            /** Name */
-            name: string;
-            /** Package */
-            package: string;
-            /** Version */
-            version: string;
-        };
-        /**
-         * ErrorBody
-         * @description The machine-readable error inside the envelope (spec_v2 §4.1).
-         *
-         *     Attributes:
-         *         code: Stable, machine-readable code (e.g. ``"es_unreachable"``) the
-         *             GUI maps to an actionable banner.
-         *         message: Human-readable detail.
-         */
-        ErrorBody: {
-            /** Code */
-            code: string;
-            /** Message */
-            message: string;
-        };
-        /**
-         * ErrorResponse
-         * @description The structured error envelope every non-2xx response carries.
-         *
-         *     Attributes:
-         *         error: The error body.
-         */
-        ErrorResponse: {
-            error: components["schemas"]["ErrorBody"];
-        };
-        /**
-         * EvalRunOut
-         * @description One saved eval run in ``GET /api/evals`` — a row of the ``/evals`` picker.
-         *
-         *     Mirrors :class:`varagity.eval.runs.RunSummary` field for field: the
-         *     route reads each file in ``data/eval/results/`` through
-         *     :func:`varagity.eval.runs.list_runs` and returns what it found, so a run
-         *     the evals saved a moment ago lists at once, and one caught half-written
-         *     lists too (as ``unreadable``) instead of going missing.
-         *
-         *     Attributes:
-         *         name: The file's stem (``20261203T224004Z-cookbook``) — the run's id
-         *             in the page's URL.
-         *         kind: The document's own ``kind`` (``retrieval_matrix``,
-         *             ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
-         *             ``graph_eval``); ``unreadable`` when the file is not a JSON
-         *             object the API can send (opening it answers
-         *             ``422 eval_run_unreadable``), ``unknown`` when it is one that
-         *             names no kind.
-         *         timestamp: When the run was saved (UTC): the document's
-         *             ``timestamp``, else the stamp in its name.
-         *         corpus: What the run measured, when the file says: a cookbook run's
-         *             dataset as ``repo@commit``, else the corpus path, else the
-         *             conversation fixtures folder, else a graph run's corpus stem.
-         *         n_queries: How many questions it asked: ``n_queries``, else a chat
-         *             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
-         *         chartable: Whether the page can chart it — a matrix or cookbook run
-         *             whose every config carries its label and index group, and whose
-         *             ``k_values`` hold a k the page reads: a finite number.
-         *         size_bytes: The file's size.
-         */
-        EvalRunOut: {
-            /** Name */
-            name: string;
-            /** Kind */
-            kind: string;
-            /**
-             * Timestamp
-             * Format: date-time
-             */
-            timestamp: string;
-            /** Corpus */
-            corpus: string | null;
-            /** N Queries */
-            n_queries: number | null;
-            /** Chartable */
-            chartable: boolean;
-            /** Size Bytes */
-            size_bytes: number;
-        };
-        /**
-         * EvalRunResponse
-         * @description One saved eval run in ``GET /api/evals/{run}``: its list row and its file.
-         *
-         *     The document is the run file as written, returned whole and typed no
-         *     deeper than its top level, as ``MessageSourceOut.trace`` is: the file
-         *     stays the source of truth, each eval kind has its own shape (and older
-         *     files lack fields newer ones carry), and ``web/lib/evals.ts`` reads it
-         *     the way the CLI's ``_show_*`` renderers do. A field a future eval adds
-         *     reaches the page with no API change.
-         *
-         *     Attributes:
-         *         run: The run's summary — the same row ``GET /api/evals`` lists for
-         *             it.
-         *         document: The run file's JSON object, as written.
-         */
-        EvalRunResponse: {
-            run: components["schemas"]["EvalRunOut"];
-            /** Document */
-            document: {
-                [key: string]: unknown;
-            };
-        };
-        /**
-         * GraphBuildRequest
-         * @description Body of ``POST /api/graph/build`` (spec_graphrag §5.2).
-         *
-         *     Attributes:
-         *         reingest: Wipe the engine's working directory and index from
-         *             scratch. The **only** thing that clears the graph-stale flag
-         *             (stage-2 decision #16) — and the only reason to pay a full
-         *             backfill twice.
-         *         message_limit: Index at most this many messages, newest first — the
-         *             bounded escape hatch that makes a minutes-long spot check
-         *             possible on an archive whose full build runs for days. A bounded
-         *             build never prunes: its render is partial by construction, so
-         *             documents it does not mention are kept, not deleted.
-         *         since: Ignore messages older than this date (the other half of the
-         *             bound; same no-prune rule).
-         */
-        GraphBuildRequest: {
-            /**
-             * Reingest
-             * @default false
-             */
-            reingest: boolean;
-            /** Message Limit */
-            message_limit?: number | null;
-            /** Since */
-            since?: string | null;
-        };
-        /**
-         * GraphBuildRunOut
-         * @description One graph build run's state (``POST /api/graph/build`` + its stream).
-         *
-         *     Attributes:
-         *         run_id: The run handle.
-         *         state: ``running`` | ``completed`` | ``failed``.
-         *         reingest: Whether the run wiped the working directory first.
-         *         bounded: Whether ``message_limit``/``since`` narrowed the render (a
-         *             bounded run deliberately skips the removal pass).
-         *         message_limit: The requested message cap, if any.
-         *         since: The requested date floor, if any.
-         *         started_at: When the run started.
-         *         finished_at: When it reached a terminal state (``None`` while
-         *             running).
-         *         summary: The final counters (terminal states only; a run that died
-         *             before the engine returned carries ``None``).
-         *         error: The run-level failure (``failed`` only; per-document failures
-         *             ride in ``summary.failures`` and the document statuses).
-         */
-        GraphBuildRunOut: {
-            /** Run Id */
-            run_id: string;
-            /** State */
-            state: string;
-            /** Reingest */
-            reingest: boolean;
-            /** Bounded */
-            bounded: boolean;
-            /** Message Limit */
-            message_limit?: number | null;
-            /** Since */
-            since?: string | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Finished At */
-            finished_at?: string | null;
-            summary?: components["schemas"]["GraphBuildSummaryOut"] | null;
-            /** Error */
-            error?: string | null;
-        };
-        /**
-         * GraphBuildSummaryOut
-         * @description The graph build's counters (terminal runs only).
-         *
-         *     Attributes:
-         *         files_scanned: Files found under ``GRAPH_DOCS_PATH``.
-         *         files_parsed: Of those, files a registered message source claimed.
-         *         files_failed: Files that raised while parsing (the run continued).
-         *         messages_parsed: Messages recovered from every parsed file.
-         *         messages_indexed: Messages handed to the engine after the bounds
-         *             were applied (equal to ``messages_parsed`` for an unbounded
-         *             build, before guid-merging collapses overlaps).
-         *         messages_seen: What the engine reported after guid-merging the
-         *             batches — the upsert grain.
-         *         wall_clock_s: Seconds the engine spent indexing.
-         *         resumed: Documents already in flight (or failed) when this run
-         *             started — the work a killed build left behind and this one
-         *             picked up.
-         *         documents: The engine's document counts by status when the run
-         *             finished.
-         *         failures: Per-step failures the build caught and continued past.
-         */
-        GraphBuildSummaryOut: {
-            /** Files Scanned */
-            files_scanned: number;
-            /** Files Parsed */
-            files_parsed: number;
-            /** Files Failed */
-            files_failed: number;
-            /** Messages Parsed */
-            messages_parsed: number;
-            /** Messages Indexed */
-            messages_indexed: number;
-            /** Messages Seen */
-            messages_seen: number;
-            /** Wall Clock S */
-            wall_clock_s: number;
-            /** Resumed */
-            resumed: number;
-            /**
-             * Documents
-             * @default {}
-             */
-            documents: {
-                [key: string]: number;
-            };
-            /**
-             * Failures
-             * @default []
-             */
-            failures: string[];
-        };
-        /**
-         * GraphDocumentDeleteResponse
-         * @description Response of ``DELETE /api/graph/documents/{name}``.
-         *
-         *     Attributes:
-         *         relative_path: The removed file's path under ``GRAPH_DOCS_PATH``.
-         *         graph_stale: Whether the graph is now flagged stale — it keeps the
-         *             deleted file's messages until the next rebuild, and saying so is
-         *             the honest alternative to silently diverging (stage-2 decision
-         *             #16). ``False`` only when the flag could not be persisted.
-         */
-        GraphDocumentDeleteResponse: {
-            /** Relative Path */
-            relative_path: string;
-            /** Graph Stale */
-            graph_stale: boolean;
-        };
-        /**
-         * GraphDocumentOut
-         * @description One file in the ``GET /api/graph/documents`` list (spec_graphrag §10.2).
-         *
-         *     Unlike the chunk-RAG corpus list — which reports the ``documents``
-         *     *table* — this is a directory listing: the graph's own record of what it
-         *     indexed lives in the engine's workdir, and the tab's job is to show what
-         *     has been dropped in. Non-source files (a contacts list, the ``-wal`` /
-         *     ``-shm`` sidecars a ``chat.db`` needs) are listed too, with a ``None``
-         *     ``doc_id``: they are on disk and the user put them there.
-         *
-         *     Attributes:
-         *         name: Base name of the file.
-         *         relative_path: Its POSIX path relative to ``GRAPH_DOCS_PATH`` (the
-         *             delete route's key).
-         *         size_bytes: Size on disk.
-         *         modified_at: The file's mtime.
-         *         doc_id: The stable id a build derives for it (path relative to
-         *             ``GRAPH_DOCS_PATH`` + byte hash), or ``None`` when no build has
-         *             scanned this file yet — or when no registered message source
-         *             claims it.
-         *         parse: What the last scan parsed out of it, or ``None`` when no
-         *             build has scanned it (parsing a multi-gigabyte database is a
-         *             build's job, not a list request's).
-         */
-        GraphDocumentOut: {
-            /** Name */
-            name: string;
-            /** Relative Path */
-            relative_path: string;
-            /** Size Bytes */
-            size_bytes: number;
-            /**
-             * Modified At
-             * Format: date-time
-             */
-            modified_at: string;
-            /** Doc Id */
-            doc_id?: string | null;
-            parse?: components["schemas"]["GraphParseSummary"] | null;
-        };
-        /**
-         * GraphEntityDetailOut
-         * @description Response of ``GET /api/graph/entities/{name}`` — the inspect panel.
-         *
-         *     Attributes:
-         *         entity: The entity itself, with the summary the engine merged from
-         *             every mention.
-         *         relations: Every edge touching it in a depth-1 slice, i.e. its
-         *             immediate neighbourhood.
-         *         sources: The transcript days it was extracted from — the drill-down
-         *             from a name in the graph back to the conversations behind it.
-         *             Empty when the engine recorded no document provenance.
-         */
-        GraphEntityDetailOut: {
-            entity: components["schemas"]["GraphExportNodeOut"];
-            /**
-             * Relations
-             * @default []
-             */
-            relations: components["schemas"]["GraphExportEdgeOut"][];
-            /**
-             * Sources
-             * @default []
-             */
-            sources: components["schemas"]["GraphTranscriptRefOut"][];
-        };
-        /**
-         * GraphExportEdgeOut
-         * @description One relation in the drawable graph slice (spec_graphrag §4.4).
-         *
-         *     Attributes:
-         *         id: Stable edge identity within the slice (``source-target``).
-         *         source: Name of the edge's source entity.
-         *         target: Name of the edge's target entity.
-         *         label: Short relation label/keywords (``None`` when unlabelled).
-         *         description: The engine's longer description of the relation.
-         */
-        GraphExportEdgeOut: {
-            /** Id */
-            id: string;
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-            /** Label */
-            label?: string | null;
-            /** Description */
-            description?: string | null;
-        };
-        /**
-         * GraphExportNodeOut
-         * @description One entity in the drawable graph slice (spec_graphrag §4.4).
-         *
-         *     Attributes:
-         *         id: The entity's canonical name — also the node's identity in the
-         *             view and the key the entity-detail route takes.
-         *         entity_type: The engine's type/category. **This is what the view
-         *             colors and groups by**: LightRAG builds no community tier, so
-         *             type is the honest clustering rather than a faked one (ADR-017).
-         *             ``None`` for an untyped node.
-         *         description: The engine's merged description of the entity.
-         *         degree: How many of *this slice's* edges touch the node — the size
-         *             channel in the view. A subgraph degree, not a whole-graph one:
-         *             the export is capped, so the number describes the picture drawn.
-         */
-        GraphExportNodeOut: {
-            /** Id */
-            id: string;
-            /** Entity Type */
-            entity_type?: string | null;
-            /** Description */
-            description?: string | null;
-            /**
-             * Degree
-             * @default 0
-             */
-            degree: number;
-        };
-        /**
-         * GraphExportOut
-         * @description Response of ``GET /api/graph/export`` — what the graph view draws.
-         *
-         *     Attributes:
-         *         nodes: The exported entities, engine order (degree-descending for a
-         *             whole-graph export, so the cap keeps the most connected).
-         *         edges: Every edge between exported nodes.
-         *         truncated: Whether the cap hid nodes the graph actually holds. The
-         *             view **must** surface this rather than implying it drew
-         *             everything — an honest partial picture, per §4.4's scale ceiling.
-         */
-        GraphExportOut: {
-            /**
-             * Nodes
-             * @default []
-             */
-            nodes: components["schemas"]["GraphExportNodeOut"][];
-            /**
-             * Edges
-             * @default []
-             */
-            edges: components["schemas"]["GraphExportEdgeOut"][];
-            /**
-             * Truncated
-             * @default false
-             */
-            truncated: boolean;
-        };
-        /**
-         * GraphParseSummary
-         * @description What the last build's scan found inside one graph source file.
-         *
-         *     Attributes:
-         *         messages: Recoverable messages parsed from the file.
-         *         threads: Distinct conversations they belong to.
-         *         first: Oldest message timestamp (``None`` for an empty parse).
-         *         last: Newest message timestamp (``None`` for an empty parse).
-         */
-        GraphParseSummary: {
-            /** Messages */
-            messages: number;
-            /** Threads */
-            threads: number;
-            /** First */
-            first?: string | null;
-            /** Last */
-            last?: string | null;
-        };
-        /**
-         * GraphStatusOut
-         * @description Response of ``GET /api/graph/status`` — the graph tab's poll surface.
-         *
-         *     Every size field is optional because "nothing has been built here yet"
-         *     and "the engine would not say" are both real states, and reporting them
-         *     as ``0`` would read like an empty graph (the honesty rule
-         *     :class:`~varagity.graph.records.GraphStats` sets).
-         *
-         *     Attributes:
-         *         enabled: The ``GRAPH_ENABLED`` kill switch.
-         *         stale: Whether a source file was deleted since the last rebuild.
-         *         building: Whether a build is running in this API process.
-         *         documents: The engine's document counts by status (its own
-         *             vocabulary: ``pending``, ``processing``, ``processed``,
-         *             ``failed``, …); empty when nothing has been indexed.
-         *         entities: Entity count from the workdir's summary sidecar.
-         *         relations: Relation count from the same.
-         *         message_guids: Messages the workdir's manifest accounts for.
-         *         workdir_files: Files in the engine's working directory that a
-         *             backup would copy (ADR-019) — ``0`` when nothing has been built.
-         *             The backup panel's "nothing built yet": the export route's own
-         *             ``nothing_to_export`` rule, so the two can never disagree (an
-         *             unopenable graph, or a first build killed before its summary,
-         *             still has files to back up and to replace).
-         *         last_build: The current (or last) build run in this API process.
-         */
-        GraphStatusOut: {
-            /** Enabled */
-            enabled: boolean;
-            /** Stale */
-            stale: boolean;
-            /** Building */
-            building: boolean;
-            /**
-             * Documents
-             * @default {}
-             */
-            documents: {
-                [key: string]: number;
-            };
-            /** Entities */
-            entities?: number | null;
-            /** Relations */
-            relations?: number | null;
-            /** Message Guids */
-            message_guids?: number | null;
-            /**
-             * Workdir Files
-             * @default 0
-             */
-            workdir_files: number;
-            last_build?: components["schemas"]["GraphBuildRunOut"] | null;
-        };
-        /**
-         * GraphTranscriptRefOut
-         * @description One transcript day an entity was extracted from (the drill-down).
-         *
-         *     The evidence panel's :class:`GraphTranscriptOut` without the retrieved
-         *     text: this is a *pointer* into the corpus ("Bob was talked about on
-         *     these days"), not a retrieval hit, so there is no excerpt to show.
-         *
-         *     Attributes:
-         *         doc_key: The transcript document key — the join back to the corpus.
-         *         thread_name: Human-facing thread label, resolved through the
-         *             workdir manifest (falling back to the key's own thread id).
-         *         span: The document's day span (``YYYY-MM-DD`` or ``first..last``).
-         *         message_count: Messages the manifest accounts for in that document
-         *             (``0`` when the manifest does not know the key — never a claim
-         *             that the day was empty).
-         */
-        GraphTranscriptRefOut: {
-            /** Doc Key */
-            doc_key: string;
-            /** Thread Name */
-            thread_name: string;
-            /** Span */
-            span: string;
-            /**
-             * Message Count
-             * @default 0
-             */
-            message_count: number;
-        };
-        /**
-         * GraphUploadResponse
-         * @description Response of ``POST /api/graph/documents``.
-         *
-         *     Attributes:
-         *         files: Per-file outcomes, in upload order (the corpus upload's
-         *             shape, plus its ``unsupported_graph_source`` rejection).
-         */
-        GraphUploadResponse: {
-            /** Files */
-            files: components["schemas"]["UploadedFileOut"][];
-        };
-        /**
-         * GroupCreateRequest
-         * @description Body of ``POST /api/groups``.
-         *
-         *     Attributes:
-         *         name: Display name of the new group.
-         */
-        GroupCreateRequest: {
-            /** Name */
-            name: string;
-        };
-        /**
-         * GroupOut
-         * @description One sidebar conversation group (a user-created folder).
-         *
-         *     Attributes:
-         *         group_id: The app-generated id.
-         *         name: Display name.
-         *         created_at: Creation timestamp.
-         */
-        GroupOut: {
-            /** Group Id */
-            group_id: string;
-            /** Name */
-            name: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
-        };
-        /**
-         * HealthResponse
-         * @description Response of ``GET /api/health``.
-         *
-         *     The endpoint answers ``200`` whenever the API process itself is alive —
-         *     per-dependency state lives in the body, so a flapping backing service
-         *     doesn't mark the ``api`` container unhealthy.
-         *
-         *     Attributes:
-         *         ok: ``True`` when every dependency probe succeeded.
-         *         services: Probe result per service name (``llamacpp``,
-         *             ``infinity``, ``postgres``, ``elasticsearch``, ``prefect``).
-         */
-        HealthResponse: {
-            /** Ok */
-            ok: boolean;
-            /** Services */
-            services: {
-                [key: string]: components["schemas"]["ServiceHealth"];
-            };
-        };
-        /**
-         * IngestRunOut
-         * @description One ingest run's state (``POST /api/ingest`` + the status stream).
-         *
-         *     Attributes:
-         *         run_id: The run handle.
-         *         state: ``running`` | ``completed`` | ``failed``.
-         *         reingest: Whether the run re-processes unchanged files.
-         *         started_at: When the run started.
-         *         finished_at: When it reached a terminal state (``None`` while
-         *             running).
-         *         summary: The final counters (terminal states only; ``failed`` runs
-         *             may carry ``None`` when the flow died before summarizing).
-         *         error: The flow-level failure (``failed`` only; per-file failures
-         *             ride in ``summary.failed`` and the ``log`` events instead).
-         */
-        IngestRunOut: {
-            /** Run Id */
-            run_id: string;
-            /** State */
-            state: string;
-            /** Reingest */
-            reingest: boolean;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Finished At */
-            finished_at?: string | null;
-            summary?: components["schemas"]["IngestSummaryOut"] | null;
-            /** Error */
-            error?: string | null;
-        };
-        /**
-         * IngestStartRequest
-         * @description Body of ``POST /api/ingest``.
-         *
-         *     Attributes:
-         *         reingest: Delete each discovered document's previous ingest and
-         *             re-process it (required after reingest-affecting setting
-         *             changes — content hashes don't change, so unchanged files are
-         *             otherwise skipped).
-         */
-        IngestStartRequest: {
-            /**
-             * Reingest
-             * @default false
-             */
-            reingest: boolean;
-        };
-        /**
-         * IngestSummaryOut
-         * @description The ingest run counters (mirrors the loader's ``IngestSummary``).
-         *
-         *     Attributes:
-         *         discovered: Files found in the corpus buckets.
-         *         ingested: Files parsed, chunked, embedded, and stored this run.
-         *         skipped: Unchanged files skipped via the idempotency check.
-         *         no_text: Files with no extractable text.
-         *         unsupported: Files whose bucket has no registered parser.
-         *         failed: Files that raised during ingestion (run continued).
-         *         chunks: Total chunks stored this run.
-         */
-        IngestSummaryOut: {
-            /** Discovered */
-            discovered: number;
-            /** Ingested */
-            ingested: number;
-            /** Skipped */
-            skipped: number;
-            /** No Text */
-            no_text: number;
-            /** Unsupported */
-            unsupported: number;
-            /** Failed */
-            failed: number;
-            /** Chunks */
-            chunks: number;
-        };
-        /**
-         * MessageOut
-         * @description One persisted message in a transcript.
-         *
-         *     Attributes:
-         *         message_id: The app-generated id.
-         *         role: ``"user"`` or ``"assistant"``.
-         *         content: The question or the generated answer.
-         *         created_at: Persistence timestamp.
-         *         retrieval_method: Retrieval method of an assistant turn.
-         *         latency_ms: Per-stage timings of an assistant turn.
-         *         reasoning: Captured ``<think>`` stream, if any.
-         *         condensed_query: The standalone search query that drove an
-         *             assistant turn's retrieval (spec_v3 §8 — snapshot semantics,
-         *             like the sources: it explains a historical answer). ``None``
-         *             when the search used the user's words verbatim.
-         *         chat_engine: Registry name of the chat engine that produced an
-         *             assistant turn (``None`` for user turns and pre-v3 history).
-         *         target_corpus: The corpus the turn asked for (``"rag"`` |
-         *             ``"graph"``); ``None`` for user turns and pre-stage-2 history,
-         *             which clients read as chunk RAG. Recorded even when the graph
-         *             turn degraded — the request is part of the record (ADR-017).
-         *         graph_evidence: The graph retrieval's ``mode``/``entities``/
-         *             ``relations`` snapshot; ``None`` for chunk turns and for a
-         *             degraded graph turn, whose evidence is chunk-shaped in
-         *             ``sources``.
-         *         sources: The turn's snapshotted evidence, rank order.
-         */
-        MessageOut: {
-            /** Message Id */
-            message_id: string;
-            /** Role */
-            role: string;
-            /** Content */
-            content: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Retrieval Method */
-            retrieval_method?: string | null;
-            /** Latency Ms */
-            latency_ms?: {
-                [key: string]: unknown;
-            } | null;
-            /** Reasoning */
-            reasoning?: string | null;
-            /** Condensed Query */
-            condensed_query?: string | null;
-            /** Chat Engine */
-            chat_engine?: string | null;
-            /** Target Corpus */
-            target_corpus?: string | null;
-            /** Graph Evidence */
-            graph_evidence?: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Sources
-             * @default []
-             */
-            sources: components["schemas"]["MessageSourceOut"][];
-        };
-        /**
-         * MessageSourceOut
-         * @description One snapshotted evidence row of a persisted assistant turn.
-         *
-         *     Attributes:
-         *         rank: Final rank in the answer's evidence (1-based).
-         *         chunk_id: Soft reference to the producing chunk — or, on a graph
-         *             turn, the cited transcript day's ``doc_key``.
-         *         trace: The spec_v2 §9.1 snapshot: score, content, context, source
-         *             provenance, and the serialized retrieval trace. A graph turn's
-         *             rows carry the other shape (``kind="graph_transcript"`` plus
-         *             thread/span/excerpt/guids), so clients branch on ``kind``.
-         */
-        MessageSourceOut: {
-            /** Rank */
-            rank: number;
-            /** Chunk Id */
-            chunk_id: string;
-            /** Trace */
-            trace: {
-                [key: string]: unknown;
-            };
-        };
-        /**
-         * NumericRange
-         * @description Valid range of one numeric setting, for GUI control generation.
-         *
-         *     Attributes:
-         *         min: Inclusive lower bound (``None`` = unbounded).
-         *         max: Inclusive upper bound (``None`` = unbounded).
-         */
-        NumericRange: {
-            /** Min */
-            min?: number | null;
-            /** Max */
-            max?: number | null;
-        };
-        /**
-         * PreviewLocateRequest
-         * @description Body of ``POST /api/documents/{doc_id}/preview/locate`` (ADR-010).
-         *
-         *     Attributes:
-         *         text: The chunk content to locate — both wire shapes (the live
-         *             ``retrieval`` event and persisted ``message_sources`` snapshots)
-         *             already deliver it to the client, so history previews work
-         *             without any migration.
-         */
-        PreviewLocateRequest: {
-            /** Text */
-            text: string;
-        };
-        /**
-         * PreviewLocateResponse
-         * @description Where a chunk's text lives in its source document (ADR-010).
-         *
-         *     ``available=False`` + ``reason`` covers every degradable condition
-         *     (``preview_disabled`` | ``unsupported_type`` | ``file_missing`` |
-         *     ``file_changed`` | ``conversion_unavailable`` | ``conversion_failed`` |
-         *     ``no_match``) — the GUI falls back to the full-text view on any of
-         *     them, never a dead panel.
-         *
-         *     Attributes:
-         *         available: Whether a page was located (the fields below are set).
-         *         reason: The degradable condition when ``available`` is false.
-         *         page: Best-matching page, 1-based.
-         *         page_count: Total pages in the document (also set on ``no_match``).
-         *         rects: Highlight rectangles for the chunk's text on that page.
-         *         coverage: The winning page's containment score in ``[0, 1]`` (also
-         *             set on ``no_match`` — the score that stayed below the floor).
-         */
-        PreviewLocateResponse: {
-            /** Available */
-            available: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Page */
-            page?: number | null;
-            /** Page Count */
-            page_count?: number | null;
-            /**
-             * Rects
-             * @default []
-             */
-            rects: components["schemas"]["PreviewRect"][];
-            /** Coverage */
-            coverage?: number | null;
-        };
-        /**
-         * PreviewRect
-         * @description One highlight rectangle, normalized to the page (``[0, 1]``, top-left origin).
-         *
-         *     Y-flipped from PDF coordinates server-side, so the client positions
-         *     overlay divs with bare percentages and no coordinate math.
-         *
-         *     Attributes:
-         *         x0: Left edge.
-         *         y0: Top edge.
-         *         x1: Right edge (``> x0``).
-         *         y1: Bottom edge (``> y0``).
-         */
-        PreviewRect: {
-            /** X0 */
-            x0: number;
-            /** Y0 */
-            y0: number;
-            /** X1 */
-            x1: number;
-            /** Y1 */
-            y1: number;
-        };
-        /**
-         * ServiceHealth
-         * @description Reachability of one backing service (spec_v2 §4.2).
-         *
-         *     Attributes:
-         *         ok: Whether the service answered its probe.
-         *         detail: Failure detail when it didn't (``None`` when healthy).
-         */
-        ServiceHealth: {
-            /** Ok */
-            ok: boolean;
-            /** Detail */
-            detail?: string | null;
-        };
-        /**
-         * SettingOut
-         * @description One effective setting in the ``GET /api/settings`` catalog (spec_v2 §4.7).
-         *
-         *     Attributes:
-         *         name: The ``Settings`` field name (e.g. ``"RETRIEVAL_METHOD"``).
-         *         value: The effective value (env defaults merged with any override).
-         *         group: Drawer group — ``retrieval`` | ``generation`` | ``ingestion``.
-         *         overridden: Whether a persisted runtime override is in effect (the
-         *             drawer shows a reset affordance).
-         *         reingest_affecting: Whether changing it marks the corpus stale (it
-         *             doesn't change content hashes — the surfaced v1 footgun).
-         *         choices: Valid values for enum-like settings (registry-derived, so a
-         *             new implementation appears automatically); ``None`` for numeric
-         *             and free-form settings (ranges live in ``GET /api/config``).
-         */
-        SettingOut: {
-            /** Name */
-            name: string;
-            /** Value */
-            value: boolean | number | string;
-            /** Group */
-            group: string;
-            /** Overridden */
-            overridden: boolean;
-            /** Reingest Affecting */
-            reingest_affecting: boolean;
-            /** Choices */
-            choices?: string[] | null;
-        };
-        /**
-         * SettingsPatchRequest
-         * @description Body of ``PATCH /api/settings``.
-         *
-         *     Attributes:
-         *         overrides: Setting name → new value, or ``None`` to clear that
-         *             override (reverting to the env value). Linked settings (the
-         *             fusion weight pair) must be patched together — validation runs
-         *             on the merged whole.
-         */
-        SettingsPatchRequest: {
-            /** Overrides */
-            overrides: {
-                [key: string]: boolean | number | string | null;
-            };
-        };
-        /**
-         * SettingsResponse
-         * @description Response of ``GET /api/settings`` and ``PATCH /api/settings``.
-         *
-         *     Attributes:
-         *         settings: The full overridable catalog with effective values.
-         *         corpus_stale: Whether a reingest-affecting setting changed since the
-         *             corpus was last (re)ingested — the "Re-ingest to apply" banner.
-         *         graph_stale: Whether the graph corpus changed since the graph was
-         *             last (re)built — the graph tab's "Re-build to apply" banner
-         *             (stage-2 decision #16).
-         */
-        SettingsResponse: {
-            /** Settings */
-            settings: components["schemas"]["SettingOut"][];
-            /** Corpus Stale */
-            corpus_stale: boolean;
-            /**
-             * Graph Stale
-             * @default false
-             */
-            graph_stale: boolean;
-        };
-        /**
-         * UploadResponse
-         * @description Response of ``POST /api/documents``.
-         *
-         *     Attributes:
-         *         files: Per-file outcomes, in upload order.
-         */
-        UploadResponse: {
-            /** Files */
-            files: components["schemas"]["UploadedFileOut"][];
-        };
-        /**
-         * UploadedFileOut
-         * @description Outcome for one file of a ``POST /api/documents`` upload.
-         *
-         *     Attributes:
-         *         file_name: The stored (sanitized) file name (rejections echo the
-         *             client-supplied name/path they rejected).
-         *         size_bytes: Bytes written (``0`` when rejected).
-         *         stored: Whether the file landed in ``DOCS_PATH``.
-         *         replaced: Whether an existing file at the same target was
-         *             overwritten (a re-upload; the next ingest re-processes it under
-         *             a new hash).
-         *         reason: Rejection reason when ``stored`` is false
-         *             (``extension_not_allowed`` | ``file_too_large`` |
-         *             ``invalid_filename`` | ``invalid_path`` | ``path_too_deep`` |
-         *             ``write_failed`` — the last is a server-side problem, escalated
-         *             to a structured ``500`` when no file in the batch landed).
-         *             Graph corpus uploads add ``unsupported_graph_source``: the file
-         *             landed, no registered message source claimed it, and it was
-         *             removed again (spec_graphrag §10.2). Both corpora refuse
-         *             ``reserved_path``: a path under — or a flat file named — the
-         *             reserved ``varagity-exports`` backup folder (ADR-019).
-         *         relative_path: The stored path relative to ``DOCS_PATH`` when the
-         *             upload declared one (folder uploads, spec_v3 §5.2); ``None``
-         *             for flat uploads and rejections.
-         */
-        UploadedFileOut: {
-            /** File Name */
-            file_name: string;
-            /** Size Bytes */
-            size_bytes: number;
-            /** Stored */
-            stored: boolean;
-            /**
-             * Replaced
-             * @default false
-             */
-            replaced: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Relative Path */
-            relative_path?: string | null;
-        };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
         /**
          * BackupLogEvent
          * @description Payload of the backup-status SSE ``log`` event.
@@ -2831,20 +1331,89 @@ export interface components {
          */
         BackupProgressEvent: {
             /**
-             * Stage
-             * @enum {string}
-             */
-            stage: "snapshot" | "documents" | "chunks" | "pack" | "finalize" | "validate" | "load" | "index" | "bm25" | "extract" | "swap" | "open";
-            /**
              * Current
              * @default null
              */
             current: number | null;
             /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "snapshot" | "documents" | "chunks" | "pack" | "finalize" | "validate" | "load" | "index" | "bm25" | "extract" | "swap" | "open";
+            /**
              * Total
              * @default null
              */
             total: number | null;
+        };
+        /**
+         * BackupRestoreRequest
+         * @description Body of ``POST /api/backups/{corpus}/restore`` (ADR-019).
+         *
+         *     Attributes:
+         *         name: The bundle to restore — a file name in the corpus's
+         *             ``varagity-exports/`` folder, as the backups list reports it.
+         */
+        BackupRestoreRequest: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * BackupRunOut
+         * @description One backup run's state (``POST /api/backups/{corpus}/export`` or ``/restore``).
+         *
+         *     Attributes:
+         *         run_id: The run handle.
+         *         corpus: The corpus being backed up or restored.
+         *         operation: What the run does — ``export`` writes a new bundle,
+         *             ``restore`` replaces the corpus with one.
+         *         state: ``running`` | ``completed`` | ``failed``.
+         *         bundle: An export's: the file it wrote (set once it is published —
+         *             an export names nothing until its bundle is whole). A restore's:
+         *             the bundle it restores, from the start.
+         *         saved_to: Where an export's bundle landed, relative to the checkout
+         *             (``docs/varagity-exports/<name>``, or
+         *             ``graph-docs/varagity-exports/<name>`` for the graph) — the path
+         *             "Copy path" copies, right in both host and compose mode.
+         *             ``None`` for a restore.
+         *         started_at: When the run started.
+         *         finished_at: When it reached a terminal state (``None`` while
+         *             running).
+         *         error: The run-level failure (``failed`` only).
+         *         summary: The final counters (``completed`` only).
+         */
+        BackupRunOut: {
+            /** Bundle */
+            bundle?: string | null;
+            /**
+             * Corpus
+             * @enum {string}
+             */
+            corpus: "rag" | "graph";
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "export" | "restore";
+            /** Run Id */
+            run_id: string;
+            /** Saved To */
+            saved_to?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "completed" | "failed";
+            summary?: components["schemas"]["BackupSummaryOut"] | null;
         };
         /**
          * BackupStatusEvent
@@ -2862,6 +1431,348 @@ export interface components {
             run: components["schemas"]["BackupRunOut"] | null;
         };
         /**
+         * BackupSummaryOut
+         * @description What a completed backup run did (terminal runs only).
+         *
+         *     Attributes:
+         *         counts: An export's: what the bundle holds — ``documents`` and
+         *             ``chunks`` for a RAG bundle; ``thread_days``, ``messages`` and
+         *             (when the graph reported them) ``entities`` and ``relations``
+         *             for a graph bundle. A RAG restore's: what it wrote —
+         *             ``documents``, ``chunks``, and ``bm25`` (the chunks the rebuilt
+         *             index holds). A graph restore's: what the restored graph holds,
+         *             by its bundle's counts.
+         *         size_bytes: The bundle's size on disk.
+         *         wall_clock_s: Seconds from the snapshot to the published bundle (an
+         *             export), from validation to a searchable index (a RAG restore),
+         *             or from validation to an open graph (a graph restore).
+         *         stale: A restore's: whether it left the corpus flagged stale — for
+         *             RAG, the bundle was stale at export or its rows were made under
+         *             other ingest settings; for the graph, the bundle was stale at
+         *             export. ``None`` for an export.
+         */
+        BackupSummaryOut: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Size Bytes */
+            size_bytes: number;
+            /** Stale */
+            stale?: boolean | null;
+            /** Wall Clock S */
+            wall_clock_s: number;
+        };
+        /** Body_upload_documents_api_documents_post */
+        Body_upload_documents_api_documents_post: {
+            /** Files */
+            files: string[];
+            /** Modified */
+            modified?: string[] | null;
+            /** Paths */
+            paths?: string[] | null;
+        };
+        /** Body_upload_graph_documents_api_graph_documents_post */
+        Body_upload_graph_documents_api_graph_documents_post: {
+            /** Files */
+            files: string[];
+        };
+        /**
+         * BundleManifestOut
+         * @description A backup bundle's ``bundle.json``, as the backups list reports it (ADR-019).
+         *
+         *     The file format's own model (:class:`varagity.backup.bundle.BundleManifest`)
+         *     on the wire unchanged — the panel shows what a bundle holds (``counts``)
+         *     and what it was made under (the embedding model and dimension, a RAG
+         *     bundle's ingest settings, a graph bundle's engine format, the stale
+         *     flag) straight from the manifest.
+         */
+        BundleManifestOut: {
+            /**
+             * Corpus
+             * @enum {string}
+             */
+            corpus: "rag" | "graph";
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Embedding Dim */
+            embedding_dim: number;
+            /** Embedding Model */
+            embedding_model: string;
+            engine?: components["schemas"]["EngineFormat"] | null;
+            /**
+             * Format
+             * @constant
+             */
+            format: "varagity-backup";
+            /** Ingest Settings */
+            ingest_settings?: {
+                [key: string]: string;
+            } | null;
+            /** Members */
+            members: components["schemas"]["BundleMember"][];
+            /** Stale */
+            stale: boolean;
+            /** Version */
+            version: number;
+        };
+        /**
+         * BundleMember
+         * @description One data member of a bundle, as its manifest records it.
+         *
+         *     Attributes:
+         *         name: The member's path inside the zip.
+         *         size_bytes: Its uncompressed size.
+         *         sha256: The hex sha256 of its uncompressed bytes — what a restore
+         *             verifies before it touches a store.
+         */
+        BundleMember: {
+            /** Name */
+            name: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /**
+         * BundleOut
+         * @description One bundle file in ``GET /api/backups/{corpus}`` (ADR-019).
+         *
+         *     The verdict fields are the *cheap* check — the zip's directory and its
+         *     manifest, never a hash (a restore hashes every member as it loads it,
+         *     before anything takes effect). A bundle damaged inside an intact zip
+         *     therefore lists as restorable until a restore fails on it; from then
+         *     on, until its size or mtime changes, it lists as damaged (and a
+         *     restore of it is refused up front).
+         *
+         *     Attributes:
+         *         name: The bundle's file name in the corpus's ``varagity-exports/``
+         *             folder — the key the download and restore routes take.
+         *         size_bytes: Its size on disk.
+         *         modified_at: Its mtime (UTC).
+         *         manifest: Its ``bundle.json``, or ``None`` when the file has none or
+         *             it is unreadable — a zip copied into the folder by hand is
+         *             listed, never hidden.
+         *         restorable: Whether nothing the cheap check sees refuses a restore.
+         *         reason: Why the bundle can't be restored (``None`` when it can): an
+         *             unreadable manifest, another format version or corpus, another
+         *             embedding model or dimension, a graph bundle another engine (or
+         *             another major.minor version of this one) wrote, an unsafe or
+         *             unexpected member, a member whose recorded size differs from the
+         *             zip's, or a damage a restore already found.
+         *         drift: The reingest-affecting settings the bundle's rows were made
+         *             under that differ from this stack's — restoring it flags the
+         *             corpus stale. Empty when they match (or there is no manifest).
+         */
+        BundleOut: {
+            /** Drift */
+            drift: string[];
+            manifest?: components["schemas"]["BundleManifestOut"] | null;
+            /**
+             * Modified At
+             * Format: date-time
+             */
+            modified_at: string;
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string | null;
+            /** Restorable */
+            restorable: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /**
+         * ChatOverrides
+         * @description Per-request overrides of query-time settings (spec_v2 §4.2).
+         *
+         *     Unknown fields are rejected so a typo'd override fails loudly instead
+         *     of silently running with defaults.
+         *
+         *     Attributes:
+         *         retrieval_method: Registry name of the retrieval method for this
+         *             question only (``semantic`` | ``bm25`` | ``hybrid`` |
+         *             ``reranked`` | ``hyde``).
+         *         top_k: Number of chunks retrieved for this question only.
+         *         chat_engine: Registry name of the chat engine for this question
+         *             only (``simple`` | ``condense_context`` — spec_v3 §4.2).
+         */
+        ChatOverrides: {
+            /** Chat Engine */
+            chat_engine?: string | null;
+            /** Retrieval Method */
+            retrieval_method?: string | null;
+            /** Top K */
+            top_k?: number | null;
+        };
+        /**
+         * ChatRequest
+         * @description Body of ``POST /api/chat`` (spec_v2 §4.2, spec_graphrag §4.2).
+         *
+         *     Attributes:
+         *         query: The user's question.
+         *         conversation_id: Existing conversation to append the turn to; a new
+         *             conversation is created when omitted.
+         *         overrides: Optional per-request setting overrides.
+         *         corpus: Which corpus to answer from — ``"rag"`` (the chunk corpus,
+         *             the default when omitted) or ``"graph"`` (the message archive).
+         *             The **router-fillable** field: automatic routing is out of scope
+         *             (spec_graphrag §6), so today the composer sets it and later a
+         *             router fills the same field, changing no contract.
+         */
+        ChatRequest: {
+            /** Conversation Id */
+            conversation_id?: string | null;
+            /** Corpus */
+            corpus?: ("rag" | "graph") | null;
+            overrides?: components["schemas"]["ChatOverrides"] | null;
+            /** Query */
+            query: string;
+        };
+        /**
+         * ConfigResponse
+         * @description Response of ``GET /api/config`` — static capabilities (spec_v2 §4.2).
+         *
+         *     The GUI builds its settings controls from this, so a newly registered
+         *     implementation (one file + one import) appears in the UI automatically.
+         *
+         *     Attributes:
+         *         retrievers: Registered retrieval method names.
+         *         chunkers: Registered chunking strategy names.
+         *         ocr_engines: Available OCR engine names.
+         *         model_types: Valid ``get_model`` types.
+         *         llm_model_types: The chat-capable subset of ``model_types`` — the
+         *             ``CHAT_MODEL_TYPE`` vocabulary the composer quick-toggle offers.
+         *         ranges: Valid ranges for the numeric query-time knobs, keyed by
+         *             setting name (lowercase).
+         *         upload_max_mb: Effective per-file upload cap (``UPLOAD_MAX_MB``) —
+         *             the dropzone validates against it client-side.
+         *         allowed_extensions: Effective ingestable extensions
+         *             (``ALLOWED_EXTENSIONS``, normalized with leading dots), sorted.
+         *         preview_enabled: Whether the page-preview endpoints are on
+         *             (``PREVIEW_ENABLED``, read-only here — the knob is env-only) —
+         *             off, the GUI skips preview eligibility entirely.
+         */
+        ConfigResponse: {
+            /** Allowed Extensions */
+            allowed_extensions: string[];
+            /** Chunkers */
+            chunkers: string[];
+            /** Llm Model Types */
+            llm_model_types: string[];
+            /** Model Types */
+            model_types: string[];
+            /** Ocr Engines */
+            ocr_engines: string[];
+            /** Preview Enabled */
+            preview_enabled: boolean;
+            /** Ranges */
+            ranges: {
+                [key: string]: components["schemas"]["NumericRange"];
+            };
+            /** Retrievers */
+            retrievers: string[];
+            /** Upload Max Mb */
+            upload_max_mb: number;
+        };
+        /**
+         * ConversationCreateRequest
+         * @description Body of ``POST /api/conversations``.
+         *
+         *     Attributes:
+         *         title: Optional explicit title; defaults to the placeholder the
+         *             first chat turn auto-replaces.
+         */
+        ConversationCreateRequest: {
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * ConversationDetailOut
+         * @description Response of ``GET /api/conversations/{id}`` — the full transcript.
+         *
+         *     Attributes:
+         *         conversation_id: The app-generated id.
+         *         title: Current title.
+         *         created_at: Creation timestamp.
+         *         updated_at: Last-turn timestamp.
+         *         messages: All messages, oldest first, each with its sources.
+         */
+        ConversationDetailOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Messages */
+            messages: components["schemas"]["MessageOut"][];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ConversationSummaryOut
+         * @description One conversation in the ``GET /api/conversations`` list.
+         *
+         *     Attributes:
+         *         conversation_id: The app-generated id.
+         *         title: Current title.
+         *         created_at: Creation timestamp.
+         *         updated_at: Last-turn timestamp (list ordering key).
+         *         message_count: Number of persisted messages.
+         *         group_id: Sidebar group the conversation is filed under (``None``
+         *             = ungrouped).
+         */
+        ConversationSummaryOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Group Id */
+            group_id?: string | null;
+            /** Message Count */
+            message_count: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ConversationUpdateRequest
+         * @description Body of ``PATCH /api/conversations/{conversation_id}``.
+         *
+         *     Unknown fields are rejected so a typo'd patch fails loudly instead of
+         *     silently doing nothing.
+         *
+         *     Attributes:
+         *         group_id: Sidebar group to file the conversation under, or ``None``
+         *             to ungroup it. Required — it is the route's only mutable field,
+         *             so an empty patch is a validation error, not a silent no-op.
+         */
+        ConversationUpdateRequest: {
+            /** Group Id */
+            group_id: string | null;
+        };
+        /**
          * DeltaEvent
          * @description Payload of the SSE ``reasoning`` and ``token`` events.
          *
@@ -2871,6 +1782,105 @@ export interface components {
         DeltaEvent: {
             /** Delta */
             delta: string;
+        };
+        /**
+         * DocumentBulkDeleteRequest
+         * @description Body of ``POST /api/documents/delete`` (spec_v2 §4.2).
+         *
+         *     Attributes:
+         *         doc_ids: The documents to remove, at least one. Duplicates collapse
+         *             and unknown ids are reported rather than fatal, so the corpus
+         *             table's selection can be posted as-is.
+         */
+        DocumentBulkDeleteRequest: {
+            /** Doc Ids */
+            doc_ids: string[];
+        };
+        /**
+         * DocumentBulkDeleteResponse
+         * @description Response of ``POST /api/documents/delete`` (spec_v2 §4.2).
+         *
+         *     Attributes:
+         *         deleted: Per-document outcomes, in requested order (duplicates
+         *             collapsed) — the same shape a single delete returns.
+         *         not_found: Requested ids that no longer had a ``documents`` row.
+         *             Reported, never fatal: a concurrent delete (another tab, a
+         *             reingest) must not fail the rest of the batch.
+         */
+        DocumentBulkDeleteResponse: {
+            /** Deleted */
+            deleted: components["schemas"]["DocumentDeleteResponse"][];
+            /** Not Found */
+            not_found: string[];
+        };
+        /**
+         * DocumentDeleteResponse
+         * @description Response of ``DELETE /api/documents/{doc_id}`` (spec_v2 §4.2).
+         *
+         *     Also one entry of a bulk delete's ``deleted`` list.
+         *
+         *     Attributes:
+         *         doc_id: The deleted document.
+         *         chunks_deleted: Chunks removed (the pgvector count; the
+         *             Elasticsearch ``delete_by_query`` removes the same identity-
+         *             addressed set).
+         *         file_removed: Whether the source file was also deleted from
+         *             ``DOCS_PATH`` (requested via ``?remove_file=true`` and only
+         *             honored inside the corpus directory).
+         */
+        DocumentDeleteResponse: {
+            /** Chunks Deleted */
+            chunks_deleted: number;
+            /** Doc Id */
+            doc_id: string;
+            /** File Removed */
+            file_removed: boolean;
+        };
+        /**
+         * DocumentOut
+         * @description One corpus document in the ``GET /api/documents`` list (spec_v2 §4.2).
+         *
+         *     Attributes:
+         *         doc_id: The document's stable id.
+         *         file_name: Base name of the source file.
+         *         source: Absolute file path recorded at ingest time.
+         *         relative_path: The source's path relative to the corpus directory
+         *             (``DOCS_PATH``), POSIX-separated — folder uploads (spec_v3
+         *             §5.2) keep their structure, and this is the GUI's grouping key
+         *             for folding the corpus table back into those folders. ``None``
+         *             when the source doesn't resolve inside ``DOCS_PATH`` (a
+         *             document ingested from elsewhere lists flat).
+         *         file_type: File extension without the dot (``pdf``, ``docx``, …).
+         *         content_hash: sha256 of the source file's bytes at ingest time.
+         *         n_chunks: Chunks ingested (``0`` = no extractable text).
+         *         ingested_at: When the document (last) landed in the stores.
+         *         extraction_mix: Chunk count per extraction method (``text`` /
+         *             ``ocr`` / ``ocr_fallback``).
+         */
+        DocumentOut: {
+            /** Content Hash */
+            content_hash: string;
+            /** Doc Id */
+            doc_id: string;
+            /** Extraction Mix */
+            extraction_mix: {
+                [key: string]: number;
+            };
+            /** File Name */
+            file_name: string;
+            /** File Type */
+            file_type: string;
+            /**
+             * Ingested At
+             * Format: date-time
+             */
+            ingested_at: string;
+            /** N Chunks */
+            n_chunks: number;
+            /** Relative Path */
+            relative_path?: string | null;
+            /** Source */
+            source: string;
         };
         /**
          * DoneEvent
@@ -2885,13 +1895,54 @@ export interface components {
          *         usage: Token usage and per-stage latency.
          */
         DoneEvent: {
-            /** Message Id */
-            message_id: string;
-            /** Conversation Id */
-            conversation_id: string;
             /** Answer */
             answer: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Message Id */
+            message_id: string;
             usage: components["schemas"]["UsageInfo"];
+        };
+        /**
+         * EngineFormat
+         * @description Which engine wrote a graph's working directory, in which version of its files.
+         *
+         *     A graph backup is the workdir verbatim (ADR-019), so it is only as
+         *     portable as the engine's on-disk format: a bundle records this beside
+         *     its files, and a restore holds it to the running engine's. The engine
+         *     reports its own format (:meth:`~varagity.graph.base.GraphEngine.storage_format`)
+         *     — the registry is pluggable, so nothing outside an adapter names a
+         *     library.
+         *
+         *     Attributes:
+         *         name: The engine's registry name — what ``GRAPH_ENGINE`` selects, and
+         *             the name of its working directory (``lightrag``).
+         *         package: The distribution whose code reads and writes the files
+         *             (``lightrag-hku``).
+         *         version: That distribution's installed version (``1.5.4``).
+         */
+        EngineFormat: {
+            /** Name */
+            name: string;
+            /** Package */
+            package: string;
+            /** Version */
+            version: string;
+        };
+        /**
+         * ErrorBody
+         * @description The machine-readable error inside the envelope (spec_v2 §4.1).
+         *
+         *     Attributes:
+         *         code: Stable, machine-readable code (e.g. ``"es_unreachable"``) the
+         *             GUI maps to an actionable banner.
+         *         message: Human-readable detail.
+         */
+        ErrorBody: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
         };
         /**
          * ErrorEvent
@@ -2909,6 +1960,89 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /**
+         * ErrorResponse
+         * @description The structured error envelope every non-2xx response carries.
+         *
+         *     Attributes:
+         *         error: The error body.
+         */
+        ErrorResponse: {
+            error: components["schemas"]["ErrorBody"];
+        };
+        /**
+         * EvalRunOut
+         * @description One saved eval run in ``GET /api/evals`` — a row of the ``/evals`` picker.
+         *
+         *     Mirrors :class:`varagity.eval.runs.RunSummary` field for field: the
+         *     route reads each file in ``data/eval/results/`` through
+         *     :func:`varagity.eval.runs.list_runs` and returns what it found, so a run
+         *     the evals saved a moment ago lists at once, and one caught half-written
+         *     lists too (as ``unreadable``) instead of going missing.
+         *
+         *     Attributes:
+         *         name: The file's stem (``20261203T224004Z-cookbook``) — the run's id
+         *             in the page's URL.
+         *         kind: The document's own ``kind`` (``retrieval_matrix``,
+         *             ``cookbook_retrieval``, ``chat_eval``, ``ocr_benchmark``,
+         *             ``graph_eval``); ``unreadable`` when the file is not a JSON
+         *             object the API can send (opening it answers
+         *             ``422 eval_run_unreadable``), ``unknown`` when it is one that
+         *             names no kind.
+         *         timestamp: When the run was saved (UTC): the document's
+         *             ``timestamp``, else the stamp in its name.
+         *         corpus: What the run measured, when the file says: a cookbook run's
+         *             dataset as ``repo@commit``, else the corpus path, else the
+         *             conversation fixtures folder, else a graph run's corpus stem.
+         *         n_queries: How many questions it asked: ``n_queries``, else a chat
+         *             run's ``n_turns``, else an OCR run's ``n_scanned_queries``.
+         *         chartable: Whether the page can chart it — a matrix or cookbook run
+         *             whose every config carries its label and index group, and whose
+         *             ``k_values`` hold a k the page reads: a finite number.
+         *         size_bytes: The file's size.
+         */
+        EvalRunOut: {
+            /** Chartable */
+            chartable: boolean;
+            /** Corpus */
+            corpus: string | null;
+            /** Kind */
+            kind: string;
+            /** N Queries */
+            n_queries: number | null;
+            /** Name */
+            name: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+        };
+        /**
+         * EvalRunResponse
+         * @description One saved eval run in ``GET /api/evals/{run}``: its list row and its file.
+         *
+         *     The document is the run file as written, returned whole and typed no
+         *     deeper than its top level, as ``MessageSourceOut.trace`` is: the file
+         *     stays the source of truth, each eval kind has its own shape (and older
+         *     files lack fields newer ones carry), and ``web/lib/evals.ts`` reads it
+         *     the way the CLI's ``_show_*`` renderers do. A field a future eval adds
+         *     reaches the page with no API change.
+         *
+         *     Attributes:
+         *         run: The run's summary — the same row ``GET /api/evals`` lists for
+         *             it.
+         *         document: The run file's JSON object, as written.
+         */
+        EvalRunResponse: {
+            /** Document */
+            document: {
+                [key: string]: unknown;
+            };
+            run: components["schemas"]["EvalRunOut"];
         };
         /**
          * GraphBuildLogEvent
@@ -2949,23 +2083,11 @@ export interface components {
          *         docs_total: Documents the engine holds in any status (``process``).
          */
         GraphBuildProgressEvent: {
-            /** Stage */
-            stage: string;
-            /**
-             * File
-             * @default null
-             */
-            file: string | null;
             /**
              * Current
              * @default null
              */
             current: number | null;
-            /**
-             * Total
-             * @default null
-             */
-            total: number | null;
             /**
              * Docs Done
              * @default null
@@ -2976,6 +2098,90 @@ export interface components {
              * @default null
              */
             docs_total: number | null;
+            /**
+             * File
+             * @default null
+             */
+            file: string | null;
+            /** Stage */
+            stage: string;
+            /**
+             * Total
+             * @default null
+             */
+            total: number | null;
+        };
+        /**
+         * GraphBuildRequest
+         * @description Body of ``POST /api/graph/build`` (spec_graphrag §5.2).
+         *
+         *     Attributes:
+         *         reingest: Wipe the engine's working directory and index from
+         *             scratch. The **only** thing that clears the graph-stale flag
+         *             (stage-2 decision #16) — and the only reason to pay a full
+         *             backfill twice.
+         *         message_limit: Index at most this many messages, newest first — the
+         *             bounded escape hatch that makes a minutes-long spot check
+         *             possible on an archive whose full build runs for days. A bounded
+         *             build never prunes: its render is partial by construction, so
+         *             documents it does not mention are kept, not deleted.
+         *         since: Ignore messages older than this date (the other half of the
+         *             bound; same no-prune rule).
+         */
+        GraphBuildRequest: {
+            /** Message Limit */
+            message_limit?: number | null;
+            /**
+             * Reingest
+             * @default false
+             */
+            reingest: boolean;
+            /** Since */
+            since?: string | null;
+        };
+        /**
+         * GraphBuildRunOut
+         * @description One graph build run's state (``POST /api/graph/build`` + its stream).
+         *
+         *     Attributes:
+         *         run_id: The run handle.
+         *         state: ``running`` | ``completed`` | ``failed``.
+         *         reingest: Whether the run wiped the working directory first.
+         *         bounded: Whether ``message_limit``/``since`` narrowed the render (a
+         *             bounded run deliberately skips the removal pass).
+         *         message_limit: The requested message cap, if any.
+         *         since: The requested date floor, if any.
+         *         started_at: When the run started.
+         *         finished_at: When it reached a terminal state (``None`` while
+         *             running).
+         *         summary: The final counters (terminal states only; a run that died
+         *             before the engine returned carries ``None``).
+         *         error: The run-level failure (``failed`` only; per-document failures
+         *             ride in ``summary.failures`` and the document statuses).
+         */
+        GraphBuildRunOut: {
+            /** Bounded */
+            bounded: boolean;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Message Limit */
+            message_limit?: number | null;
+            /** Reingest */
+            reingest: boolean;
+            /** Run Id */
+            run_id: string;
+            /** Since */
+            since?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** State */
+            state: string;
+            summary?: components["schemas"]["GraphBuildSummaryOut"] | null;
         };
         /**
          * GraphBuildStatusEvent
@@ -2993,6 +2199,142 @@ export interface components {
             run: components["schemas"]["GraphBuildRunOut"] | null;
         };
         /**
+         * GraphBuildSummaryOut
+         * @description The graph build's counters (terminal runs only).
+         *
+         *     Attributes:
+         *         files_scanned: Files found under ``GRAPH_DOCS_PATH``.
+         *         files_parsed: Of those, files a registered message source claimed.
+         *         files_failed: Files that raised while parsing (the run continued).
+         *         messages_parsed: Messages recovered from every parsed file.
+         *         messages_indexed: Messages handed to the engine after the bounds
+         *             were applied (equal to ``messages_parsed`` for an unbounded
+         *             build, before guid-merging collapses overlaps).
+         *         messages_seen: What the engine reported after guid-merging the
+         *             batches — the upsert grain.
+         *         wall_clock_s: Seconds the engine spent indexing.
+         *         resumed: Documents already in flight (or failed) when this run
+         *             started — the work a killed build left behind and this one
+         *             picked up.
+         *         documents: The engine's document counts by status when the run
+         *             finished.
+         *         failures: Per-step failures the build caught and continued past.
+         */
+        GraphBuildSummaryOut: {
+            /**
+             * Documents
+             * @default {}
+             */
+            documents: {
+                [key: string]: number;
+            };
+            /**
+             * Failures
+             * @default []
+             */
+            failures: string[];
+            /** Files Failed */
+            files_failed: number;
+            /** Files Parsed */
+            files_parsed: number;
+            /** Files Scanned */
+            files_scanned: number;
+            /** Messages Indexed */
+            messages_indexed: number;
+            /** Messages Parsed */
+            messages_parsed: number;
+            /** Messages Seen */
+            messages_seen: number;
+            /** Resumed */
+            resumed: number;
+            /** Wall Clock S */
+            wall_clock_s: number;
+        };
+        /**
+         * GraphDocumentDeleteResponse
+         * @description Response of ``DELETE /api/graph/documents/{name}``.
+         *
+         *     Attributes:
+         *         relative_path: The removed file's path under ``GRAPH_DOCS_PATH``.
+         *         graph_stale: Whether the graph is now flagged stale — it keeps the
+         *             deleted file's messages until the next rebuild, and saying so is
+         *             the honest alternative to silently diverging (stage-2 decision
+         *             #16). ``False`` only when the flag could not be persisted.
+         */
+        GraphDocumentDeleteResponse: {
+            /** Graph Stale */
+            graph_stale: boolean;
+            /** Relative Path */
+            relative_path: string;
+        };
+        /**
+         * GraphDocumentOut
+         * @description One file in the ``GET /api/graph/documents`` list (spec_graphrag §10.2).
+         *
+         *     Unlike the chunk-RAG corpus list — which reports the ``documents``
+         *     *table* — this is a directory listing: the graph's own record of what it
+         *     indexed lives in the engine's workdir, and the tab's job is to show what
+         *     has been dropped in. Non-source files (a contacts list, the ``-wal`` /
+         *     ``-shm`` sidecars a ``chat.db`` needs) are listed too, with a ``None``
+         *     ``doc_id``: they are on disk and the user put them there.
+         *
+         *     Attributes:
+         *         name: Base name of the file.
+         *         relative_path: Its POSIX path relative to ``GRAPH_DOCS_PATH`` (the
+         *             delete route's key).
+         *         size_bytes: Size on disk.
+         *         modified_at: The file's mtime.
+         *         doc_id: The stable id a build derives for it (path relative to
+         *             ``GRAPH_DOCS_PATH`` + byte hash), or ``None`` when no build has
+         *             scanned this file yet — or when no registered message source
+         *             claims it.
+         *         parse: What the last scan parsed out of it, or ``None`` when no
+         *             build has scanned it (parsing a multi-gigabyte database is a
+         *             build's job, not a list request's).
+         */
+        GraphDocumentOut: {
+            /** Doc Id */
+            doc_id?: string | null;
+            /**
+             * Modified At
+             * Format: date-time
+             */
+            modified_at: string;
+            /** Name */
+            name: string;
+            parse?: components["schemas"]["GraphParseSummary"] | null;
+            /** Relative Path */
+            relative_path: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /**
+         * GraphEntityDetailOut
+         * @description Response of ``GET /api/graph/entities/{name}`` — the inspect panel.
+         *
+         *     Attributes:
+         *         entity: The entity itself, with the summary the engine merged from
+         *             every mention.
+         *         relations: Every edge touching it in a depth-1 slice, i.e. its
+         *             immediate neighbourhood.
+         *         sources: The transcript days it was extracted from — the drill-down
+         *             from a name in the graph back to the conversations behind it.
+         *             Empty when the engine recorded no document provenance.
+         */
+        GraphEntityDetailOut: {
+            entity: components["schemas"]["GraphExportNodeOut"];
+            /**
+             * Relations
+             * @default []
+             */
+            relations: components["schemas"]["GraphExportEdgeOut"][];
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["GraphTranscriptRefOut"][];
+        };
+        /**
          * GraphEntityOut
          * @description One entity the graph retrieval surfaced (spec_graphrag §10.2).
          *
@@ -3007,15 +2349,116 @@ export interface components {
             /** Name */
             name: string;
             /**
-             * Type
-             * @default null
-             */
-            type: string | null;
-            /**
              * Summary
              * @default null
              */
             summary: string | null;
+            /**
+             * Type
+             * @default null
+             */
+            type: string | null;
+        };
+        /**
+         * GraphExportEdgeOut
+         * @description One relation in the drawable graph slice (spec_graphrag §4.4).
+         *
+         *     Attributes:
+         *         id: Stable edge identity within the slice (``source-target``).
+         *         source: Name of the edge's source entity.
+         *         target: Name of the edge's target entity.
+         *         label: Short relation label/keywords (``None`` when unlabelled).
+         *         description: The engine's longer description of the relation.
+         */
+        GraphExportEdgeOut: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label?: string | null;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /**
+         * GraphExportNodeOut
+         * @description One entity in the drawable graph slice (spec_graphrag §4.4).
+         *
+         *     Attributes:
+         *         id: The entity's canonical name — also the node's identity in the
+         *             view and the key the entity-detail route takes.
+         *         entity_type: The engine's type/category. **This is what the view
+         *             colors and groups by**: LightRAG builds no community tier, so
+         *             type is the honest clustering rather than a faked one (ADR-017).
+         *             ``None`` for an untyped node.
+         *         description: The engine's merged description of the entity.
+         *         degree: How many of *this slice's* edges touch the node — the size
+         *             channel in the view. A subgraph degree, not a whole-graph one:
+         *             the export is capped, so the number describes the picture drawn.
+         */
+        GraphExportNodeOut: {
+            /**
+             * Degree
+             * @default 0
+             */
+            degree: number;
+            /** Description */
+            description?: string | null;
+            /** Entity Type */
+            entity_type?: string | null;
+            /** Id */
+            id: string;
+        };
+        /**
+         * GraphExportOut
+         * @description Response of ``GET /api/graph/export`` — what the graph view draws.
+         *
+         *     Attributes:
+         *         nodes: The exported entities, engine order (degree-descending for a
+         *             whole-graph export, so the cap keeps the most connected).
+         *         edges: Every edge between exported nodes.
+         *         truncated: Whether the cap hid nodes the graph actually holds. The
+         *             view **must** surface this rather than implying it drew
+         *             everything — an honest partial picture, per §4.4's scale ceiling.
+         */
+        GraphExportOut: {
+            /**
+             * Edges
+             * @default []
+             */
+            edges: components["schemas"]["GraphExportEdgeOut"][];
+            /**
+             * Nodes
+             * @default []
+             */
+            nodes: components["schemas"]["GraphExportNodeOut"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /**
+         * GraphParseSummary
+         * @description What the last build's scan found inside one graph source file.
+         *
+         *     Attributes:
+         *         messages: Recoverable messages parsed from the file.
+         *         threads: Distinct conversations they belong to.
+         *         first: Oldest message timestamp (``None`` for an empty parse).
+         *         last: Newest message timestamp (``None`` for an empty parse).
+         */
+        GraphParseSummary: {
+            /** First */
+            first?: string | null;
+            /** Last */
+            last?: string | null;
+            /** Messages */
+            messages: number;
+            /** Threads */
+            threads: number;
         };
         /**
          * GraphRelationOut
@@ -3029,20 +2472,20 @@ export interface components {
          *             grounds on.
          */
         GraphRelationOut: {
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-            /**
-             * Label
-             * @default null
-             */
-            label: string | null;
             /**
              * Description
              * @default null
              */
             description: string | null;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
         };
         /**
          * GraphRetrievalPayload
@@ -3057,13 +2500,13 @@ export interface components {
          *             citation chip resolves to, labelled ``"{thread} ({span})"``.
          */
         GraphRetrievalPayload: {
-            /** Mode */
-            mode: string;
             /**
              * Entities
              * @default []
              */
             entities: components["schemas"]["GraphEntityOut"][];
+            /** Mode */
+            mode: string;
             /**
              * Relations
              * @default []
@@ -3074,6 +2517,60 @@ export interface components {
              * @default []
              */
             transcripts: components["schemas"]["GraphTranscriptOut"][];
+        };
+        /**
+         * GraphStatusOut
+         * @description Response of ``GET /api/graph/status`` — the graph tab's poll surface.
+         *
+         *     Every size field is optional because "nothing has been built here yet"
+         *     and "the engine would not say" are both real states, and reporting them
+         *     as ``0`` would read like an empty graph (the honesty rule
+         *     :class:`~varagity.graph.records.GraphStats` sets).
+         *
+         *     Attributes:
+         *         enabled: The ``GRAPH_ENABLED`` kill switch.
+         *         stale: Whether a source file was deleted since the last rebuild.
+         *         building: Whether a build is running in this API process.
+         *         documents: The engine's document counts by status (its own
+         *             vocabulary: ``pending``, ``processing``, ``processed``,
+         *             ``failed``, …); empty when nothing has been indexed.
+         *         entities: Entity count from the workdir's summary sidecar.
+         *         relations: Relation count from the same.
+         *         message_guids: Messages the workdir's manifest accounts for.
+         *         workdir_files: Files in the engine's working directory that a
+         *             backup would copy (ADR-019) — ``0`` when nothing has been built.
+         *             The backup panel's "nothing built yet": the export route's own
+         *             ``nothing_to_export`` rule, so the two can never disagree (an
+         *             unopenable graph, or a first build killed before its summary,
+         *             still has files to back up and to replace).
+         *         last_build: The current (or last) build run in this API process.
+         */
+        GraphStatusOut: {
+            /** Building */
+            building: boolean;
+            /**
+             * Documents
+             * @default {}
+             */
+            documents: {
+                [key: string]: number;
+            };
+            /** Enabled */
+            enabled: boolean;
+            /** Entities */
+            entities?: number | null;
+            last_build?: components["schemas"]["GraphBuildRunOut"] | null;
+            /** Message Guids */
+            message_guids?: number | null;
+            /** Relations */
+            relations?: number | null;
+            /** Stale */
+            stale: boolean;
+            /**
+             * Workdir Files
+             * @default 0
+             */
+            workdir_files: number;
         };
         /**
          * GraphTranscriptOut
@@ -3094,10 +2591,6 @@ export interface components {
         GraphTranscriptOut: {
             /** Doc Key */
             doc_key: string;
-            /** Thread Name */
-            thread_name: string;
-            /** Span */
-            span: string;
             /** Excerpt */
             excerpt: string;
             /**
@@ -3105,6 +2598,109 @@ export interface components {
              * @default 0
              */
             message_count: number;
+            /** Span */
+            span: string;
+            /** Thread Name */
+            thread_name: string;
+        };
+        /**
+         * GraphTranscriptRefOut
+         * @description One transcript day an entity was extracted from (the drill-down).
+         *
+         *     The evidence panel's :class:`GraphTranscriptOut` without the retrieved
+         *     text: this is a *pointer* into the corpus ("Bob was talked about on
+         *     these days"), not a retrieval hit, so there is no excerpt to show.
+         *
+         *     Attributes:
+         *         doc_key: The transcript document key — the join back to the corpus.
+         *         thread_name: Human-facing thread label, resolved through the
+         *             workdir manifest (falling back to the key's own thread id).
+         *         span: The document's day span (``YYYY-MM-DD`` or ``first..last``).
+         *         message_count: Messages the manifest accounts for in that document
+         *             (``0`` when the manifest does not know the key — never a claim
+         *             that the day was empty).
+         */
+        GraphTranscriptRefOut: {
+            /** Doc Key */
+            doc_key: string;
+            /**
+             * Message Count
+             * @default 0
+             */
+            message_count: number;
+            /** Span */
+            span: string;
+            /** Thread Name */
+            thread_name: string;
+        };
+        /**
+         * GraphUploadResponse
+         * @description Response of ``POST /api/graph/documents``.
+         *
+         *     Attributes:
+         *         files: Per-file outcomes, in upload order (the corpus upload's
+         *             shape, plus its ``unsupported_graph_source`` rejection).
+         */
+        GraphUploadResponse: {
+            /** Files */
+            files: components["schemas"]["UploadedFileOut"][];
+        };
+        /**
+         * GroupCreateRequest
+         * @description Body of ``POST /api/groups``.
+         *
+         *     Attributes:
+         *         name: Display name of the new group.
+         */
+        GroupCreateRequest: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * GroupOut
+         * @description One sidebar conversation group (a user-created folder).
+         *
+         *     Attributes:
+         *         group_id: The app-generated id.
+         *         name: Display name.
+         *         created_at: Creation timestamp.
+         */
+        GroupOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Group Id */
+            group_id: string;
+            /** Name */
+            name: string;
+        };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HealthResponse
+         * @description Response of ``GET /api/health``.
+         *
+         *     The endpoint answers ``200`` whenever the API process itself is alive —
+         *     per-dependency state lives in the body, so a flapping backing service
+         *     doesn't mark the ``api`` container unhealthy.
+         *
+         *     Attributes:
+         *         ok: ``True`` when every dependency probe succeeded.
+         *         services: Probe result per service name (``llamacpp``,
+         *             ``infinity``, ``postgres``, ``elasticsearch``, ``prefect``).
+         */
+        HealthResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Services */
+            services: {
+                [key: string]: components["schemas"]["ServiceHealth"];
+            };
         };
         /**
          * IngestLogEvent
@@ -3147,28 +2743,16 @@ export interface components {
          *         files_total: Files discovered (``file_done`` only).
          */
         IngestProgressEvent: {
-            /** Stage */
-            stage: string;
-            /**
-             * File
-             * @default null
-             */
-            file: string | null;
-            /**
-             * Outcome
-             * @default null
-             */
-            outcome: string | null;
             /**
              * Current
              * @default null
              */
             current: number | null;
             /**
-             * Total
+             * File
              * @default null
              */
-            total: number | null;
+            file: string | null;
             /**
              * Files Done
              * @default null
@@ -3179,6 +2763,69 @@ export interface components {
              * @default null
              */
             files_total: number | null;
+            /**
+             * Outcome
+             * @default null
+             */
+            outcome: string | null;
+            /** Stage */
+            stage: string;
+            /**
+             * Total
+             * @default null
+             */
+            total: number | null;
+        };
+        /**
+         * IngestRunOut
+         * @description One ingest run's state (``POST /api/ingest`` + the status stream).
+         *
+         *     Attributes:
+         *         run_id: The run handle.
+         *         state: ``running`` | ``completed`` | ``failed``.
+         *         reingest: Whether the run re-processes unchanged files.
+         *         started_at: When the run started.
+         *         finished_at: When it reached a terminal state (``None`` while
+         *             running).
+         *         summary: The final counters (terminal states only; ``failed`` runs
+         *             may carry ``None`` when the flow died before summarizing).
+         *         error: The flow-level failure (``failed`` only; per-file failures
+         *             ride in ``summary.failed`` and the ``log`` events instead).
+         */
+        IngestRunOut: {
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Reingest */
+            reingest: boolean;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** State */
+            state: string;
+            summary?: components["schemas"]["IngestSummaryOut"] | null;
+        };
+        /**
+         * IngestStartRequest
+         * @description Body of ``POST /api/ingest``.
+         *
+         *     Attributes:
+         *         reingest: Delete each discovered document's previous ingest and
+         *             re-process it (required after reingest-affecting setting
+         *             changes — content hashes don't change, so unchanged files are
+         *             otherwise skipped).
+         */
+        IngestStartRequest: {
+            /**
+             * Reingest
+             * @default false
+             */
+            reingest: boolean;
         };
         /**
          * IngestStatusEvent
@@ -3194,6 +2841,209 @@ export interface components {
         IngestStatusEvent: {
             /** @default null */
             run: components["schemas"]["IngestRunOut"] | null;
+        };
+        /**
+         * IngestSummaryOut
+         * @description The ingest run counters (mirrors the loader's ``IngestSummary``).
+         *
+         *     Attributes:
+         *         discovered: Files found in the corpus buckets.
+         *         ingested: Files parsed, chunked, embedded, and stored this run.
+         *         skipped: Unchanged files skipped via the idempotency check.
+         *         no_text: Files with no extractable text.
+         *         unsupported: Files whose bucket has no registered parser.
+         *         failed: Files that raised during ingestion (run continued).
+         *         chunks: Total chunks stored this run.
+         */
+        IngestSummaryOut: {
+            /** Chunks */
+            chunks: number;
+            /** Discovered */
+            discovered: number;
+            /** Failed */
+            failed: number;
+            /** Ingested */
+            ingested: number;
+            /** No Text */
+            no_text: number;
+            /** Skipped */
+            skipped: number;
+            /** Unsupported */
+            unsupported: number;
+        };
+        /**
+         * MessageOut
+         * @description One persisted message in a transcript.
+         *
+         *     Attributes:
+         *         message_id: The app-generated id.
+         *         role: ``"user"`` or ``"assistant"``.
+         *         content: The question or the generated answer.
+         *         created_at: Persistence timestamp.
+         *         retrieval_method: Retrieval method of an assistant turn.
+         *         latency_ms: Per-stage timings of an assistant turn.
+         *         reasoning: Captured ``<think>`` stream, if any.
+         *         condensed_query: The standalone search query that drove an
+         *             assistant turn's retrieval (spec_v3 §8 — snapshot semantics,
+         *             like the sources: it explains a historical answer). ``None``
+         *             when the search used the user's words verbatim.
+         *         chat_engine: Registry name of the chat engine that produced an
+         *             assistant turn (``None`` for user turns and pre-v3 history).
+         *         target_corpus: The corpus the turn asked for (``"rag"`` |
+         *             ``"graph"``); ``None`` for user turns and pre-stage-2 history,
+         *             which clients read as chunk RAG. Recorded even when the graph
+         *             turn degraded — the request is part of the record (ADR-017).
+         *         graph_evidence: The graph retrieval's ``mode``/``entities``/
+         *             ``relations`` snapshot; ``None`` for chunk turns and for a
+         *             degraded graph turn, whose evidence is chunk-shaped in
+         *             ``sources``.
+         *         sources: The turn's snapshotted evidence, rank order.
+         */
+        MessageOut: {
+            /** Chat Engine */
+            chat_engine?: string | null;
+            /** Condensed Query */
+            condensed_query?: string | null;
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Graph Evidence */
+            graph_evidence?: {
+                [key: string]: unknown;
+            } | null;
+            /** Latency Ms */
+            latency_ms?: {
+                [key: string]: unknown;
+            } | null;
+            /** Message Id */
+            message_id: string;
+            /** Reasoning */
+            reasoning?: string | null;
+            /** Retrieval Method */
+            retrieval_method?: string | null;
+            /** Role */
+            role: string;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["MessageSourceOut"][];
+            /** Target Corpus */
+            target_corpus?: string | null;
+        };
+        /**
+         * MessageSourceOut
+         * @description One snapshotted evidence row of a persisted assistant turn.
+         *
+         *     Attributes:
+         *         rank: Final rank in the answer's evidence (1-based).
+         *         chunk_id: Soft reference to the producing chunk — or, on a graph
+         *             turn, the cited transcript day's ``doc_key``.
+         *         trace: The spec_v2 §9.1 snapshot: score, content, context, source
+         *             provenance, and the serialized retrieval trace. A graph turn's
+         *             rows carry the other shape (``kind="graph_transcript"`` plus
+         *             thread/span/excerpt/guids), so clients branch on ``kind``.
+         */
+        MessageSourceOut: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Rank */
+            rank: number;
+            /** Trace */
+            trace: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * NumericRange
+         * @description Valid range of one numeric setting, for GUI control generation.
+         *
+         *     Attributes:
+         *         min: Inclusive lower bound (``None`` = unbounded).
+         *         max: Inclusive upper bound (``None`` = unbounded).
+         */
+        NumericRange: {
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+        };
+        /**
+         * PreviewLocateRequest
+         * @description Body of ``POST /api/documents/{doc_id}/preview/locate`` (ADR-010).
+         *
+         *     Attributes:
+         *         text: The chunk content to locate — both wire shapes (the live
+         *             ``retrieval`` event and persisted ``message_sources`` snapshots)
+         *             already deliver it to the client, so history previews work
+         *             without any migration.
+         */
+        PreviewLocateRequest: {
+            /** Text */
+            text: string;
+        };
+        /**
+         * PreviewLocateResponse
+         * @description Where a chunk's text lives in its source document (ADR-010).
+         *
+         *     ``available=False`` + ``reason`` covers every degradable condition
+         *     (``preview_disabled`` | ``unsupported_type`` | ``file_missing`` |
+         *     ``file_changed`` | ``conversion_unavailable`` | ``conversion_failed`` |
+         *     ``no_match``) — the GUI falls back to the full-text view on any of
+         *     them, never a dead panel.
+         *
+         *     Attributes:
+         *         available: Whether a page was located (the fields below are set).
+         *         reason: The degradable condition when ``available`` is false.
+         *         page: Best-matching page, 1-based.
+         *         page_count: Total pages in the document (also set on ``no_match``).
+         *         rects: Highlight rectangles for the chunk's text on that page.
+         *         coverage: The winning page's containment score in ``[0, 1]`` (also
+         *             set on ``no_match`` — the score that stayed below the floor).
+         */
+        PreviewLocateResponse: {
+            /** Available */
+            available: boolean;
+            /** Coverage */
+            coverage?: number | null;
+            /** Page */
+            page?: number | null;
+            /** Page Count */
+            page_count?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Rects
+             * @default []
+             */
+            rects: components["schemas"]["PreviewRect"][];
+        };
+        /**
+         * PreviewRect
+         * @description One highlight rectangle, normalized to the page (``[0, 1]``, top-left origin).
+         *
+         *     Y-flipped from PDF coordinates server-side, so the client positions
+         *     overlay divs with bare percentages and no coordinate math.
+         *
+         *     Attributes:
+         *         x0: Left edge.
+         *         y0: Top edge.
+         *         x1: Right edge (``> x0``).
+         *         y1: Bottom edge (``> y0``).
+         */
+        PreviewRect: {
+            /** X0 */
+            x0: number;
+            /** X1 */
+            x1: number;
+            /** Y0 */
+            y0: number;
+            /** Y1 */
+            y1: number;
         };
         /**
          * RetrievalEvent
@@ -3233,15 +3083,6 @@ export interface components {
         RetrievalEvent: {
             /** Chunks */
             chunks: components["schemas"]["RetrievedChunk"][];
-            /** Method */
-            method: string;
-            /** Top K */
-            top_k: number;
-            /**
-             * Reranked To
-             * @default null
-             */
-            reranked_to: number | null;
             /**
              * Condensed Query
              * @default null
@@ -3254,6 +3095,15 @@ export interface components {
             corpus: string;
             /** @default null */
             graph: components["schemas"]["GraphRetrievalPayload"] | null;
+            /** Method */
+            method: string;
+            /**
+             * Reranked To
+             * @default null
+             */
+            reranked_to: number | null;
+            /** Top K */
+            top_k: number;
         };
         /**
          * RetrievalTrace
@@ -3280,16 +3130,6 @@ export interface components {
          */
         RetrievalTrace: {
             /**
-             * Semantic Rank
-             * @default null
-             */
-            semantic_rank: number | null;
-            /**
-             * Semantic Score
-             * @default null
-             */
-            semantic_score: number | null;
-            /**
              * Bm25 Rank
              * @default null
              */
@@ -3299,22 +3139,32 @@ export interface components {
              * @default null
              */
             bm25_score: number | null;
-            /** Fused Score */
-            fused_score: number;
+            /** Final Rank */
+            final_rank: number;
             /** Fused Rank */
             fused_rank: number;
+            /** Fused Score */
+            fused_score: number;
+            /**
+             * Rerank Delta
+             * @default null
+             */
+            rerank_delta: number | null;
             /**
              * Rerank Score
              * @default null
              */
             rerank_score: number | null;
             /**
-             * Rerank Delta
+             * Semantic Rank
              * @default null
              */
-            rerank_delta: number | null;
-            /** Final Rank */
-            final_rank: number;
+            semantic_rank: number | null;
+            /**
+             * Semantic Score
+             * @default null
+             */
+            semantic_score: number | null;
         };
         /**
          * RetrievedChunk
@@ -3340,22 +3190,105 @@ export interface components {
         RetrievedChunk: {
             /** Chunk Id */
             chunk_id: string;
-            /** Doc Id */
-            doc_id: string;
-            /** Original Index */
-            original_index: number;
             /** Content */
             content: string;
             /** Context */
             context: string | null;
+            /** Doc Id */
+            doc_id: string;
             /** Metadata */
             metadata: {
                 [key: string]: unknown;
             };
+            /** Original Index */
+            original_index: number;
             /** Score */
             score: number;
             /** @default null */
             trace: components["schemas"]["RetrievalTrace"] | null;
+        };
+        /**
+         * ServiceHealth
+         * @description Reachability of one backing service (spec_v2 §4.2).
+         *
+         *     Attributes:
+         *         ok: Whether the service answered its probe.
+         *         detail: Failure detail when it didn't (``None`` when healthy).
+         */
+        ServiceHealth: {
+            /** Detail */
+            detail?: string | null;
+            /** Ok */
+            ok: boolean;
+        };
+        /**
+         * SettingOut
+         * @description One effective setting in the ``GET /api/settings`` catalog (spec_v2 §4.7).
+         *
+         *     Attributes:
+         *         name: The ``Settings`` field name (e.g. ``"RETRIEVAL_METHOD"``).
+         *         value: The effective value (env defaults merged with any override).
+         *         group: Drawer group — ``retrieval`` | ``generation`` | ``ingestion``.
+         *         overridden: Whether a persisted runtime override is in effect (the
+         *             drawer shows a reset affordance).
+         *         reingest_affecting: Whether changing it marks the corpus stale (it
+         *             doesn't change content hashes — the surfaced v1 footgun).
+         *         choices: Valid values for enum-like settings (registry-derived, so a
+         *             new implementation appears automatically); ``None`` for numeric
+         *             and free-form settings (ranges live in ``GET /api/config``).
+         */
+        SettingOut: {
+            /** Choices */
+            choices?: string[] | null;
+            /** Group */
+            group: string;
+            /** Name */
+            name: string;
+            /** Overridden */
+            overridden: boolean;
+            /** Reingest Affecting */
+            reingest_affecting: boolean;
+            /** Value */
+            value: boolean | number | string;
+        };
+        /**
+         * SettingsPatchRequest
+         * @description Body of ``PATCH /api/settings``.
+         *
+         *     Attributes:
+         *         overrides: Setting name → new value, or ``None`` to clear that
+         *             override (reverting to the env value). Linked settings (the
+         *             fusion weight pair) must be patched together — validation runs
+         *             on the merged whole.
+         */
+        SettingsPatchRequest: {
+            /** Overrides */
+            overrides: {
+                [key: string]: boolean | number | string | null;
+            };
+        };
+        /**
+         * SettingsResponse
+         * @description Response of ``GET /api/settings`` and ``PATCH /api/settings``.
+         *
+         *     Attributes:
+         *         settings: The full overridable catalog with effective values.
+         *         corpus_stale: Whether a reingest-affecting setting changed since the
+         *             corpus was last (re)ingested — the "Re-ingest to apply" banner.
+         *         graph_stale: Whether the graph corpus changed since the graph was
+         *             last (re)built — the graph tab's "Re-build to apply" banner
+         *             (stage-2 decision #16).
+         */
+        SettingsResponse: {
+            /** Corpus Stale */
+            corpus_stale: boolean;
+            /**
+             * Graph Stale
+             * @default false
+             */
+            graph_stale: boolean;
+            /** Settings */
+            settings: components["schemas"]["SettingOut"][];
         };
         /**
          * StatsEvent
@@ -3376,10 +3309,64 @@ export interface components {
          *             that average.
          */
         StatsEvent: {
-            /** Tokens Per Second */
-            tokens_per_second: number;
             /** Completion Tokens */
             completion_tokens: number;
+            /** Tokens Per Second */
+            tokens_per_second: number;
+        };
+        /**
+         * UploadResponse
+         * @description Response of ``POST /api/documents``.
+         *
+         *     Attributes:
+         *         files: Per-file outcomes, in upload order.
+         */
+        UploadResponse: {
+            /** Files */
+            files: components["schemas"]["UploadedFileOut"][];
+        };
+        /**
+         * UploadedFileOut
+         * @description Outcome for one file of a ``POST /api/documents`` upload.
+         *
+         *     Attributes:
+         *         file_name: The stored (sanitized) file name (rejections echo the
+         *             client-supplied name/path they rejected).
+         *         size_bytes: Bytes written (``0`` when rejected).
+         *         stored: Whether the file landed in ``DOCS_PATH``.
+         *         replaced: Whether an existing file at the same target was
+         *             overwritten (a re-upload; the next ingest re-processes it under
+         *             a new hash).
+         *         reason: Rejection reason when ``stored`` is false
+         *             (``extension_not_allowed`` | ``file_too_large`` |
+         *             ``invalid_filename`` | ``invalid_path`` | ``path_too_deep`` |
+         *             ``write_failed`` — the last is a server-side problem, escalated
+         *             to a structured ``500`` when no file in the batch landed).
+         *             Graph corpus uploads add ``unsupported_graph_source``: the file
+         *             landed, no registered message source claimed it, and it was
+         *             removed again (spec_graphrag §10.2). Both corpora refuse
+         *             ``reserved_path``: a path under — or a flat file named — the
+         *             reserved ``varagity-exports`` backup folder (ADR-019).
+         *         relative_path: The stored path relative to ``DOCS_PATH`` when the
+         *             upload declared one (folder uploads, spec_v3 §5.2); ``None``
+         *             for flat uploads and rejections.
+         */
+        UploadedFileOut: {
+            /** File Name */
+            file_name: string;
+            /** Reason */
+            reason?: string | null;
+            /** Relative Path */
+            relative_path?: string | null;
+            /**
+             * Replaced
+             * @default false
+             */
+            replaced: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Stored */
+            stored: boolean;
         };
         /**
          * UsageInfo
@@ -3399,11 +3386,6 @@ export interface components {
          */
         UsageInfo: {
             /**
-             * Prompt Tokens
-             * @default null
-             */
-            prompt_tokens: number | null;
-            /**
              * Completion Tokens
              * @default null
              */
@@ -3413,10 +3395,28 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Prompt Tokens
+             * @default null
+             */
+            prompt_tokens: number | null;
+            /**
              * Tokens Per Second
              * @default null
              */
             tokens_per_second: number | null;
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
         };
     };
     responses: never;
@@ -3427,11 +3427,13 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    health_api_health_get: {
+    list_backups_api_backups__corpus__get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                corpus: "rag" | "graph";
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -3442,7 +3444,295 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HealthResponse"];
+                    "application/json": components["schemas"]["BundleOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_export_api_backups__corpus__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                corpus: "rag" | "graph";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_backup_api_backups__corpus__files__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                corpus: "rag" | "graph";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bundle, as a `Content-Disposition: attachment` download. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_restore_api_backups__corpus__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                corpus: "rag" | "graph";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    backup_status_api_backups__corpus__status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                corpus: "rag" | "graph";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_api_chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -3613,192 +3903,6 @@ export interface operations {
             };
         };
     };
-    list_groups_api_groups_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GroupOut"][];
-                };
-            };
-        };
-    };
-    create_group_api_groups_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GroupCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GroupOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_group_api_groups__group_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                group_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    chat_api_chat_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": unknown;
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    read_settings_api_settings_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-        };
-    };
-    patch_settings_api_settings_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SettingsPatchRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_documents_api_documents_get: {
         parameters: {
             query?: never;
@@ -3861,6 +3965,50 @@ export interface operations {
             };
         };
     };
+    delete_documents_api_documents_delete_post: {
+        parameters: {
+            query?: {
+                remove_file?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentBulkDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentBulkDeleteResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_document_api_documents__doc_id__delete: {
         parameters: {
             query?: {
@@ -3890,50 +4038,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_documents_api_documents_delete_post: {
-        parameters: {
-            query?: {
-                remove_file?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DocumentBulkDeleteRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentBulkDeleteResponse"];
                 };
             };
             /** @description Conflict */
@@ -4041,7 +4145,67 @@ export interface operations {
             };
         };
     };
-    start_ingest_api_ingest_post: {
+    list_eval_runs_api_evals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunOut"][];
+                };
+            };
+        };
+    };
+    get_eval_run_api_evals__run__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_graph_build_api_graph_build_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -4050,7 +4214,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IngestStartRequest"];
+                "application/json": components["schemas"]["GraphBuildRequest"];
             };
         };
         responses: {
@@ -4060,7 +4224,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IngestRunOut"];
+                    "application/json": components["schemas"]["GraphBuildRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Conflict */
@@ -4092,7 +4265,7 @@ export interface operations {
             };
         };
     };
-    ingest_status_api_ingest_status_get: {
+    graph_build_status_api_graph_build_status_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -4223,148 +4396,6 @@ export interface operations {
             };
         };
     };
-    start_graph_build_api_graph_build_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GraphBuildRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GraphBuildRunOut"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    graph_build_status_api_graph_build_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": unknown;
-                };
-            };
-        };
-    };
-    graph_status_api_graph_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GraphStatusOut"];
-                };
-            };
-        };
-    };
-    export_graph_api_graph_export_get: {
-        parameters: {
-            query?: {
-                label?: string;
-                max_depth?: number;
-                max_nodes?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GraphExportOut"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     graph_entity_api_graph_entities__name__get: {
         parameters: {
             query?: never;
@@ -4414,13 +4445,15 @@ export interface operations {
             };
         };
     };
-    list_backups_api_backups__corpus__get: {
+    export_graph_api_graph_export_get: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                corpus: "rag" | "graph";
+            query?: {
+                label?: string;
+                max_depth?: number;
+                max_nodes?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -4431,7 +4464,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BundleOut"][];
+                    "application/json": components["schemas"]["GraphExportOut"];
                 };
             };
             /** @description Forbidden */
@@ -4454,226 +4487,7 @@ export interface operations {
             };
         };
     };
-    start_export_api_backups__corpus__export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                corpus: "rag" | "graph";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BackupRunOut"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    start_restore_api_backups__corpus__restore_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                corpus: "rag" | "graph";
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BackupRestoreRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BackupRunOut"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    backup_status_api_backups__corpus__status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                corpus: "rag" | "graph";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    download_backup_api_backups__corpus__files__name__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-                corpus: "rag" | "graph";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The bundle, as a `Content-Disposition: attachment` download. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/zip": string;
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_eval_runs_api_evals_get: {
+    graph_status_api_graph_status_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -4688,18 +4502,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EvalRunOut"][];
+                    "application/json": components["schemas"]["GraphStatusOut"];
                 };
             };
         };
     };
-    get_eval_run_api_evals__run__get: {
+    list_groups_api_groups_get: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                run: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -4710,25 +4522,213 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EvalRunResponse"];
+                    "application/json": components["schemas"]["GroupOut"][];
                 };
             };
-            /** @description Not Found */
-            404: {
+        };
+    };
+    create_group_api_groups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["GroupOut"];
                 };
             };
-            /** @description Unprocessable Entity */
+            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_group_api_groups__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_api_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    start_ingest_api_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestRunOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_status_api_ingest_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+        };
+    };
+    read_settings_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+        };
+    };
+    patch_settings_api_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
