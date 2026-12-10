@@ -40,10 +40,10 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * The ingested-documents table (spec_v2 §4.2): file, type badge, chunk
- * count, ingested-at, extraction mix (how much came through OCR), and
- * delete — the GUI-driven GC for the v1 "removing a file doesn't remove its
- * chunks" gap. Delete removes from both stores; the confirm offers removing
+ * The ingested-documents table: file, type badge, chunk count,
+ * ingested-at, extraction mix (how much came through OCR), and delete —
+ * the GUI-driven GC, since removing a file from disk doesn't remove its
+ * chunks. Delete removes from both stores; the confirm offers removing
  * the source files too so the next ingest can't resurrect them.
  *
  * Folder uploads keep their directory structure, and the table folds the

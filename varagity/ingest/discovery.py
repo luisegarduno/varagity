@@ -1,17 +1,10 @@
 """Corpus discovery: scan the docs directory and bucket files by parser.
 
-Bucketing (spec §9.1, spec_v2 §8.1): plain-text formats
-(``.txt``/``.md``/``.rst``) share one extraction path (``text_like``);
-``.pdf`` needs Docling with the OCR fallback (``pdf``); the Office families
-(incl. macro/template variants), ``.csv``, and OpenDocument share the
-no-OCR Docling office path (``office``); ``.html``/``.htm``/``.xhtml``
-likewise (``web``); bitmap images are OCR-only (``image``). Extensions
-outside the ``ALLOWED_EXTENSIONS`` whitelist are ignored (logged at DEBUG).
-
-The reserved ``<DOCS_PATH>/varagity-exports/`` folder is skipped whole
-(ADR-019): it holds backup bundles, never sources, and the rule must hold
-even if an ``ALLOWED_EXTENSIONS`` edit ever admitted a bundle's suffix. The
-CLI's ingest runs this same discovery, so it skips the folder too.
+Extensions outside the ``ALLOWED_EXTENSIONS`` whitelist are ignored (logged
+at DEBUG). The reserved ``<DOCS_PATH>/varagity-exports/`` folder is skipped
+whole: it holds backup bundles, never sources, and the rule must hold even
+if an ``ALLOWED_EXTENSIONS`` edit ever admitted a bundle's suffix. The CLI's
+ingest runs this same discovery, so it skips the folder too.
 """
 
 import logging
@@ -24,9 +17,8 @@ from varagity.paths import EXPORTS_DIRNAME, is_exports_path
 
 logger = logging.getLogger(__name__)
 
-# Extension → bucket routing (spec §9.1 / spec_v2 §8.1 tables). The whitelist
-# decides *if* a file is ingested; this decides *which* parser family
-# handles it.
+# The whitelist decides *if* a file is ingested; these decide *which* parser
+# family handles it.
 _TEXT_LIKE_EXTENSIONS = frozenset({".txt", ".md", ".rst"})
 _PDF_EXTENSIONS = frozenset({".pdf"})
 _OFFICE_EXTENSIONS = frozenset(
@@ -59,20 +51,7 @@ _IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp",
 
 @dataclass
 class Buckets:
-    """Discovered corpus files, grouped by extraction path.
-
-    Attributes:
-        text_like: ``.txt`` / ``.md`` / ``.rst`` files (parsed by
-            ``parsers/text.py``).
-        pdf: ``.pdf`` files (parsed by ``parsers/pdf.py``).
-        office: Office/OpenDocument/CSV files (the ``.docx``/``.pptx``/
-            ``.xlsx`` families, ``.csv``, ``.odt``/``.ods``/``.odp``),
-            parsed by ``parsers/office.py``.
-        web: ``.html`` / ``.htm`` / ``.xhtml`` files (parsed by
-            ``parsers/web.py``).
-        image: Bitmap images (``.png``/``.jpg``/…), OCR'd by
-            ``parsers/image.py``.
-    """
+    """Discovered corpus files, grouped by extraction path (one parser per bucket)."""
 
     text_like: list[Path] = field(default_factory=list)
     pdf: list[Path] = field(default_factory=list)
@@ -81,13 +60,10 @@ class Buckets:
     image: list[Path] = field(default_factory=list)
 
     def by_bucket(self) -> tuple[tuple[str, list[Path]], ...]:
-        """List every bucket with its name, in a stable order.
+        """List every bucket as ``(bucket_name, paths)``, in a stable order.
 
         The single enumeration point renderers iterate, so a future bucket
         added here appears everywhere without caller edits.
-
-        Returns:
-            ``(bucket_name, paths)`` pairs, one per bucket.
         """
         return (
             ("text_like", self.text_like),
@@ -99,31 +75,16 @@ class Buckets:
 
     @property
     def total(self) -> int:
-        """Total number of bucketed files.
-
-        Returns:
-            The combined size of all buckets.
-        """
+        """Total number of bucketed files."""
         return sum(len(paths) for _name, paths in self.by_bucket())
 
 
 def discover_documents(docs_path: str, verbose: int | None = None) -> Buckets:
     """Recursively scan ``docs_path`` and bucket ingestable files.
 
-    A missing directory is not an error: the app re-scans on every start
-    (spec §9.1), so an empty/unmounted corpus logs a warning and yields empty
-    buckets rather than crashing.
-
-    Args:
-        docs_path: Directory to scan (usually ``settings.DOCS_PATH``).
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The bucketed file paths, each bucket sorted for determinism.
-
-    Raises:
-        ValueError: If ``verbose`` is invalid.
+    A missing directory is not an error: the app re-scans on every start,
+    so an empty/unmounted corpus logs a warning and yields empty buckets
+    rather than crashing. Each bucket is sorted for determinism.
     """
     settings = get_settings()
     verbose = check_verbose(settings.DEFAULT_VERBOSE if verbose is None else verbose)

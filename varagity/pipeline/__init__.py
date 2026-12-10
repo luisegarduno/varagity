@@ -1,9 +1,11 @@
-"""Prefect orchestration layer: thin ``@flow``/``@task`` adapters (spec §9–10).
+"""Prefect orchestration layer: thin ``@flow``/``@task`` adapters.
 
 Business logic lives in the plain modules (``ingest.loader``, ``retrieval``,
-``generation``); this package wraps their stage functions as tracked,
-retryable Prefect task runs and exposes the two flows the CLI invokes
-directly — no worker or deployment needed (spec §21 #8).
+``generation``, ``graph``, ``backup``, ``eval``); this package wraps their
+stages as tracked Prefect runs. The CLI and the API call the flows
+in-process, so no worker or deployment is needed. Every flow sets
+``validate_parameters=False``: callers pass live store, client and service
+handles, and tests pass duck-typed fakes, which pydantic would reject.
 
 Importing this package exports ``settings.PREFECT_API_URL`` into the process
 environment **before** ``prefect`` is imported: Prefect captures its
@@ -19,7 +21,7 @@ import os
 
 from varagity.config import get_settings
 
-# Must precede the prefect import chain below (see the module docstring).
+# Must precede the prefect import chain below.
 os.environ.setdefault("PREFECT_API_URL", get_settings().PREFECT_API_URL)
 
 from varagity.pipeline.backup_flow import (

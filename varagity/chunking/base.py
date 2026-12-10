@@ -1,9 +1,4 @@
-"""Chunking-strategy protocol and registry (the spec §5.1 sketch, typed).
-
-Each strategy module defines one implementation decorated with
-``@register("name")``; callers resolve the configured strategy with
-``get_chunker(settings.CHUNKING_STRATEGY)``.
-"""
+"""Chunking-strategy protocol and registry."""
 
 import logging
 from collections.abc import Sequence
@@ -23,17 +18,10 @@ class ChunkingStrategy(Protocol):
     def split(
         self, text: str, *, source_meta: dict[str, Any], verbose: int | None = None
     ) -> list[Document]:
-        """Split a document's text into chunks.
+        """Split a document's text into chunks, in document order.
 
-        Args:
-            text: The full document text.
-            source_meta: Provenance seeded into every chunk's metadata
-                (``source``, ``file_name``, ``file_type``, ``page``).
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The chunks, each with metadata seeded plus its ``chunk_index``.
+        Each chunk's metadata is its own copy of ``source_meta`` plus its
+        ``chunk_index``, so a per-chunk field never bleeds into a sibling.
         """
         ...
 
@@ -44,18 +32,13 @@ get_chunker = CHUNKER_REGISTRY.lookup
 
 
 def warn_near_token_ceiling(chunks: Sequence[Document], *, strategy: str) -> None:
-    """Warn for chunks whose content nears e5's 512-token ceiling (research Q6).
+    """Warn for chunks whose content nears e5's 512-token ceiling.
 
     The ingest-time warning ``varagity.models.embeddings.EmbeddingsClient``
     fires per *contextualized* passage, carried forward to chunking time:
     a chunk already ≥ the threshold **before** its situating
     blurb is prepended is guaranteed to truncate at embedding time, and the
     strategy's sizing knobs — not the blurb length — are what to fix.
-
-    Args:
-        chunks: The chunks produced for one document.
-        strategy: Registry name of the producing strategy (names the knob
-            in the log line).
     """
     from varagity.models.embeddings import TOKEN_WARN_THRESHOLD
 

@@ -1,4 +1,4 @@
-"""Prefect backup flows: export and restore, for both corpora (ADR-019).
+"""Prefect backup flows: export and restore, for both corpora.
 
 Thin ``@flow`` shells over ``varagity.backup.rag.export_rag``,
 ``varagity.backup.rag.restore_rag``,
@@ -20,8 +20,7 @@ partial is removed) and a failed restore leaves the previous corpus (its
 transaction rolled back, or its previous workdir put back) — or, failing in
 the BM25 rebuild after the commit, says so — so the honest response is to
 surface the failure and let the user press the button again, not to repeat
-the work silently. Parameter validation is off because the stores (and the
-graph service) are live handles, not serializable payloads.
+the work silently.
 """
 
 from collections.abc import Callable, Mapping
@@ -75,14 +74,6 @@ def rag_export_flow(
             env-string form (the runner reads them before the stale flag,
             so a settings change racing the export can only make the bundle
             *more* conservative about staleness, never less).
-        on_progress: Called with ``(stage, current, total)`` per stage.
-        store: The vector store to snapshot; a connection of its own is
-            opened (and closed) when omitted.
-        stale: The corpus-stale flag at export; read from ``app_settings``
-            when omitted.
-
-    Returns:
-        The published bundle and how long the export took.
     """
     logger = get_run_logger()
     if stale is None:
@@ -133,17 +124,6 @@ def rag_restore_flow(
             settings, in env-string form — called when the stale flag is
             written, so a settings change made *during* the restore is
             judged against the restored rows too.
-        on_progress: Called with ``(stage, current, total)`` per stage
-            (``validate`` → ``load`` → ``index`` → ``bm25``).
-        store: The vector store to replace; a connection of its own is
-            opened (and closed) when omitted.
-        bm25: The BM25 store to rebuild; one is constructed (and closed)
-            when omitted.
-        settings_store: Where the stale flag is written; a connection of its
-            own is opened (and closed) when omitted.
-
-    Returns:
-        What was restored, with the stale flag it left.
     """
     logger = get_run_logger()
     docs_root = Path(get_settings().DOCS_PATH)
@@ -208,16 +188,9 @@ def graph_export_flow(
 
     Args:
         dest: The exports folder (``<GRAPH_DOCS_PATH>/varagity-exports``).
-        on_progress: Called with ``(stage, current, total)`` per stage
-            (``snapshot`` → ``pack``, counting bytes → ``finalize``).
-        service: The graph service whose workdir to copy; the process's own
-            (the graph's single writer) when omitted.
         stale: The graph-stale flag to record; when omitted, it is read from
             ``app_settings`` once the files are copied, so a source deleted
             mid-export is recorded.
-
-    Returns:
-        The published bundle and how long the export took.
     """
     logger = get_run_logger()
 
@@ -262,16 +235,6 @@ def graph_restore_flow(
         bundle: The bundle file (inside ``<GRAPH_DOCS_PATH>/varagity-exports``).
         run_id: The restore run's id (names the staging and previous folders
             beside the workdir).
-        on_progress: Called with ``(stage, current, total)`` per stage
-            (``validate`` → ``extract``, counting bytes → ``swap`` →
-            ``open``).
-        service: The graph service whose workdir to replace; the process's
-            own (the graph's single writer) when omitted.
-        settings_store: Where the stale flag is written; a connection of its
-            own is opened (and closed) when omitted.
-
-    Returns:
-        What was restored, with the stale flag it left.
     """
     logger = get_run_logger()
     active = service if service is not None else get_graph_service()

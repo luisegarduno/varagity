@@ -1,11 +1,11 @@
-"""Unit tests for the Prefect flow adapters (spec §9/§10).
+"""Unit tests for the Prefect flow adapters.
 
 Flows execute for real under ``prefect_test_harness`` — an ephemeral API
 with a temporary database — with every service seam stubbed (no Docker, no
 GPU). The harness is module-scoped: it takes several seconds to boot and
 every test here shares it. Stage *logic* is covered by ``test_loader.py``
 and friends; these tests cover the flow layer — stage→task wiring, tracked
-task runs, retry configuration, and the §10.1 state dict.
+task runs, retry configuration, and the query flow's state dict.
 """
 
 import dataclasses
@@ -79,7 +79,7 @@ from varagity.stores.records import RetrievedChunk
 # (which resolves via the parent attribute) would grab the Flow instead.
 ingest_flow_module = importlib.import_module("varagity.pipeline.ingest_flow")
 
-# The spec §9 stage names, exactly as registered on the task wrappers.
+# The stage names, exactly as registered on the task wrappers.
 INGEST_STAGE_NAMES = {
     "discover_documents",
     "parse_document",
@@ -136,7 +136,7 @@ def _task_run_names(flow_run_id: UUID) -> list[str]:
 
 class TestIngestFlow:
     def test_every_stage_is_a_tracked_task_run(self, pinned_settings: None, corpus: Path) -> None:
-        """★ Each §9 stage of each file → a task run."""
+        """Each stage of each file → a task run."""
         store, bm25 = FakeStore(), FakeBM25()
         state = ingest_flow(
             str(corpus),
@@ -231,7 +231,7 @@ class TestIngestFlow:
         """retries=2 + exponential backoff on model/store stages only."""
         for retrying in (contextualize_chunks_task, embed_chunks_task, store_chunks_task):
             assert retrying.retries == 2, retrying.name
-            assert retrying.retry_delay_seconds == [2, 4], retrying.name  # exponential
+            assert retrying.retry_delay_seconds == [2, 4], retrying.name
         for local in (discover_documents_task, parse_document_task, chunk_document_task):
             assert not local.retries, local.name
 
@@ -292,7 +292,7 @@ def _chunk(content: str) -> RetrievedChunk:
 
 class TestQueryFlow:
     def test_state_dict_and_stage_wiring(self, pinned_settings: None) -> None:
-        """Embed → retrieve → generate: vector reuse, hook order, §10.1 state."""
+        """Embed → retrieve → generate: vector reuse, hook order, the state dict."""
         vector = [0.25, 0.75]
         retriever = FakeRetriever([_chunk("Lantern produces 4.2 megawatts.")], vector)
         llm = ScriptedLLM("<think>…</think>Lantern powers Aurora. [SOURCE]: a.md")
@@ -312,18 +312,18 @@ class TestQueryFlow:
         assert retriever.retrieve_calls == [
             {"query": "What powers Aurora?", "k": 10, "query_vector": vector}
         ]
-        # The hook fired before generation (spec §10.1 step 4 → 5).
+        # The hook fired before generation.
         assert events == ["hook:1"]
         assert len(llm.prompts) == 1
         assert "using ONLY the CONTEXT" in llm.prompts[0]
         assert "Lantern produces 4.2 megawatts." in llm.prompts[0]
 
         assert state["query"] == "What powers Aurora?"
-        assert state["query_vector"] == vector  # the flow records it
+        assert state["query_vector"] == vector
         assert state["retrieved"] == retriever.chunks
         assert state["formatted_context"] in llm.prompts[0]
         assert state["answer"] == "Lantern powers Aurora. [SOURCE]: a.md"  # think-stripped
-        # The default (simple) engine states the identity split (spec_v3 §4.2).
+        # The default (simple) engine searches with the words it answers.
         assert state["prepared"].search_query == "What powers Aurora?"
         assert state["prepared"].original_query == "What powers Aurora?"
         assert state["prepared"].condensed is False
@@ -344,11 +344,11 @@ class TestQueryFlow:
         )
         assert state.is_completed()
         names = _task_run_names(state.state_details.flow_run_id)
-        # condense is always in the graph, simple engine included (v3 #14).
+        # condense is always in the graph, simple engine included.
         assert sorted(names) == ["condense_query", "embed_query", "generate_answer", "retrieve"]
 
     def test_engine_seam_splits_search_and_answer_queries(self, pinned_settings: None) -> None:
-        """★ spec_v3 §4.2: the condensed string retrieves, the original answers."""
+        """The condensed string retrieves, the original answers."""
 
         class RecordingEngine:
             def __init__(self) -> None:
@@ -418,7 +418,7 @@ def _sample(name: str, labels: dict[str, str] | None = None) -> float:
 
 
 class TestFlowMetrics:
-    """The flows are Prometheus probe points (spec_v2 §6.2).
+    """The flows are Prometheus probe points.
 
     Injected fakes aren't registry members, so the method label is
     ``custom`` — the low-cardinality fallback — which conveniently keeps
@@ -821,7 +821,7 @@ class TestGraphBuildFlow:
         assert graph_build_flow.name == "graph-build"
 
     def test_an_archive_never_serializes_into_the_flow_run_record(self) -> None:
-        """★ Prefect's server caps flow-run parameters at 512 KB.
+        """Prefect's server caps flow-run parameters at 512 KB.
 
         Bare batches 422 a real backfill at flow-run creation — after
         ``reingest`` has already wiped the graph.
@@ -859,14 +859,14 @@ class TestGraphBuildFlow:
         assert len(json.dumps(serialized).encode()) < 4_096
 
     def test_the_flow_carries_no_retries(self) -> None:
-        """★ A failed backfill must surface, not silently re-run hours of extraction."""
+        """A failed backfill must surface, not silently re-run hours of extraction."""
         from varagity.pipeline import graph_build_flow
 
         assert graph_build_flow.retries in (0, None)
 
 
 class TestRagExportFlow:
-    """The RAG export's tracking shell — the backup package does the work (ADR-019)."""
+    """The RAG export's tracking shell — the backup package does the work."""
 
     @pytest.fixture
     def docs_root(self, tmp_path: Path, settings_env: Callable[..., None]) -> Path:
@@ -963,7 +963,7 @@ class FakeFlagStore:
 
 
 class TestRagRestoreFlow:
-    """The RAG restore's tracking shell — the backup package does the work (ADR-019)."""
+    """The RAG restore's tracking shell — the backup package does the work."""
 
     SETTINGS = {"CHUNK_SIZE": "400"}
 
@@ -1029,7 +1029,7 @@ class TestRagRestoreFlow:
         assert flags.writes == [False]
 
     def test_a_failed_restore_writes_no_flag(self, docs_root: Path) -> None:
-        """★ A restore that rolled back leaves the flag to the rows it left."""
+        """A restore that rolled back leaves the flag to the rows it left."""
         import zipfile
 
         from varagity.backup.bundle import BundleDamaged
@@ -1055,7 +1055,7 @@ class TestRagRestoreFlow:
     def test_a_bm25_failure_after_the_commit_still_flags_the_restored_rows(
         self, docs_root: Path
     ) -> None:
-        """★ The rows committed: the flag must describe them, then the run fails."""
+        """The rows committed: the flag must describe them, then the run fails."""
         from varagity.backup.rag import BM25RebuildFailed
         from varagity.pipeline import rag_restore_flow
 
@@ -1137,7 +1137,7 @@ class TestRagRestoreFlow:
 
 
 class TestGraphExportFlow:
-    """The graph export's tracking shell — the backup package does the work (ADR-019)."""
+    """The graph export's tracking shell — the backup package does the work."""
 
     @pytest.fixture
     def service(
@@ -1175,7 +1175,7 @@ class TestGraphExportFlow:
         assert (manifest.corpus, manifest.stale, manifest.engine) == ("graph", True, FAKE_FORMAT)
         assert result.counts["thread_days"] == 2
         assert frames[0] == "snapshot" and "pack" in frames and frames[-1] == "finalize"
-        assert service.building is False  # the write lock went back
+        assert service.building is False
         with get_client(sync_client=True) as client:
             run = client.read_flow_run(state.state_details.flow_run_id)
         assert run.state is not None and run.state.is_completed()
@@ -1215,7 +1215,7 @@ class TestGraphExportFlow:
 
 
 class TestGraphRestoreFlow:
-    """The graph restore's tracking shell — the backup package does the work (ADR-019)."""
+    """The graph restore's tracking shell — the backup package does the work."""
 
     @pytest.fixture
     def service(
@@ -1288,7 +1288,7 @@ class TestGraphRestoreFlow:
     def test_a_failed_graph_restore_writes_no_flag(
         self, service: GraphService, tmp_path: Path
     ) -> None:
-        """★ Only a completed restore may say what the graph now is."""
+        """Only a completed restore may say what the graph now is."""
         import zipfile
 
         from varagity.backup.bundle import BundleDamaged

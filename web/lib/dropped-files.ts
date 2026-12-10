@@ -1,5 +1,5 @@
 /**
- * Turning a drop into files (spec_v3 §5.2).
+ * Turning a drop into files.
  *
  * `DataTransfer.files` flattens a dropped folder into one entry for the
  * directory itself — no extension, no contents — so a folder drop reads as
@@ -126,15 +126,8 @@ async function walk(
 /**
  * Read a drop into uploadable files, descending into any dropped folders.
  *
- * Args:
- *   transfer: The drop event's `dataTransfer`. Read synchronously up to the
- *     first await — see below — so this is safe to call unawaited from a
- *     `onDrop` handler.
- *
- * Returns:
- *   The leaf files, whether a directory was involved, and anything the walk
- *   itself pruned. A drop with no directory returns `dataTransfer.files`
- *   verbatim, keeping the flat path byte-identical.
+ * Safe to call unawaited from an `onDrop` handler: `transfer` is read
+ * synchronously up to the first await (see below).
  */
 export async function filesFromDrop(transfer: DataTransfer): Promise<DroppedFiles> {
   // `items` and `files` are only alive during the drop event's dispatch —

@@ -1,6 +1,5 @@
 /**
- * Folder grouping for the corpus table (the read side of folder uploads,
- * spec_v3 §5.2).
+ * Folder grouping for the corpus table (the read side of folder uploads).
  *
  * Folder uploads preserve directory structure on disk, and `GET
  * /api/documents` reports each document's `relative_path` under the corpus

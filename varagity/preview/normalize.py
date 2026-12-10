@@ -1,4 +1,4 @@
-"""Markdown de-decoration for preview text matching (ADR-010).
+"""Markdown de-decoration for preview text matching.
 
 Chunk text is docling markdown — headings, emphasis, GFM table pipes,
 ``<!-- image -->``-style placeholder comments, list bullets, dot leaders —
@@ -47,12 +47,6 @@ def normalize_chunk_text(text: str) -> str:
     search needs the needle's characters to match the page text exactly,
     whitespace aside — while pure decoration (markers, pipes, placeholder
     comments) is removed and whitespace collapses to single spaces.
-
-    Args:
-        text: The chunk's markdown content.
-
-    Returns:
-        The de-decorated text, whitespace-collapsed and stripped.
     """
     text = _HTML_COMMENT.sub(" ", text)
     text = _MARKDOWN_ESCAPE.sub(r"\1", text)
@@ -71,12 +65,6 @@ def words(text: str) -> list[str]:
     Punctuation-insensitive by construction (``\w+`` runs), so chunk and
     page text tokenize identically regardless of markdown-vs-layout
     punctuation differences.
-
-    Args:
-        text: Any text (normalized chunk text or raw pdfium page text).
-
-    Returns:
-        The lowercase word tokens, in order.
     """
     return [match.group(0).lower() for match in _WORD.finditer(text)]
 
@@ -89,14 +77,7 @@ def snippets(text: str, size: int = 8, stride: int = 4) -> list[str]:
     (the overlap closes the highlight gaps non-overlapping windows leave),
     plus a tail window so the sentence's end is always covered. Tokens keep
     their punctuation — the needle must match the page's characters.
-
-    Args:
-        text: Normalized chunk text (``normalize_chunk_text`` output).
-        size: Window length in whitespace tokens.
-        stride: Window step in whitespace tokens.
-
-    Returns:
-        The needles, deduplicated, in reading order.
+    Returns the needles deduplicated, in reading order.
     """
     needles: list[str] = []
     for sentence in _SENTENCE_END.split(text):

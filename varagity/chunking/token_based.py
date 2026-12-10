@@ -1,10 +1,10 @@
-"""Token-denominated recursive splitting (spec_v2 §7, v2 plan decision #12).
+"""Token-denominated recursive splitting.
 
 Wraps langchain's ``RecursiveCharacterTextSplitter.from_tiktoken_encoder``:
 the same separator hierarchy as ``recursive_character`` (paragraph → line →
 word → char), but ``CHUNK_SIZE`` / ``CHUNK_OVERLAP`` **count tokens, not
 characters** — aligning chunk budgets to the e5 embedder's 512-token ceiling
-instead of the character approximation the v1 strategy documents.
+instead of ``recursive_character``'s character approximation.
 
 Token counting uses tiktoken's ``cl100k_base`` — the codebase-wide
 *documented approximation* of e5's actual XLM-RoBERTa vocabulary (see
@@ -30,7 +30,7 @@ from varagity.chunking.base import register, warn_near_token_ceiling
 from varagity.config import get_settings
 from varagity.debug.show import check_verbose, v_chunk
 
-# The tiktoken encoding used for sizing (matches varagity.tokens).
+# Matches varagity.tokens.
 _ENCODING_NAME = "cl100k_base"
 
 
@@ -43,22 +43,13 @@ class TokenBasedStrategy:
 
         Args:
             length_function: Alternative token counter (e.g. an exact e5 HF
-                tokenizer ``lambda``, or a fake in tests). Defaults to the
-                tiktoken ``cl100k_base`` counter via
-                ``from_tiktoken_encoder``.
+                tokenizer ``lambda``, or a fake in tests). Defaults to
+                ``cl100k_base``.
         """
         self._length_function = length_function
 
     def _splitter(self, chunk_size: int, chunk_overlap: int) -> RecursiveCharacterTextSplitter:
-        """Build the token-sized splitter for the configured budgets.
-
-        Args:
-            chunk_size: Chunk budget, in tokens.
-            chunk_overlap: Overlap between consecutive chunks, in tokens.
-
-        Returns:
-            The configured splitter.
-        """
+        """Build the splitter for budgets given in tokens."""
         if self._length_function is not None:
             return RecursiveCharacterTextSplitter(
                 chunk_size=chunk_size,
@@ -74,22 +65,7 @@ class TokenBasedStrategy:
     def split(
         self, text: str, *, source_meta: dict[str, Any], verbose: int | None = None
     ) -> list[Document]:
-        """Split a document's text into overlapping token-budgeted chunks.
-
-        Args:
-            text: The full document text.
-            source_meta: Provenance copied into every chunk's metadata (the
-                splitter deep-copies per chunk).
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The chunks in document order, each carrying ``source_meta`` plus
-            its ``chunk_index``.
-
-        Raises:
-            ValueError: If ``verbose`` is invalid.
-        """
+        """Split a document's text into overlapping token-budgeted chunks."""
         settings = get_settings()
         verbose = check_verbose(settings.DEFAULT_VERBOSE if verbose is None else verbose)
         splitter = self._splitter(settings.CHUNK_SIZE, settings.CHUNK_OVERLAP)  # tokens, not chars

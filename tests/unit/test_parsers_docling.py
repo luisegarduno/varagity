@@ -78,7 +78,7 @@ class TestPageCharCounts:
 
 
 class TestRegistry:
-    """office/web resolve via the parser registry (spec §5.1)."""
+    """office/web resolve via the parser registry."""
 
     def test_office_and_web_parsers_are_registered(self) -> None:
         assert isinstance(get_parser("office"), OfficeParser)
@@ -152,7 +152,7 @@ class TestRealWebConversion:
 
 
 class TestRealWidenedOfficeConversion:
-    """Real conversions of the post-v3 office formats (csv / OpenDocument)."""
+    """Real conversions of the csv and OpenDocument office formats."""
 
     def test_csv_exports_one_gfm_table_with_no_page(self) -> None:
         raw = get_parser("office").extract(FORMATS / "harbor_pilotage.csv", verbose=0)

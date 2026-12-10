@@ -1,4 +1,4 @@
-"""Unit tests for the preview package (ADR-010): normalize, locate, render, convert.
+"""Unit tests for the preview package: normalize, locate, render, convert.
 
 Locate/render run against the real fixture PDFs (pdfium is a library, not
 a service — no mocking layer): ``saltmere_observatory.pdf`` (2 digital

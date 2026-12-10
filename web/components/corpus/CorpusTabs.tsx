@@ -17,12 +17,11 @@ const RAG = "rag";
 const GRAPH = "graph";
 
 /**
- * The corpus page's shell: one header, two corpora (spec_graphrag §4.4).
+ * The corpus page's shell: one header, two corpora.
  *
- * **Documents** is the chunk-RAG corpus, unchanged — the same dropzone,
- * ingest panel, and document table it always was. **Message graph** is the
- * Graph RAG corpus: message archives in, a resumable extraction build,
- * and a graph out.
+ * **Documents** is the chunk-RAG corpus: the dropzone, ingest panel, and
+ * document table. **Message graph** is the Graph RAG corpus: message
+ * archives in, a resumable extraction build, and a graph out.
  *
  * The panels are the default Base UI ones, i.e. unmounted while hidden, so
  * sitting on Documents costs no graph polling and vice versa.

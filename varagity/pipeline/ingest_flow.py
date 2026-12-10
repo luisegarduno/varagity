@@ -1,29 +1,23 @@
-"""Prefect ingestion flow: the spec §9 pipeline as tracked task runs.
+"""Prefect ingestion flow: the loader's stages as tracked task runs.
 
-The flow delegates to ``varagity.ingest.loader.ingest_corpus`` — the
-single orchestration loop — passing an
-``varagity.ingest.loader.IngestStages`` bundle whose entries are
-``@task``-wrapped equivalents of the loader's stage functions, so every
-stage of every file becomes a task run visible at the Prefect UI (``:4200``)
-with state, duration, and logs.
+The flow delegates to ``varagity.ingest.loader.ingest_corpus``, the single
+orchestration loop, passing an ``IngestStages`` bundle of ``@task``-wrapped
+stage functions, so every stage of every file becomes a task run at the
+Prefect UI (``:4200``) with state, duration and logs.
 
 Model/store tasks (contextualize, embed, store) carry ``retries=2`` with
 exponential backoff. This is a second retry layer on purpose: the
-``tenacity`` retries *inside* the clients cover transient HTTP failures
+``transient_retry`` inside the clients covers transient HTTP failures
 within one call, while task retries re-run the whole stage after the client
 has given up — e.g. an Elasticsearch restart mid-ingest (both store writes
 are idempotent, so a re-run is safe). Discovery/parse/chunk are local and
 deterministic; retrying them cannot help, so they carry none.
 
-Result caching is disabled on every task (``NO_CACHE``): the stages are
-side-effecting calls against live services, and their inputs include
-unhashable handles (store/client objects, the ``rich`` progress display)
-that make Prefect's default input-hash cache policy log an error per run —
-a cache hit could never be correct here anyway.
-
-The contextualize and store tasks are Prometheus probe points (spec_v2
-§6.2): blurb latency per document, plus document/chunk
-counters at the moment a document actually lands in both stores.
+Every task in this package disables result caching (``NO_CACHE``): the
+stages are side-effecting calls against live services, and their inputs
+include unhashable handles (store/client objects, the ``rich`` progress
+display) that make Prefect's default input-hash cache policy log an error
+per run — a cache hit could never be correct here anyway.
 """
 
 import time
@@ -48,16 +42,7 @@ from varagity.stores import ChunkRecord, ContextualVectorDB, ElasticsearchBM25
 
 @task(name="discover_documents", cache_policy=NO_CACHE)
 def discover_documents_task(docs_path: str, verbose: int | None = None) -> Buckets:
-    """Task wrapper over corpus discovery (spec §9.1).
-
-    Args:
-        docs_path: Directory to scan.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-
-    Returns:
-        The bucketed file paths.
-    """
+    """Run ``loader.discover_documents`` as a tracked task."""
     buckets = loader.discover_documents(docs_path, verbose=verbose)
     get_run_logger().info(
         "discovered %d file(s) under %s (%s)",
@@ -70,16 +55,7 @@ def discover_documents_task(docs_path: str, verbose: int | None = None) -> Bucke
 
 @task(name="parse_document", cache_policy=NO_CACHE)
 def parse_document_task(parser: Parser, path: Path, *, verbose: int) -> RawDocument:
-    """Task wrapper over text extraction (spec §9.2).
-
-    Args:
-        parser: Parser for the file's discovery bucket.
-        path: The file to parse.
-        verbose: Validated console verbosity.
-
-    Returns:
-        The extracted document.
-    """
+    """Run ``loader.parse_document`` as a tracked task."""
     raw = loader.parse_document(parser, path, verbose=verbose)
     get_run_logger().info(
         "parsed %s → %d chars (extraction=%s)",
@@ -92,15 +68,7 @@ def parse_document_task(parser: Parser, path: Path, *, verbose: int) -> RawDocum
 
 @task(name="chunk_document", cache_policy=NO_CACHE)
 def chunk_document_task(raw: RawDocument, *, verbose: int) -> list[Document]:
-    """Task wrapper over chunking (spec §9.3).
-
-    Args:
-        raw: The parsed document.
-        verbose: Validated console verbosity.
-
-    Returns:
-        The chunks, provenance seeded into each chunk's metadata.
-    """
+    """Run ``loader.chunk_document`` as a tracked task."""
     chunks = loader.chunk_document(raw, verbose=verbose)
     get_run_logger().info(
         "chunked %s into %d chunk(s)", raw.source_meta.get("file_name"), len(chunks)
@@ -123,20 +91,7 @@ def contextualize_chunks_task(
     progress: Progress,
     verbose: int,
 ) -> list[str | None]:
-    """Task wrapper over situating-blurb generation (spec §9.4).
-
-    Args:
-        document_text: The parent document's full extracted text.
-        chunk_texts: The document's chunk texts, in order.
-        llm: Chat client, or ``None`` for the identity path
-            (``settings.CONTEXTUALIZE`` off).
-        file_name: Source file name (labels the sub-progress bar).
-        progress: The run's progress display.
-        verbose: Validated console verbosity.
-
-    Returns:
-        One context blurb per chunk (all ``None`` when ``llm`` is ``None``).
-    """
+    """Run ``loader.contextualize_chunks`` as a tracked task."""
     started = time.perf_counter()
     contexts = loader.contextualize_chunks(
         document_text=document_text,
@@ -151,7 +106,7 @@ def contextualize_chunks_task(
         logger.info("CONTEXTUALIZE off — identity path for %s", file_name)
     else:
         # The identity path is not contextualization — only real blurb
-        # generation feeds the spec §9.4 throughput-cost histogram.
+        # generation feeds the contextualize-latency histogram.
         metrics.observe_contextualize(time.perf_counter() - started)
         logger.info("contextualized %d chunk(s) of %s", len(contexts), file_name)
     return contexts
@@ -166,16 +121,7 @@ def contextualize_chunks_task(
 def embed_chunks_task(
     texts: list[str], *, embeddings: EmbeddingsClient, verbose: int
 ) -> list[list[float]]:
-    """Task wrapper over passage embedding (spec §9.5).
-
-    Args:
-        texts: The ``contextualized_content`` of each chunk, in order.
-        embeddings: The embeddings client.
-        verbose: Validated console verbosity.
-
-    Returns:
-        One embedding vector per text, in order.
-    """
+    """Run ``loader.embed_chunks`` as a tracked task."""
     vectors = loader.embed_chunks(texts, embeddings=embeddings, verbose=verbose)
     get_run_logger().info("embedded %d passage(s)", len(vectors))
     return vectors
@@ -194,18 +140,7 @@ def store_chunks_task(
     store: ContextualVectorDB,
     bm25: ElasticsearchBM25,
 ) -> None:
-    """Task wrapper over the dual-store write (spec §9.6).
-
-    Both writes share this one task boundary: a partial failure fails the
-    task loudly and the retry re-runs both writes (idempotent — see
-    ``varagity.ingest.loader.store_chunks`` for the ordering rationale).
-
-    Args:
-        records: The document's chunk records (non-empty).
-        vectors: One embedding per record, in order.
-        store: The vector store.
-        bm25: The BM25 store.
-    """
+    """Run ``loader.store_chunks`` as a tracked task, so a retry re-runs both writes."""
     loader.store_chunks(records, vectors, store=store, bm25=bm25)
     # Counted here — after both writes — so the corpus-growth counters
     # reflect documents that actually landed, not attempts.
@@ -217,9 +152,8 @@ def store_chunks_task(
     )
 
 
-# The task-wrapped seam threaded through the loader's single run loop.
-# Public so the API's ingest runner can wrap these very tasks with its
-# progress emitters (tracking + streaming compose; spec_v2 §4.2).
+# Public so the API's ingest runner can wrap these very tasks in its
+# progress emitters: tracking and streaming compose.
 TASK_STAGES = IngestStages(
     discover=discover_documents_task,
     parse=parse_document_task,
@@ -245,37 +179,13 @@ def ingest_flow(
 ) -> IngestSummary:
     """Ingest the corpus with every stage tracked as a Prefect task run.
 
-    A thin ``@flow`` shell over ``varagity.ingest.loader.ingest_corpus``
-    (same parameters, same behavior — one file failing is counted, logged,
-    and visible as a failed task run, never aborting the corpus).
-
-    Parameter validation is off because callers (tests, the eval
-    harness) inject duck-typed store/client fakes that pydantic would
-    reject; the flow's inputs are already-validated internals.
+    A thin shell over ``varagity.ingest.loader.ingest_corpus``, with the
+    same parameters: one file failing is counted, logged and visible as a
+    failed task run, never aborting the corpus.
 
     Args:
-        docs_path: Corpus directory; defaults to ``settings.DOCS_PATH``.
-        store: Vector store to write to; constructed from settings (and
-            closed on return) when omitted.
-        bm25: BM25 store to write to; constructed from settings (and closed
-            on return) when omitted.
-        embeddings: Embeddings client; resolved via the model registry when
-            omitted.
-        llm: Chat client for contextualization; resolved via the model
-            registry when omitted. Unused when ``settings.CONTEXTUALIZE``
-            is off.
-        reingest: Delete each discovered document's previous ingest (from
-            both stores) and re-process it.
-        verbose: Console verbosity (0–2); defaults to
-            ``settings.DEFAULT_VERBOSE``.
-        stages: Per-stage call seam; this flow's Prefect ``@task``-wrapped
-            stages when omitted. The API's ingest runner passes
-            event-emitting wrappers *around* those tasks (spec_v2 §4.2
-            live progress), so tracking and streaming compose.
-        on_file: Per-file outcome observer, passed through to the loader.
-
-    Returns:
-        The run's counters.
+        stages: This flow's task stages when omitted; the API's ingest
+            runner passes event-emitting wrappers around them.
     """
     return ingest_corpus(
         docs_path,

@@ -27,7 +27,7 @@ CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 
 @pytest.fixture
 def pdf_settings(settings_env: Callable[..., None]) -> Callable[..., None]:
-    """Pin the OCR-fallback settings to the plan defaults."""
+    """Pin the OCR-fallback settings to their defaults."""
     settings_env(
         PDF_OCR_FALLBACK="true",
         PDF_OCR_MIN_CHARS=50,
@@ -233,7 +233,7 @@ class TestOcrEngineFactory:
 
 
 class TestRegistry:
-    """The pdf bucket resolves via the parser registry (spec §5.1)."""
+    """The pdf bucket resolves via the parser registry."""
 
     def test_pdf_parser_is_registered(self) -> None:
         assert isinstance(get_parser("pdf"), PdfParser)

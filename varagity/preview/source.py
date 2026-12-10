@@ -1,4 +1,4 @@
-"""Resolve an ingested document to a pdfium-openable PDF (ADR-010).
+"""Resolve an ingested document to a pdfium-openable PDF.
 
 The gate both preview routes share: kill switch, format eligibility,
 ``DOCS_PATH`` containment (mirroring the delete route's rule — a stored
@@ -26,12 +26,10 @@ class PreviewSource:
     """A document resolved to an openable PDF, or the reason it degraded.
 
     Attributes:
-        pdf_path: The pdfium-openable PDF (the source itself for ``.pdf``,
-            the cached conversion for ``.pptx``); ``None`` when degraded.
         reason: The degradable condition when ``pdf_path`` is ``None``
             (``preview_disabled`` | ``unsupported_type`` | ``file_missing``
             | ``file_changed`` | ``conversion_unavailable`` |
-            ``conversion_failed``); ``None`` when ``pdf_path`` is set.
+            ``conversion_failed``).
     """
 
     pdf_path: Path | None
@@ -44,14 +42,6 @@ def resolve_preview_source(info: DocumentInfo, settings: Settings) -> PreviewSou
     Every failure mode is a *degradable* outcome, never an exception — the
     routes turn ``reason`` into ``available:false`` (locate) or a 404 code
     (page image), and the GUI falls back to the full-text view.
-
-    Args:
-        info: The document's stored metadata (``get_document`` row).
-        settings: The effective settings (kill switch, ``DOCS_PATH``,
-            conversion timeout).
-
-    Returns:
-        The openable PDF path, or the reason there isn't one.
     """
     if not settings.PREVIEW_ENABLED:
         return PreviewSource(pdf_path=None, reason="preview_disabled")

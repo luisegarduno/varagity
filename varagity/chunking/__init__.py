@@ -1,11 +1,4 @@
-"""Chunking strategies — one implementation per file, discovered via registry.
-
-Importing this package imports every implementation module so each
-``@register``-decorated strategy self-registers (spec §5.1). Adding a
-strategy means adding the module and its import line here — no caller
-edits (proven by the ``token_based``, ``markdown_aware``,
-``docling_hybrid``, and ``semantic`` additions).
-"""
+"""Chunking strategies — one implementation per file, discovered via registry."""
 
 from varagity.chunking import docling_hybrid as _docling_hybrid  # noqa: F401
 from varagity.chunking import markdown_aware as _markdown_aware  # noqa: F401

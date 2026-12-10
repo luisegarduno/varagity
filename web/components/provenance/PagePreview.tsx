@@ -70,12 +70,12 @@ function HighlightedPage({
 }
 
 /**
- * ★ The Kotaemon-style affordance (ADR-010): the one source page that
- * contains this chunk, with the chunk's text highlighted on it, plus an
- * enlarge dialog at reading size. Only mounted for eligible chunks (the
- * card gates on {@link previewEligible}), and only while the collapsible
- * panel is open — so mounting drives the locate fetch, and the cached
- * result makes every re-expand instant.
+ * The Kotaemon-style affordance: the one source page that contains this
+ * chunk, with the chunk's text highlighted on it, plus an enlarge dialog at
+ * reading size. Only mounted for eligible chunks (the card gates on
+ * {@link previewEligible}), and only while the collapsible panel is open —
+ * so mounting drives the locate fetch, and the cached result makes every
+ * re-expand instant.
  *
  * Any degraded locate (`available:false`, transport error) falls back to
  * the exact full-text body ineligible chunks render, plus a muted line

@@ -1,4 +1,4 @@
-"""Unit tests for the contextualizer (spec §9.4, §11.1)."""
+"""Unit tests for the contextualizer."""
 
 import json
 import logging
@@ -22,8 +22,8 @@ from varagity.debug.show import console
 from varagity.models.llm import LLMClient
 from varagity.tokens import count_tokens, truncate_to_tokens
 
-# The spec §11.1 cookbook prompt, written out literally so the test fails if
-# the template drifts by even a character (plan: "prompt formatted exactly").
+# The cookbook prompt, written out literally so the test fails if the
+# template drifts by even a character.
 EXPECTED_PROMPT = """<document>
 DOC TEXT
 </document>
@@ -105,7 +105,7 @@ def window(settings_env: Callable[..., None]) -> int:
 
 
 def test_prompt_is_formatted_exactly() -> None:
-    """Placeholder substitution and nothing else — verbatim spec §11.1."""
+    """Placeholder substitution and nothing else — the cookbook prompt, verbatim."""
     llm = RecordingLLM("The blurb.")
     blurb = situate_context("DOC TEXT", "CHUNK TEXT", llm=llm, verbose=0)  # type: ignore[arg-type]
     assert blurb == "The blurb."

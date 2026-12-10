@@ -1,8 +1,8 @@
 /**
- * Pure logic behind the evidence panel's page preview (ADR-010): which
- * chunks get the "Show preview" affordance, and how the server's
- * normalized highlight rects become CSS. The fetch/render side lives in
- * `lib/queries.ts` + `components/provenance/PagePreview.tsx`.
+ * Pure logic behind the evidence panel's page preview: which chunks get the
+ * "Show preview" affordance, and how the server's normalized highlight
+ * rects become CSS. The fetch/render side lives in `lib/queries.ts` +
+ * `components/provenance/PagePreview.tsx`.
  */
 import type { PreviewRect } from "@/lib/api";
 import type { EvidenceChunk } from "@/lib/evidence";

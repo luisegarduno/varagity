@@ -1,9 +1,9 @@
 """Approximate token counting.
 
-Uses tiktoken's ``cl100k_base`` encoding as a **documented approximation**
-(plan decision #8): the e5 embedding model actually tokenizes with an
-XLM-RoBERTa SentencePiece vocabulary, but a portable approximation is enough
-for the two consumers here — the ``n_tokens`` provenance field on
+Uses tiktoken's ``cl100k_base`` encoding as a **documented approximation**:
+the e5 embedding model actually tokenizes with an XLM-RoBERTa SentencePiece
+vocabulary, but a portable approximation is enough for the two consumers
+here — the ``n_tokens`` provenance field on
 ``varagity.stores.records.ChunkRecord`` and the near-512-token ingest
 warning in ``varagity.models.embeddings.EmbeddingsClient``.
 
@@ -33,12 +33,7 @@ _FALLBACK_CHARS_PER_TOKEN = 4
 
 @lru_cache(maxsize=1)
 def _encoding() -> tiktoken.Encoding | None:
-    """Load the cl100k_base encoding once, tolerating offline failure.
-
-    Returns:
-        The tiktoken encoding, or ``None`` when it cannot be loaded (the
-        failure is logged once; callers fall back to a character estimate).
-    """
+    """Load the cl100k_base encoding once, or ``None`` when it can't be loaded."""
     try:
         return tiktoken.get_encoding("cl100k_base")
     except Exception:  # any load failure (network, cache perms) degrades the same way
@@ -52,15 +47,7 @@ def _encoding() -> tiktoken.Encoding | None:
 
 
 def count_tokens(text: str) -> int:
-    """Count tokens in ``text`` (approximate; see module docstring).
-
-    Args:
-        text: The text to count.
-
-    Returns:
-        The cl100k_base token count, or a chars/4 estimate if the encoding
-        could not be loaded.
-    """
+    """Count tokens in ``text`` (approximate; see module docstring)."""
     encoding = _encoding()
     if encoding is None:
         return len(text) // _FALLBACK_CHARS_PER_TOKEN
@@ -73,15 +60,6 @@ def truncate_to_tokens(text: str, max_tokens: int) -> str:
     The contextualizer's cheap first cut of an oversized document preamble;
     the served tokenizer then has the last word on whether the cut fits
     (``varagity.context.contextual.fit_document_preamble``).
-
-    Args:
-        text: The text to truncate.
-        max_tokens: Maximum tokens to keep (must be non-negative).
-
-    Returns:
-        ``text`` unchanged when it fits, otherwise its first ``max_tokens``
-        tokens decoded back to a string (chars/4 estimate if the encoding
-        could not be loaded).
 
     Raises:
         ValueError: If ``max_tokens`` is negative.

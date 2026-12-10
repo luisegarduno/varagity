@@ -28,8 +28,8 @@ class FakeStore:
         self.records: list[ChunkRecord] = []
         self.embeddings: list[list[float]] = []
         self.closed = False
-        # The corpus lock (ADR-019): ``restoring`` stands in for a restore
-        # holding it exclusively in another process.
+        # ``restoring`` stands in for a restore holding the corpus lock
+        # exclusively in another process.
         self.restoring = restoring
         self.lock_modes: list[str] = []
         self.lock_held = False
@@ -192,8 +192,8 @@ class CountingContextLLM(FakeContextLLM):
         return digit_split_count(text)
 
 
-# The identity path (plan decision #2): pin CONTEXTUALIZE off so these tests
-# exercise the non-contextual baseline regardless of the machine's .env.
+# Pin CONTEXTUALIZE off so these tests exercise the non-contextual baseline
+# regardless of the machine's .env.
 @pytest.fixture
 def pinned_settings(settings_env: Callable[..., None]) -> None:
     settings_env(
@@ -338,7 +338,7 @@ def test_original_index_monotonic_from_store_watermark(pinned_settings: None, co
 def test_heading_path_flows_from_chunk_metadata_to_records(
     pinned_settings: None, settings_env: Callable[..., None], corpus: Path
 ) -> None:
-    """A heading-aware strategy's breadcrumb lands on the stored record (v2 §7)."""
+    """A heading-aware strategy's breadcrumb lands on the stored record."""
     settings_env(CHUNKING_STRATEGY="markdown_aware")
     store = FakeStore()
     ingest_corpus(str(corpus), store=store, embeddings=FakeEmbeddings(), verbose=0)
@@ -553,7 +553,7 @@ class TestOnFileObserver:
 
 
 class TestContextualization:
-    """The contextual path (spec §9.4; plan decision #2)."""
+    """The contextual path."""
 
     def test_blurb_lands_in_context_with_composition(
         self, contextual_settings: None, corpus: Path
@@ -564,13 +564,11 @@ class TestContextualization:
 
         assert summary.ingested == 2
         assert len(store.records) > 0
-        # one LLM call per chunk
         assert len(llm.prompts) == len(store.records)
         for record in store.records:
             assert record.context is not None
             assert record.context.startswith("Situating blurb #")
             assert "<think>" not in record.context  # clean_response applied
-            # spec §9.4 composition, via ChunkRecord.create
             assert record.contextualized_content == f"{record.context}\n\n{record.content}"
 
         # embed_passages received the *contextualized* texts, not the raw chunks
@@ -715,7 +713,7 @@ class TestReingest:
 
 
 class TestDualWrite:
-    """Spec §9.6: every chunk lands in both stores, or the file fails."""
+    """Every chunk lands in both stores, or the file fails."""
 
     def test_both_stores_receive_the_same_chunks(self, pinned_settings: None, corpus: Path) -> None:
         store, bm25 = FakeStore(), FakeBM25()
@@ -813,7 +811,7 @@ def test_every_discovery_bucket_has_a_registered_parser() -> None:
 
 
 class TestCorpusLock:
-    """Every ingest holds the corpus lock shared for its whole run (ADR-019)."""
+    """Every ingest holds the corpus lock shared for its whole run."""
 
     def test_the_shared_lock_covers_every_write_and_is_released(
         self, pinned_settings: None, corpus: Path

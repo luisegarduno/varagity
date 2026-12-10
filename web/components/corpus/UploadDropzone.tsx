@@ -9,10 +9,10 @@ import { useUpload } from "@/lib/use-upload";
 import { cn } from "@/lib/utils";
 
 /**
- * Drag-drop / click-to-pick upload into `DOCS_PATH` (spec_v2 §4.2).
- * The validate → upload → report machinery lives in the `useUpload` hook
- * (spec_v3 §5.3); this component owns only the dropzone chrome, the
- * per-file outcome rows, and a folder drop's one-line summary.
+ * Drag-drop / click-to-pick upload into `DOCS_PATH`.
+ * The validate → upload → report machinery lives in the `useUpload` hook;
+ * this component owns only the dropzone chrome, the per-file outcome rows,
+ * and a folder drop's one-line summary.
  * Uploading does **not** ingest — that's the explicit ingest action.
  *
  * Dropping a folder keeps its structure; the click-to-pick input is files

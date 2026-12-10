@@ -1,12 +1,12 @@
 /**
- * Which corpus a chat turn targets (spec_graphrag §4.2).
+ * Which corpus a chat turn targets.
  *
  * The composer's source selector fills `ChatRequest.corpus`; a query
- * router will later fill the same field, changing no contract. Its value
- * is **derived, never persisted** (stage-2 decision #20): a conversation
- * that last answered from the graph keeps answering from the graph, and
- * the transcript already in the query cache is where that fact lives — so
- * there is no third place for it to go stale.
+ * router could fill the same field later, changing no contract. Its value
+ * is **derived, never persisted**: a conversation that last answered from
+ * the graph keeps answering from the graph, and the transcript already in
+ * the query cache is where that fact lives — so there is no third place
+ * for it to go stale.
  */
 import type { ChatMessage, TargetCorpus } from "@/lib/api";
 
@@ -39,10 +39,10 @@ export function asTargetCorpus(value: string | null | undefined): TargetCorpus |
  * The corpus the newest assistant turn asked for, or `null`.
  *
  * Reads the *request*, not the outcome: a graph turn that degraded to a
- * chunk answer still persisted `target_corpus="graph"` (ADR-017 — the
- * request is part of the record), and the selector should stay where the
- * user left it rather than silently flip back on a degrade. Pre-stage-2
- * history carries `null`, which reads as chunk RAG.
+ * chunk answer still persisted `target_corpus="graph"` (the request is
+ * part of the record), and the selector should stay where the user left it
+ * rather than silently flip back on a degrade. History from before the
+ * graph corpus carries `null`, which reads as chunk RAG.
  */
 export function lastTargetCorpus(
   messages: readonly ChatMessage[] | null | undefined,

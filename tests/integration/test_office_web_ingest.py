@@ -5,7 +5,7 @@ Real Docling conversions of the committed ``.docx``/``.pptx``/``.xlsx``/
 → store — so the planted facts land in stored chunks with the right
 provenance. Stores/embeddings are the in-memory fakes: what's under test
 is the office/web extraction path, not the databases. No OCR engines are
-involved (digital text — spec_v2 §8.2).
+involved: these formats carry digital text.
 """
 
 import logging

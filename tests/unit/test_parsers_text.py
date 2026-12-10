@@ -1,4 +1,4 @@
-"""Unit tests for the text parser and the parser registry (spec §15.2)."""
+"""Unit tests for the text parser and the parser registry."""
 
 from pathlib import Path
 

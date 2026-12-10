@@ -1,10 +1,9 @@
-"""Shared Docling conversion core for every rich-document parser (spec_v2 §8.2).
+"""Shared Docling conversion core for every rich-document parser.
 
-The generic machinery ``parsers/pdf.py`` proved in v1 — ``DocumentConverter``
-conversion → structure-aware markdown export → hyphen repair → page/character
-provenance → ``varagity.ingest.parsers.base.RawDocument`` assembly —
-lifted out so the office (``.docx``/``.pptx``/``.xlsx``) and web
-(``.html``/``.htm``) parsers reuse one markdown/table/provenance pipeline.
+``DocumentConverter`` conversion → structure-aware markdown export → hyphen
+repair → page/character provenance → ``RawDocument`` assembly, shared by
+the PDF, image, office and web parsers so they all come out of one
+markdown/table/provenance pipeline.
 
 **No OCR lives here.** The two-pass OCR fallback is PDF-specific (scanned
 pages) and stays in ``pdf.py``; the formats parsed through
@@ -17,9 +16,10 @@ maps each slide to a page and ``.xlsx`` maps each sheet to a page, so
 pagination (``document.pages`` is empty), so ``page`` stays ``None`` — the
 same graceful degradation the text parser uses.
 
-Docling imports are deferred to call time: importing this module (which
-happens on every CLI start via parser self-registration) must not pay for
-Docling's model machinery.
+Every Docling-backed module (these parsers and the ``docling_hybrid``
+chunker) defers its Docling imports to call time: importing it happens on
+every CLI start via self-registration, which must not pay for Docling's
+model machinery.
 """
 
 from pathlib import Path
@@ -43,12 +43,6 @@ def page_char_counts(document: "DoclingDocument") -> dict[int, int]:
     references keep a zero count — the textless-page signal the PDF OCR
     trigger reads. Formats without pagination (``.docx``/``.html``) yield an
     empty mapping.
-
-    Args:
-        document: The converted Docling document.
-
-    Returns:
-        ``{page_no: char_count}`` covering every page of the document.
     """
     counts: dict[int, int] = dict.fromkeys(document.pages, 0)
     for item, _level in document.iterate_items():
@@ -73,12 +67,6 @@ def export_markdown(document: "DoclingDocument") -> str:
     Docling's structure-aware export (headings, GFM tables) with newlines
     normalized to ``\n`` and hyphen-broken words repaired — the exact text
     shape the chunkers expect from every parser.
-
-    Args:
-        document: The converted Docling document.
-
-    Returns:
-        The normalized markdown text.
     """
     text = document.export_to_markdown().replace("\r\n", "\n").replace("\r", "\n")
     return remove_hyphen_space(text)
@@ -89,18 +77,12 @@ def raw_document(
 ) -> RawDocument:
     """Assemble the parser result with provenance metadata.
 
-    Args:
-        path: The source file.
-        text: The normalized extracted text.
-        page_counts: Per-page character counts (for page attribution;
-            empty for non-paginated formats).
-        extraction: ``"text"``, ``"ocr"``, or ``"ocr_fallback"``.
+    ``source_meta["page"]`` is the first page (slide for ``.pptx``, sheet
+    for ``.xlsx``) that contributed text, ``None`` when the format has no
+    pagination.
 
-    Returns:
-        The ``varagity.ingest.parsers.base.RawDocument`` handed to the
-        chunker. ``source_meta`` carries ``page`` — the first page (slide
-        for ``.pptx``, sheet for ``.xlsx``) that contributed text, ``None``
-        when the format has no pagination — and ``extraction``.
+    Args:
+        extraction: ``"text"``, ``"ocr"``, or ``"ocr_fallback"``.
     """
     pages_with_text = [page for page, count in sorted(page_counts.items()) if count > 0]
     source_meta: dict[str, Any] = {
@@ -116,13 +98,10 @@ def raw_document(
 class DoclingParser:
     """Single-pass Docling parser for digital-text formats (no OCR).
 
-    The shared base the ``office`` and ``web`` registrations subclass: one
-    plain ``DocumentConverter`` conversion through the same markdown/table/
-    provenance pipeline as the PDF parser, minus the two-pass OCR fallback
-    (these formats carry digital text — spec_v2 §8.2). The converter is
-    built lazily and cached on the instance (the registry instantiates one
-    parser per process), and the office/web backends are lightweight — no
-    layout-model downloads.
+    The shared base the ``office`` and ``web`` registrations subclass. The
+    converter is built lazily and cached on the instance (the registry
+    instantiates one parser per process), and the office/web backends are
+    lightweight — no layout-model downloads.
     """
 
     def __init__(self) -> None:
@@ -132,19 +111,7 @@ class DoclingParser:
     def extract(self, path: Path, verbose: int | None = None) -> RawDocument:
         """Extract a document's text and provenance via one Docling pass.
 
-        Args:
-            path: The file to convert (any format Docling handles without
-                OCR; discovery routes only this parser's bucket here).
-            verbose: Console verbosity (0–2); defaults to
-                ``settings.DEFAULT_VERBOSE``.
-
-        Returns:
-            The extracted document. ``source_meta`` carries ``page`` (slide
-            for ``.pptx``, sheet for ``.xlsx``, ``None`` for formats
-            without pagination) and ``extraction="text"`` (never OCR).
-
         Raises:
-            ValueError: If ``verbose`` is invalid.
             docling.exceptions.ConversionError: If conversion fails (a
                 malformed file) — the loader counts the file as failed and
                 the run continues.
@@ -156,14 +123,7 @@ class DoclingParser:
         return raw_document(path, text, page_char_counts(document), extraction="text")
 
     def _convert(self, path: Path) -> "DoclingDocument":
-        """Run the (cached) Docling converter on one file.
-
-        Args:
-            path: The file to convert.
-
-        Returns:
-            The converted Docling document.
-        """
+        """Run the (cached) Docling converter on one file."""
         if self._converter is None:
             from docling.document_converter import DocumentConverter
 
