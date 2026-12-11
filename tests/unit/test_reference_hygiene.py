@@ -33,13 +33,6 @@ _EXCLUDED = (
     "tests/unit/test_reference_hygiene.py",  # holds the patterns
 )
 
-# Areas the comment pass hasn't reached yet, which keep their citations until it
-# does. Each entry is a list of path prefixes. A sweep deletes its area once the
-# area is clean, and the last test below fails on an area with nothing left to exempt.
-_NOT_YET_SWEPT: dict[str, list[str]] = {
-    "CLAUDE.md": ["CLAUDE.md"],
-}
-
 _ROLE = re.compile(r":(?:func|meth|class|data|mod|attr|exc|obj):`")
 _CITATION = re.compile(
     r"(?<!ADR-\d{3}\s)§"
@@ -87,13 +80,6 @@ def _hits(pattern: re.Pattern[str]) -> dict[str, list[str]]:
     return hits
 
 
-def _pending_area(path: str) -> str | None:
-    for area, prefixes in _NOT_YET_SWEPT.items():
-        if path.startswith(tuple(prefixes)):
-            return area
-    return None
-
-
 def test_no_sphinx_roles() -> None:
     hits = [line for lines in _hits(_ROLE).values() for line in lines]
     assert not hits, (
@@ -104,22 +90,8 @@ def test_no_sphinx_roles() -> None:
 
 
 def test_citations_resolve_from_a_fresh_clone() -> None:
-    hits = [
-        line
-        for path, lines in _hits(_CITATION).items()
-        if _pending_area(path) is None
-        for line in lines
-    ]
+    hits = [line for lines in _hits(_CITATION).values() for line in lines]
     assert not hits, (
         "These cite specs or plans that aren't in the repo, so a clone can't follow them. "
         "State the reason in one line instead:\n" + "\n".join(hits)
-    )
-
-
-def test_every_pending_area_still_has_citations() -> None:
-    still_citing = {_pending_area(path) for path in _hits(_CITATION)}
-    clean = [area for area in _NOT_YET_SWEPT if area not in still_citing]
-    assert not clean, (
-        "These areas cite nothing any more. Delete them from _NOT_YET_SWEPT so they "
-        "stay that way: " + ", ".join(clean)
     )

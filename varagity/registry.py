@@ -4,7 +4,10 @@ Parsers, chunking strategies, retrieval methods, chat engines, graph engines
 and message sources each keep one ``Registry`` in their package's ``base.py``.
 An implementation registers itself with ``@register("name")`` when its module
 is imported, and the package ``__init__`` imports every implementation module,
-so adding one is a new file plus its import line, with no caller edits.
+so adding one is a new file plus its import line, with no caller edits. The
+retrievers, chat engines and graph engines also have their names in a
+``varagity.config`` validator's tuple, which a new one joins (that module's
+docstring says why).
 """
 
 from collections.abc import Callable
