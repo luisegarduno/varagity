@@ -45,6 +45,11 @@ export function QueryBusBridge() {
 
     const offSettings = onSettingsChanged(() => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      // GRAPH_ENABLED is a drawer setting, and the graph tab and /graph learn
+      // it from their own queries (a 403 is the "off" state they render), not
+      // from the catalog. Without this they keep saying "turn it on in
+      // Settings" after it was, until a remount or a window focus.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.graph });
     });
 
     return () => {
