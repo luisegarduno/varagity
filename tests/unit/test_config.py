@@ -1,5 +1,7 @@
 """Unit tests for varagity.config."""
 
+import ast
+import re
 from collections.abc import Collection
 from pathlib import Path
 
@@ -82,18 +84,31 @@ def _isolate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 def _assert_config_accepts_exactly(field: str, names: Collection[str], count: int) -> None:
     """Fail with the fix when ``field``'s hard-coded tuple and its registry disagree.
 
-    The name check catches a new implementation; the count, a removed one.
+    The name check catches a new implementation; the tuple read back from the
+    validator's refusal, a removed one the tuple still lists; the count, a
+    registry that changed without this test noticing.
     """
     rejected = []
     for name in sorted(names):
         try:
-            Settings(_env_file=None, **{field: name})
+            accepted = getattr(Settings(_env_file=None, **{field: name}), field)
         except ValidationError:
             rejected.append(name)
+        else:
+            assert accepted == name, f"config.py rewrote {field}={name!r} to {accepted!r}"
     assert not rejected, (
         f"Registered but rejected by config.py: {rejected}. Widen the tuple in its "
         f"{field} validator to match (config.py can't import the registry: the import "
         "would be circular)."
+    )
+    with pytest.raises(ValidationError) as refusal:
+        Settings(_env_file=None, **{field: "__unregistered__"})
+    listed = re.search(rf"{field} must be one of (\([^)]*\))", str(refusal.value))
+    assert listed is not None, f"{field}'s refusal no longer lists its tuple: {refusal.value}"
+    unregistered = set(ast.literal_eval(listed.group(1))) - set(names)
+    assert not unregistered, (
+        f"config.py's {field} tuple lists {sorted(unregistered)}, which nothing registers: "
+        "drop them from the tuple."
     )
     assert len(names) == count, (
         f"The {field} vocabulary has {len(names)} names, not {count}: make the tuple in "
