@@ -52,7 +52,8 @@ export const queryKeys = {
   /**
    * Every graph key at once — status, documents, slices, entities — by
    * prefix. Never a query's own key: it exists to invalidate them all, which
-   * a graph restore does (the whole graph was just replaced).
+   * a graph restore does (the whole graph was just replaced), and so does a
+   * settings change, which may have flipped `GRAPH_ENABLED`.
    */
   graph: ["graph"] as const,
   /**
