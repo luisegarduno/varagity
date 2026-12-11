@@ -53,11 +53,11 @@ export interface BackupRunHandle {
  * tabs can host the same panel: attach to the stream once on mount,
  * re-attach after a successful start, and invalidate the corpus's
  * `["backups", …]` list when a run ends — a finished export has a new
- * bundle to show. A
- * finished restore also invalidates what it replaced, and the settings
- * catalog, whose stale flags the restore rewrote: for RAG the document
- * table; for the graph every `["graph", …]` key — its status and sizes, its
- * source listing, and the `/graph` view's cached slices and entities.
+ * bundle to show. A finished restore also invalidates what it replaced,
+ * and the settings catalog, whose stale flags the restore rewrote: for RAG
+ * the document table; for the graph every `["graph", …]` key — its status
+ * and sizes, its source listing, and the `/graph` view's cached slices and
+ * entities.
  *
  * `enabled: false` holds the bundle list back — the graph tab passes it
  * until the status poll says the graph is on, since a disabled graph's
