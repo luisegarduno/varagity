@@ -1,6 +1,11 @@
 # Pinned, so the volumes are varagity_<volume> (the names the docs use)
 # whatever the checkout's folder is called. The fixed container_names
-# already allow only one stack per host.
+# already allow only one stack per host. So every checkout and worktree
+# drives the same project: `up` from a worktree moves the stack onto that
+# worktree's bind mounts and migrations, and `down -v` from anywhere deletes
+# the shared volumes. A throwaway stack needs the main one down and
+# `-p <name>`. Data from before the pin, in a folder not named varagity,
+# is still in <folder>_<volume>.
 name: varagity
 
 services:
