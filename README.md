@@ -213,7 +213,7 @@ bun run dev                        # dev server on :3000 (against NEXT_PUBLIC_AP
 bun run test                       # Vitest unit tests (coverage-gated in CI)
 bun run e2e                        # opt-in Playwright e2e — bring the stack up first
 bun run lint && bun run build
-bun run gen:types                  # regenerate lib/types.ts from the API's OpenAPI schema
+bun run gen:types                  # regenerate lib/types.ts from golden-docs/openapi.json
 ```
 
 `NEXT_PUBLIC_API_URL` is baked in at **build** time — after changing it, rerun
