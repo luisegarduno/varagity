@@ -94,10 +94,18 @@ export function willFlagStale(state: SettingsFormState): boolean {
   return dirtyFields(state).some((field) => field.reingestAffecting);
 }
 
-/** Group fields for rendering, in the drawer's order. */
+const GROUP_ORDER = ["retrieval", "generation", "ingestion", "graph"];
+
+/**
+ * Group fields for rendering, in the drawer's order.
+ *
+ * A group missing from that order still renders, after the known ones in the
+ * order the server lists it: the order once listed only three groups, and the
+ * graph group's fields were dropped without a trace.
+ */
 export function groupFields(state: SettingsFormState): [string, FormField[]][] {
-  const order = ["retrieval", "generation", "ingestion", "graph"];
-  return order
+  const order = new Set([...GROUP_ORDER, ...state.fields.map((field) => field.group)]);
+  return [...order]
     .map((group): [string, FormField[]] => [
       group,
       state.fields.filter((field) => field.group === group),

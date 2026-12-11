@@ -181,4 +181,24 @@ describe("groupFields", () => {
     ]);
     expect(groups[3][1].map((f) => f.name)).toEqual(["GRAPH_ENABLED", "GRAPH_QUERY_MODE"]);
   });
+
+  it("keeps a group the drawer doesn't know, after the known ones", () => {
+    const base = catalog();
+    const unknown = {
+      name: "SOME_NEW_KNOB",
+      value: 1,
+      group: "some_new_group",
+      overridden: false,
+      reingest_affecting: false,
+      choices: null,
+    };
+    const groups = groupFields(initForm(catalog({ settings: [unknown, ...base.settings] })));
+    expect(groups.map(([name]) => name)).toEqual([
+      "retrieval",
+      "generation",
+      "ingestion",
+      "some_new_group",
+    ]);
+    expect(groups[3][1].map((f) => f.name)).toEqual(["SOME_NEW_KNOB"]);
+  });
 });
