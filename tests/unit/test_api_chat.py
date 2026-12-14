@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from prefect.testing.utilities import prefect_test_harness
 
 from tests.sse import parse_sse
 from varagity.api.corpus_gate import CorpusGate, get_corpus_gates
@@ -28,12 +27,7 @@ from varagity.models.llm import GenerationTimings
 from varagity.stores.conversation_store import ConversationSummary
 from varagity.stores.records import RetrievalTrace, RetrievedChunk
 
-
-@pytest.fixture(scope="module", autouse=True)
-def prefect_harness() -> Iterator[None]:
-    """Ephemeral Prefect API so the chat flow runs tracked, hermetically."""
-    with prefect_test_harness():
-        yield
+pytestmark = pytest.mark.usefixtures("prefect_harness")
 
 
 def make_chunk(index: int) -> RetrievedChunk:

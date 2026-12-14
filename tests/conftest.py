@@ -77,3 +77,21 @@ def settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., None
     get_settings.cache_clear()
     yield _set
     get_settings.cache_clear()
+
+
+@pytest.fixture(scope="session")
+def prefect_harness() -> Iterator[None]:
+    """Run flows against one ephemeral Prefect API for the whole process.
+
+    Under xdist that is one per worker that reaches a flow-running test.
+    Prefect 3.7.8 picks the port before its server binds it, so two workers
+    can, rarely, share one server and fail once its owner stops it; a rerun
+    clears that.
+    """
+    # Imported here, so only runs whose tests import Prefect pay its ~4 s import.
+    from prefect.testing.utilities import prefect_test_harness
+
+    # 60 s, not the default 30: a start took ~12 s with 12 workers and ~20 s
+    # with 24, and Prefect's xdist reports (#16397, #20247) settled on 60.
+    with prefect_test_harness(server_startup_timeout=60):
+        yield

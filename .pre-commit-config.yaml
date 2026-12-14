@@ -65,7 +65,7 @@ repos:
         # --no-cov: CI's `uv run pytest`, and a plain local one, enforce the
         # 90% floor; measuring it here cost ~100 s a commit.
         # -n auto --dist worksteal: a worker per physical core, rebalanced
-        # around the few multi-second tests (120 s vs 120 s with `load`).
+        # around the few multi-second tests (~90 s vs ~115 s with `load`).
         entry: uv run pytest -m "not integration and not e2e and not bakeoff" --no-cov -n auto --dist worksteal
         language: system
         pass_filenames: false

@@ -22,7 +22,6 @@ from pathlib import Path
 import psycopg
 import pytest
 from elasticsearch import Elasticsearch
-from prefect.testing.utilities import prefect_test_harness
 
 from varagity.chat import get_chat_engine
 from varagity.chat.base import Turn
@@ -35,14 +34,7 @@ from varagity.retrieval.semantic import SemanticRetriever
 from varagity.stores.bm25_store import ElasticsearchBM25
 from varagity.stores.vector_store import ContextualVectorDB
 
-pytestmark = pytest.mark.e2e
-
-
-@pytest.fixture(scope="module", autouse=True)
-def prefect_harness() -> Iterator[None]:
-    """Ephemeral Prefect API so the flows run tracked, hermetically."""
-    with prefect_test_harness():
-        yield
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("prefect_harness")]
 
 
 CORPUS_PATH = Path(__file__).parents[1] / "fixtures" / "corpus"
