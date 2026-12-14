@@ -2,16 +2,18 @@
 
 Flows execute for real under ``prefect_test_harness`` — an ephemeral API
 with a temporary database — with every service seam stubbed (no Docker, no
-GPU). The harness is module-scoped: it takes several seconds to boot and
-every test here shares it. Stage *logic* is covered by ``test_loader.py``
-and friends; these tests cover the flow layer — stage→task wiring, tracked
-task runs, retry configuration, and the query flow's state dict.
+GPU). The harness is the session's ``prefect_harness``: it takes several
+seconds to boot, so every flow test in the process shares it. Stage *logic*
+is covered by ``test_loader.py`` and friends; these tests cover the flow
+layer — stage→task wiring, tracked task runs, retry configuration, and the
+query flow's state dict.
 """
 
 import dataclasses
 import importlib
 import re
-from collections.abc import Callable, Iterator, Sequence
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -21,7 +23,6 @@ from prefect.cache_policies import NO_CACHE
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import FlowRunFilter
 from prefect.states import State
-from prefect.testing.utilities import prefect_test_harness
 from prometheus_client import REGISTRY
 
 from tests.unit.test_backup_graph import build_workdir
@@ -89,12 +90,7 @@ INGEST_STAGE_NAMES = {
     "store_chunks",
 }
 
-
-@pytest.fixture(scope="module", autouse=True)
-def prefect_harness() -> Iterator[None]:
-    """Run every test in this module against an ephemeral Prefect API."""
-    with prefect_test_harness():
-        yield
+pytestmark = pytest.mark.usefixtures("prefect_harness")
 
 
 @pytest.fixture
@@ -126,12 +122,21 @@ def corpus(tmp_path: Path) -> Path:
     return root
 
 
-def _task_run_names(flow_run_id: UUID) -> list[str]:
-    """Read the base task names tracked for a flow run from the test API."""
-    with get_client(sync_client=True) as client:
-        runs = client.read_task_runs(flow_run_filter=FlowRunFilter(id={"any_": [flow_run_id]}))
-    # Task run names are "<task name>-<slug>".
-    return [run.name.rsplit("-", 1)[0] for run in runs]
+def _task_run_names(flow_run_id: UUID, *, expected: int, timeout: float = 10.0) -> list[str]:
+    """Read the base task names tracked for a flow run, once the server has recorded them.
+
+    The server records task runs from events, after the flow has returned.
+    Past the deadline it returns what it read, so the caller's assertion
+    shows the short list.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        with get_client(sync_client=True) as client:
+            runs = client.read_task_runs(flow_run_filter=FlowRunFilter(id={"any_": [flow_run_id]}))
+        if len(runs) >= expected or time.monotonic() > deadline:
+            # Task run names are "<task name>-<slug>".
+            return [run.name.rsplit("-", 1)[0] for run in runs]
+        time.sleep(0.05)
 
 
 class TestIngestFlow:
@@ -159,7 +164,7 @@ class TestIngestFlow:
 
         # Every stage ran as a tracked task run: discovery once, the five
         # per-file stages once per file.
-        names = _task_run_names(state.state_details.flow_run_id)
+        names = _task_run_names(state.state_details.flow_run_id, expected=11)
         assert set(names) == INGEST_STAGE_NAMES
         assert names.count("discover_documents") == 1
         for per_file in INGEST_STAGE_NAMES - {"discover_documents"}:
@@ -343,7 +348,7 @@ class TestQueryFlow:
             "q?", retriever=retriever, llm=ScriptedLLM("A."), verbose=0, return_state=True
         )
         assert state.is_completed()
-        names = _task_run_names(state.state_details.flow_run_id)
+        names = _task_run_names(state.state_details.flow_run_id, expected=4)
         # condense is always in the graph, simple engine included.
         assert sorted(names) == ["condense_query", "embed_query", "generate_answer", "retrieve"]
 
@@ -663,7 +668,7 @@ class TestEvalFlows:
         assert cache.blurbs() == blurbs_for(dataset)
         assert blurb_cache(tmp_path / "blurbs").load() == blurbs_for(dataset)
         # One task run per document: a retry is the same run's second attempt.
-        names = _task_run_names(state.state_details.flow_run_id)
+        names = _task_run_names(state.state_details.flow_run_id, expected=3)
         assert names == ["fill_document_blurbs"] * 3
 
     def test_a_retry_against_a_server_back_with_another_model_writes_none_of_its_blurbs(
@@ -693,7 +698,7 @@ class TestEvalFlows:
         assert blurb_cache(tmp_path / "blurbs").load() == {(UUID_A, 0): "Chunk 0 of doc_1."}
         assert OTHER_MODEL.encode() not in cache.path.read_bytes()
         # doc_1's task run was the last: the flow stopped with it.
-        names = _task_run_names(state.state_details.flow_run_id)
+        names = _task_run_names(state.state_details.flow_run_id, expected=1)
         assert names == ["fill_document_blurbs"]
 
     def test_a_cookbook_ingest_tracks_each_documents_embed_and_store(
@@ -735,7 +740,7 @@ class TestEvalFlows:
         assert len(store.records) == len(bm25.indexed) == 5
         # One embed and one store per document, and no other stage: nothing
         # is discovered, parsed, chunked or contextualized.
-        names = _task_run_names(state.state_details.flow_run_id)
+        names = _task_run_names(state.state_details.flow_run_id, expected=6)
         assert sorted(names) == ["embed_chunks"] * 3 + ["store_chunks"] * 3
 
     def test_graph_eval_flow_forwards_its_parameters(self, monkeypatch: pytest.MonkeyPatch) -> None:

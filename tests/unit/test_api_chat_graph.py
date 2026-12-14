@@ -8,13 +8,11 @@ way the graph can be unavailable still answers the question and still records
 what was asked for.
 """
 
-from collections.abc import Iterator
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from prefect.testing.utilities import prefect_test_harness
 
 from tests.sse import parse_sse
 from tests.unit.test_api_chat import (
@@ -46,12 +44,7 @@ THREAD = "iMessage;-;+15125550101"
 DOC_KEY = f"{THREAD}::2016-03-04"
 TRANSCRIPT = "Thread: Hardware Talk (participants: Bob, Me)\n\n[18:22] Bob: I built the PC"
 
-
-@pytest.fixture(scope="module", autouse=True)
-def prefect_harness() -> Iterator[None]:
-    """Ephemeral Prefect API so the graph flow runs tracked, hermetically."""
-    with prefect_test_harness():
-        yield
+pytestmark = pytest.mark.usefixtures("prefect_harness")
 
 
 def make_retrieval(mode: str = "mix", *, excerpt_text: str = TRANSCRIPT) -> GraphRetrieval:

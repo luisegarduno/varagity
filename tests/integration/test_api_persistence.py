@@ -16,7 +16,6 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from prefect.testing.utilities import prefect_test_harness
 
 from tests.sse import parse_sse
 from tests.unit.test_api_chat import (
@@ -390,13 +389,6 @@ class TestConversationStoreRoundTrip:
             for name in ("zebra", "Alpha", "beta"):
                 store.create_group(name)
             assert [g.name for g in store.list_groups()] == ["Alpha", "beta", "zebra"]
-
-
-@pytest.fixture(scope="module")
-def prefect_harness() -> Iterator[None]:
-    """Ephemeral Prefect API for the API-over-real-Postgres stream test."""
-    with prefect_test_harness():
-        yield
 
 
 class TestChatStreamPersistsToPostgres:

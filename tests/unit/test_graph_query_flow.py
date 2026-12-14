@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 from prefect.cache_policies import NO_CACHE
-from prefect.testing.utilities import prefect_test_harness
 
 from varagity.chat.base import PreparedQuery, Turn
 from varagity.graph.records import (
@@ -31,12 +30,7 @@ from varagity.pipeline.graph_flow import graph_retrieve_task
 THREAD = "iMessage;-;+15125550101"
 QUESTION = "What does Bob think about computers?"
 
-
-@pytest.fixture(scope="module", autouse=True)
-def prefect_harness() -> Iterator[None]:
-    """Run every test in this module against an ephemeral Prefect API."""
-    with prefect_test_harness():
-        yield
+pytestmark = pytest.mark.usefixtures("prefect_harness")
 
 
 @pytest.fixture(autouse=True)
