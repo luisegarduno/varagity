@@ -1,4 +1,4 @@
-"""Arize Phoenix as an optional viewer of saved eval runs (``eval phoenix``).
+"""Arize Phoenix as a second viewer of saved eval runs (``eval phoenix``).
 
 The ``/evals`` page compares configs, and two runs, in aggregate. Phoenix
 adds the view the page leaves out: the per-question drill-down — where each
@@ -58,10 +58,10 @@ from varagity.eval.runs import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_URL = "http://localhost:6006"
-"""Where the compose profile serves Phoenix (``PHOENIX_PORT`` moves it).
+"""Where compose serves Phoenix (``PHOENIX_PORT`` moves it).
 
-``docker compose --profile phoenix up -d --wait phoenix`` starts it and
-nothing else, and returns once it answers.
+It comes up with the stack; ``docker compose up -d --wait phoenix`` starts
+it alone and returns once it answers.
 """
 
 # One question's saved ranks under one config: each golden chunk id → its
@@ -452,7 +452,7 @@ def _existing_datasets(client: Any, name: str, base_url: str) -> list[str]:
     except httpx.TransportError as error:
         raise PhoenixImportError(
             f"Phoenix isn't answering at {base_url} ({error}): start it with "
-            "`docker compose --profile phoenix up -d --wait phoenix`, or name its address "
+            "`docker compose up -d --wait phoenix`, or name its address "
             "with --url"
         ) from error
     except httpx.HTTPStatusError as error:
@@ -460,8 +460,8 @@ def _existing_datasets(client: Any, name: str, base_url: str) -> list[str]:
         status = f"{code} {error.response.reason_phrase}"
         if code in (401, 403):
             message = (
-                f"Phoenix at {base_url} refused the request ({status}): the compose profile "
-                "runs it with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
+                f"Phoenix at {base_url} refused the request ({status}): compose runs it "
+                "with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
             )
         elif code == 404 or 300 <= code < 400:
             message = (

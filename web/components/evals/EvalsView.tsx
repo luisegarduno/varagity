@@ -36,10 +36,10 @@ import { evalRunQuery, evalRunsQuery } from "@/lib/queries";
 const EVAL_COMMAND = "uv run --group eval main.py eval cookbook";
 
 /**
- * The command that starts the optional Phoenix viewer: named, so compose
- * starts nothing else, and waited on, so it returns once Phoenix answers.
+ * The command that starts the Phoenix viewer: named, so compose starts
+ * nothing else, and waited on, so it returns once Phoenix answers.
  */
-const PHOENIX_COMMAND = "docker compose --profile phoenix up -d --wait phoenix";
+const PHOENIX_COMMAND = "docker compose up -d --wait phoenix";
 
 /** The API's code for a run whose file is not a JSON object it can send (`422`). */
 const UNREADABLE_CODE = "eval_run_unreadable";
@@ -312,8 +312,8 @@ function EvalsShell({ children }: { children: React.ReactNode }) {
 
 /**
  * Under a charted run, alone or compared: where its per-question view is.
- * The page compares configs, and runs, in aggregate; the optional Phoenix
- * viewer shows each question once `eval phoenix` has imported the run.
+ * The page compares configs, and runs, in aggregate; the Phoenix viewer
+ * shows each question once `eval phoenix` has imported the run.
  */
 function DrillDown({ run }: { run: string }) {
   return (

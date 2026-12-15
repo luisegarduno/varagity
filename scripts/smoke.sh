@@ -19,7 +19,7 @@ fail() { printf '  \033[31m✗\033[0m %s\n' "$1" >&2; exit 1; }
 
 echo "[1/11] Service health states"
 for svc in llamacpp infinity-embeddings postgres elasticsearch prefect \
-           varagity-api varagity-web prometheus grafana; do
+           varagity-api varagity-web prometheus grafana varagity-phoenix; do
     status=$(docker inspect --format '{{.State.Health.Status}}' "$svc" 2>/dev/null) \
         || fail "$svc: container not found (is the stack up?)"
     [ "$status" = "healthy" ] || fail "$svc: health is '$status', expected 'healthy'"

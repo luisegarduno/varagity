@@ -20,9 +20,9 @@ Stack: Python 3.12 (uv, FastAPI, Prefect 3, pydantic-settings) over pgvector Pos
 Python goes through `uv` (`uv sync`; the `dev` group includes `eval`); the web app goes through `bun`, run from `web/`. Never `npm`, `yarn` or `pnpm`.
 
 ```bash
-docker compose up -d --wait        # the ten default services; app (the CLI) is the one without a healthcheck
+docker compose up -d --wait        # the eleven default services; app (the CLI) is the one without a healthcheck
 bash scripts/smoke.sh              # 11 sequenced checks against the running stack
-docker compose --profile phoenix up -d --wait phoenix   # optional profiles: phoenix, prefect-exporter, gpu-metrics
+docker compose --profile prefect-exporter up -d   # optional profiles: prefect-exporter, gpu-metrics
 
 uv run main.py ingest              # ingest DOCS_PATH into both stores
 uv run main.py ingest --reingest   # re-process unchanged files (settings changes don't change content hashes)

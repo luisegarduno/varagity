@@ -886,9 +886,7 @@ def _not_an_address(url: str, reason: str) -> str:
 # One address for every status: which advice a refused listing gets follows
 # its status alone.
 _ADDRESS = "http://phoenix:6006"
-_KEY_ADVICE = (
-    "the compose profile runs it with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
-)
+_KEY_ADVICE = "compose runs it with auth off; a Phoenix with auth on needs PHOENIX_API_KEY"
 _ROOT_ADVICE = f"name Phoenix's root address with --url (e.g. {DEFAULT_URL})"
 
 
@@ -903,7 +901,7 @@ class TestPhoenixFailing:
             _import(tmp_path, phoenix)
         message = str(refused.value)
         assert f"isn't answering at {DEFAULT_URL}" in message
-        assert "`docker compose --profile phoenix up -d --wait phoenix`" in message
+        assert "`docker compose up -d --wait phoenix`" in message
         assert "--url" in message
 
     @pytest.mark.parametrize(

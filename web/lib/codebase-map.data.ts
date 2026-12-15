@@ -384,9 +384,9 @@ export const CODEBASE_MAP = {
         id: "phoenix",
         label: "Arize Phoenix",
         kind: "external",
-        sub: "--profile · :6006",
+        sub: ":6006 · eval drill-down",
         detail:
-          "Optional profile. Per-question drill-down of a saved matrix or cookbook run: eval phoenix uploads it as a dataset with one experiment per config, each a lookup into the ranks the run saved. Auth off.",
+          "Per-question drill-down of a saved matrix or cookbook run: eval phoenix uploads it as a dataset with one experiment per config, each a lookup into the ranks the run saved. Auth off.",
       },
 
       {
