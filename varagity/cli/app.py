@@ -10,8 +10,8 @@ Every subcommand but ``eval phoenix`` runs through the Prefect flows
 (``varagity.pipeline``), invoked directly in-process — no worker or
 deployment — so every ingest stage and every question is a tracked run at
 the Prefect UI (``:4200``). ``eval phoenix`` measures nothing: it uploads a
-saved run to the optional Phoenix viewer (``varagity.eval.phoenix``), so it
-is no flow.
+saved run to the Phoenix viewer (``varagity.eval.phoenix``), so it is no
+flow.
 
 An ingest refused by the corpus lock — a backup restore holds the corpus —
 is not a crash: ``ingest`` and ``chat`` say so in one line and exit 1. They
@@ -129,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
         "engines; `eval chat` compares the chat engines on multi-turn conversations; "
         "`eval graph` runs the GraphRAG bake-off (no stores — engines self-store); "
         "`eval phoenix` measures nothing: it uploads a saved matrix or cookbook run to the "
-        "optional Phoenix viewer.",
+        "Phoenix viewer.",
     )
     _add_verbose_option(evaluate, default=argparse.SUPPRESS)
     eval_targets = evaluate.add_subparsers(dest="eval_command", metavar="TARGET")
@@ -207,12 +207,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     eval_phoenix = eval_targets.add_parser(
         "phoenix",
-        help="upload a saved matrix or cookbook run to the optional Phoenix viewer",
+        help="upload a saved matrix or cookbook run to the Phoenix viewer",
         description="Turn a run saved in data/eval/results into a Phoenix dataset named "
         "after it (one example per question) and one experiment per config, for the "
         "per-question drill-down /evals leaves out. Nothing is re-run: each experiment "
         "looks up the ranks the run saved, so no stores, GPUs or Docker containers are "
-        "needed — only Phoenix (`docker compose --profile phoenix up -d --wait phoenix`).",
+        "needed — only Phoenix (`docker compose up -d --wait phoenix`).",
     )
     _add_verbose_option(eval_phoenix, default=argparse.SUPPRESS)
     eval_phoenix.add_argument(

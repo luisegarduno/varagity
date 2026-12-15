@@ -85,11 +85,11 @@ extracted graph is browsable at `/graph`. See
 2. Put documents (`.pdf`; plain text `.txt`/`.md`/`.rst`; the Office
    families incl. OpenDocument and `.csv`; `.html`/`.xhtml`; or images
    `.png`/`.jpg`/… — OCR'd automatically) into `./docs/`, then bring up the
-   stack — ten services with healthchecks;
+   stack — eleven services with healthchecks;
    `--wait` returns once all are green:
     ```bash
     docker compose up -d --wait
-    bash scripts/smoke.sh        # optional: sequenced checks across all ten services
+    bash scripts/smoke.sh        # optional: sequenced checks across all eleven services
     ```
 
 3. Open **[http://localhost:3000](http://localhost:3000)** and ask a question.
@@ -136,16 +136,15 @@ uv run --group eval main.py eval       # retrieval matrix + chunker sweep
 uv run --group eval main.py eval cookbook  # the same strategies on Anthropic's cookbook dataset
 uv run --group eval main.py eval ocr   # OCR engine benchmark (CER/WER, pages/s)
 uv run main.py eval graph              # GraphRAG regression harness (ADR-017)
-uv run --group eval main.py eval phoenix   # a saved run into the optional Phoenix viewer
+uv run --group eval main.py eval phoenix   # a saved run into the Phoenix viewer
 ```
 
 Every eval saves its run in `data/eval/results/`, and the web app's `/evals`
 page opens each one as the tables the CLI printed for it, charting and
-comparing the matrix and cookbook runs. For the per-question view, the
-optional Phoenix profile
-(`docker compose --profile phoenix up -d --wait phoenix`, then
-[http://localhost:6006](http://localhost:6006)) takes a charted run through
-`eval phoenix`, which re-runs nothing — see the
+comparing the matrix and cookbook runs. For the per-question view,
+`eval phoenix` takes a charted run into Phoenix
+([http://localhost:6006](http://localhost:6006)), which comes up with the
+stack, and re-runs nothing — see the
 [runbook](golden-docs/runbook.md#the-phoenix-viewer-eval-phoenix).
 
 Graph **builds** have no CLI command on purpose: the engine's storage is
@@ -180,10 +179,9 @@ it with `uv run python scripts/export_openapi.py`.
 Prefect UI (flow/task runs, logs, timings): [http://localhost:4200](http://localhost:4200).
 Grafana (provisioned dashboards, anonymous viewing): [http://localhost:3001](http://localhost:3001);
 Prometheus: [http://localhost:9090](http://localhost:9090).
-Three more services are optional compose profiles, off by default:
-`prefect-exporter` and `gpu-metrics` (dcgm-exporter) feed Prometheus, and
-`phoenix` is the eval runs' per-question viewer at
-[http://localhost:6006](http://localhost:6006).
+Phoenix (the eval runs' per-question viewer): [http://localhost:6006](http://localhost:6006).
+Two more services are optional compose profiles, off by default:
+`prefect-exporter` and `gpu-metrics` (dcgm-exporter), which feed Prometheus.
 Embeddings API docs (infinity): `http://<bound-interface>:8081/v1/docs` — the
 binding is interface-specific; resolve it with
 `docker compose port infinity-embeddings 8081`.

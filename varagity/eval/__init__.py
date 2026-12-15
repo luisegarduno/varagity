@@ -24,7 +24,7 @@ Every target saves its run as one JSON document in ``data/eval/results/``
 is the read side: what counts as a run, the summary of each that the
 ``/evals`` page lists through the API, and the read that opens one.
 ``varagity.eval.phoenix`` (``eval phoenix``) reads through it too, and
-uploads a saved matrix or cookbook run to the optional Phoenix viewer: a
+uploads a saved matrix or cookbook run to the Phoenix viewer: a
 dataset of its questions and one experiment per config, scored from the
 ranks the run saved, so nothing is re-run.
 

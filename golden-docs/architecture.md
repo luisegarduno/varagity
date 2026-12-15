@@ -15,9 +15,9 @@ papers under `thoughts/tasks/<feature>/`, so a fresh clone doesn't have them.
 
 ## Service topology
 
-Ten default services, one network (`varagity-net`), plus three profile-gated
-ones: two metric exporters and Phoenix, an optional viewer of the saved eval
-runs. All pipeline logic lives in the `varagity` Python package,
+Eleven default services, one network (`varagity-net`), among them Phoenix, a
+second viewer of the saved eval runs, plus two profile-gated metric
+exporters. All pipeline logic lives in the `varagity` Python package,
 which reaches the five backing services from **two peer front-ends**: the
 `app` CLI and the `api` service. The remaining service-to-service edges are
 few and directional: the browser talks to `web` (and, optionally, Grafana
@@ -44,7 +44,7 @@ flowchart TB
         grafana["grafana<br/>provisioned dashboards<br/>:3001"]
         pexp["prefect-exporter<br/>(profile-gated)"]
         dcgm["dcgm-exporter · GPUs<br/>(profile-gated)"]
-        phoenix["phoenix · eval drill-down<br/>(profile-gated)<br/>:6006"]
+        phoenix["phoenix · eval drill-down<br/>:6006"]
 
         web -->|"JSON + SSE"| api
 
@@ -82,17 +82,16 @@ flowchart TB
 | `web` | local `web/Dockerfile` (`NEXT_PUBLIC_API_URL` baked at **build** time) | The Next.js GUI — the only browser-facing app surface; talks only to `api`. Its pages: chat (`/`, `/c/{id}`), `/corpus`, `/graph`, `/map`, and `/evals`, which charts the saved eval runs ([Reading saved runs](pipelines.md#reading-saved-runs-evals)) | `3000` | — |
 | `prometheus` | `prom/prometheus:v3.13.1` | Scrapes `api:/metrics` every 15 s, plus the optional exporters | `${PROMETHEUS_PORT:-9090}` | — |
 | `grafana` | `grafana/grafana:12.3.8` | Dashboards-as-code: provisioned Prometheus datasource + Query/Ingestion/Infra dashboards; anonymous read-only viewing (dev posture) | `${GRAFANA_PORT:-3001}` → `3000` | — |
+| `phoenix` | `arizephoenix/phoenix:22.1.0` | Arize Phoenix, the per-question drill-down of a saved matrix or cookbook run, which `uv run --group eval main.py eval phoenix` imports from the ranks the run saved, re-running nothing ([runbook](runbook.md#the-phoenix-viewer-eval-phoenix)). Auth off; SQLite on the `phoenixdata` volume; nothing scrapes or depends on it | `${PHOENIX_PORT:-6006}` | — |
 | `app` | local `Dockerfile` (uv, non-root) | The Varagity CLI: `ingest`, `chat` (default), `eval` | — | — |
 
-Three services ship **profile-gated**, off by default. The two exporters'
-Prometheus scrape jobs are always configured, so a disabled profile just
-shows `up == 0`; nothing scrapes or depends on Phoenix:
+Two services ship **profile-gated**, off by default. Their Prometheus scrape
+jobs are always configured, so a disabled profile just shows `up == 0`:
 
 | Service | Image | Enable with | Role |
 |---|---|---|---|
 | `prefect-exporter` | `prefecthq/prometheus-prefect-exporter:3.6.1` | `docker compose --profile prefect-exporter up -d` | Flow/task-run metrics polled from the Prefect API; scraped in-network at `:8000` (no host port — `api` owns host 8000) |
 | `dcgm-exporter` | `nvidia/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04` | `docker compose --profile gpu-metrics up -d` | GPU VRAM/utilization via NVIDIA DCGM; scraped in-network at `:9400` |
-| `phoenix` | `arizephoenix/phoenix:22.1.0` | `docker compose --profile phoenix up -d --wait phoenix` (Phoenix alone) | Arize Phoenix, the per-question drill-down of a saved matrix or cookbook run, which `uv run --group eval main.py eval phoenix` imports from the ranks the run saved, re-running nothing ([runbook](runbook.md#the-phoenix-viewer-eval-phoenix)). Host port `${PHOENIX_PORT:-6006}` only; auth off; SQLite on the `phoenixdata` volume |
 
 GPU pinning, VRAM budgets, and healthcheck semantics are operational concerns —
 see the [runbook](runbook.md).
@@ -538,8 +537,8 @@ ships the whole system as one interactive graph at **`/map`** (and this site
 at [Codebase map](map.md)) — entry points,
 the Prefect flows, the chat engines, the pluggable registries, the
 datastores (among them `data/eval/results/`, the saved runs `/evals` reads),
-and the external tools and services (among them Phoenix, the optional eval
-viewer) as cards on a pan/zoom canvas (HTML cards over one SVG edge
+and the external tools and services (among them Phoenix, the eval runs'
+per-question viewer) as cards on a pan/zoom canvas (HTML cards over one SVG edge
 underlay), with the three models folded into favicon chips on the cards that
 call them, the Ingestion / Query path / Graph corpus / Observability groups
 drawn as containers, and click-to-spotlight of downstream flows

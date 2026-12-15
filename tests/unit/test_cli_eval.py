@@ -397,7 +397,7 @@ class TestEvalDispatch:
             raise PhoenixImportError(
                 "Phoenix isn't answering at http://localhost:6006 "
                 "([Errno 111] Connection refused): start it with "
-                "`docker compose --profile phoenix up -d --wait phoenix`, or name its address "
+                "`docker compose up -d --wait phoenix`, or name its address "
                 "with --url"
             )
 

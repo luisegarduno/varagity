@@ -974,11 +974,12 @@ opens that run at k = 5, compared with an earlier cookbook run. Picking a
 run, a comparison or a k rewrites the URL without adding a history entry,
 so a reload or a copied link opens the same view.
 
-**Per-question drill-down** is left to Phoenix, an optional compose profile,
-and a line under each charted run names the two commands. `eval phoenix`
-(`varagity/eval/phoenix.py`, no flow) reads a charted run through the same
-`varagity/eval/runs.py` as the API and uploads it as a Phoenix dataset named
-after the run, one example per question, plus one experiment per config.
+**Per-question drill-down** is left to Phoenix, which comes up with the
+compose stack, and a line under each charted run names the two commands.
+`eval phoenix` (`varagity/eval/phoenix.py`, no flow) reads a charted run
+through the same `varagity/eval/runs.py` as the API and uploads it as a
+Phoenix dataset named after the run, one example per question, plus one
+experiment per config.
 Each experiment's task is a lookup into `per_query[].golden_ranks`, and its
 evaluators score recall@k and pass@k from those ranks at the run's k values,
 so its means are the run's numbers: the ranks are 1-based positions in the
@@ -998,7 +999,7 @@ newest experiments
 | `uv run --group eval main.py eval ocr` | `eval-ocr` (+ ingest subflows) | OCR engine benchmark (CER/WER, pages/s, recall) |
 | `uv run --group eval main.py eval chat` | `eval-chat` (+ ingest subflow) | Multi-turn chat-engine eval over the conversation fixtures ([above](#evaluation-flows)) |
 | `uv run main.py eval graph` | `eval-graph` | GraphRAG regression harness over its own throwaway workdirs (no `--group eval`, no stores — [runbook](runbook.md#the-graphrag-bake-off-eval-graph)) |
-| `uv run --group eval main.py eval phoenix [RUN] [--url URL] [--replace]` | — | Not a flow: uploads a saved matrix or cookbook run (default: the newest `/evals` charts) to the optional Phoenix viewer, re-running nothing. A refusal is one line and exit 1 ([above](#reading-saved-runs-evals), [runbook](runbook.md#the-phoenix-viewer-eval-phoenix)) |
+| `uv run --group eval main.py eval phoenix [RUN] [--url URL] [--replace]` | — | Not a flow: uploads a saved matrix or cookbook run (default: the newest `/evals` charts) to the Phoenix viewer, re-running nothing. A refusal is one line and exit 1 ([above](#reading-saved-runs-evals), [runbook](runbook.md#the-phoenix-viewer-eval-phoenix)) |
 
 The HTTP API is a **peer front-end over the same flows** (spec_v2 §4.9):
 `POST /api/chat` runs `query-stream` — or `graph-query-stream` when the turn

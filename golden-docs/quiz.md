@@ -86,7 +86,7 @@ out of scope for now; it gets its own set later.
       interface, so `localhost:8081` does not reach it. The served model name is
       `infloat/multilingual-e5-large-instruct` — typo and all, verbatim.
 
-### 3. Name the ten default compose services. Which one is the only thing a browser talks to, and what gates bring-up?
+### 3. Name the eleven default compose services. Which one is the only thing a browser talks to, and what gates bring-up?
 
 ??? question "Reveal solution"
 
@@ -101,11 +101,11 @@ out of scope for now; it gets its own set later.
     | `web` | 3000 | The Next.js GUI |
     | `prometheus` | 9090 | Scrapes the API |
     | `grafana` | 3001 | Provisioned dashboards |
+    | `phoenix` | 6006 | Per-question drill-down of saved eval runs |
     | `app` | — | The CLI (`ingest` / `chat` / `eval`) |
 
-    Plus three profile-gated services, off by default: the exporters
-    `prefect-exporter` and `dcgm-exporter`, and `phoenix`, the optional viewer
-    of saved eval runs.
+    Plus two profile-gated services, off by default: the exporters
+    `prefect-exporter` and `dcgm-exporter`.
 
     - Edges: the browser talks to **`web`** only (and, optionally, Grafana and
       Phoenix); `web` talks only to `api`; `api` and `app` reach the five
