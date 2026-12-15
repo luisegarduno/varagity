@@ -51,7 +51,7 @@ browser in a minute — then:
 
 ```bash
 docker compose up -d --wait     # exits 0 once every healthcheck is green
-bash scripts/smoke.sh           # 10 sequenced checks across the default stack
+bash scripts/smoke.sh           # 11 sequenced checks across the default stack
 ```
 
 Either front-end works from here:
@@ -120,7 +120,7 @@ docker compose --profile gpu-metrics up -d        # dcgm-exporter: GPU VRAM/util
 sticky** across plain compose invocations — see
 [the optional exporter profiles](#the-optional-exporter-profiles).
 
-`scripts/smoke.sh` then verifies substance, not just liveness — ten
+`scripts/smoke.sh` then verifies substance, not just liveness — eleven
 sequenced checks over the default stack: (1) every container's health state
 (ten healthchecked services; `app` has no probe), (2) llama.cpp serves
 `/health` and `/v1/models` lists `BASE_MODEL`, (3) infinity answers on its
@@ -131,9 +131,12 @@ schema — `vector` extension, `documents`/`chunks`, all three chunk indexes,
 startup migrations ran), (5) ES cluster health yellow/green, (6) Prefect
 `/api/health`, (7) the API reports every dependency reachable and serves
 `/openapi.json` plus the `varagity_*` metric families at `/metrics`, (8) the
-web app answers on `:3000`, (9) Prometheus is healthy with the
-`varagity-api` scrape target `up`, (10) Grafana is healthy and the anonymous
-search API lists the three provisioned dashboards.
+graph routes answer even with nothing built — `/api/graph/status` is
+well-formed whatever `GRAPH_ENABLED` says, and `/api/graph/documents` lists
+the `./graph-docs` bind mount, (9) the web app answers on `:3000`, (10)
+Prometheus is healthy with the `varagity-api` scrape target `up`, (11)
+Grafana is healthy and the anonymous search API lists the three provisioned
+dashboards.
 
 ## Day-to-day usage
 
