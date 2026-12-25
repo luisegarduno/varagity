@@ -1654,14 +1654,15 @@ class TestLightRAGAdapter:
         """The shipped `GRAPH_QUERY_MODE` vocabulary is this tuple (see test_config)."""
         assert lightrag_adapter.PRIMARY_MODE in lightrag_adapter.QUERY_MODES
 
-    def test_the_environment_pins_hold_the_engine_to_one_slot(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(("slots", "calls"), [(1, "1"), (2, "1"), (4, "3")])
+    def test_a_build_leaves_one_llm_slot_free_for_chat(
+        self, monkeypatch: pytest.MonkeyPatch, slots: int, calls: str
     ) -> None:
-        for name in lightrag_adapter._ENV_PINS:
+        for name in (*lightrag_adapter._ENV_PINS, "MAX_ASYNC_LLM", "MAX_PARALLEL_INSERT"):
             monkeypatch.setenv(name, "stale")
-        lightrag_adapter._pin_env()
-        assert os.environ["MAX_ASYNC_LLM"] == "1"
-        assert os.environ["MAX_PARALLEL_INSERT"] == "1"
+        lightrag_adapter._pin_env(slots)
+        assert os.environ["MAX_ASYNC_LLM"] == calls
+        assert os.environ["MAX_PARALLEL_INSERT"] == calls
         assert os.environ["LIGHTRAG_GRAPH_STORAGE"] == "NetworkXStorage"
 
 

@@ -2,7 +2,7 @@
 
 ``POST /api/graph/build`` must return a run handle immediately: a real
 archive indexes at ADR-017's measured 7.17 s/message, so a full backfill is
-*hours to days* of extraction on the single llama.cpp slot. This module is
+*hours to days* of extraction on one GPU. This module is
 ``varagity.api.ingest_runner``'s shape applied to that job, with the three
 differences a multi-day job forces:
 

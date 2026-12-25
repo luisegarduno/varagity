@@ -102,11 +102,14 @@ class Settings(BaseSettings):
         BASE_MODEL_API_KEY: llama.cpp runs unauthenticated, but the OpenAI
             client requires a value.
         LLM_CONTEXT_TOKENS: The served model's context window, in tokens —
-            must mirror the llama.cpp ``--ctx-size`` in
+            must mirror the llama.cpp ``--kv-unified-per-slot`` in
             ``docker-compose.yml``. llama.cpp (context shift disabled, its
             default) fails a request with a hard 500 once prompt + generated
             tokens reach the window, so generation caps are clamped against
             this value (``varagity.models.llm.LLMClient``).
+        LLM_SLOTS: How many requests llama.cpp decodes at once — must mirror
+            its ``--parallel`` in ``docker-compose.yml``. A graph build
+            keeps all but one busy; the last stays free for a chat turn.
         CONTEXTUALIZE_MAX_TOKENS: Generation cap for the per-chunk situating
             blurbs — sized for a reasoning preamble plus a short blurb,
             deliberately far below the chat-sized ``MAX_TOKENS``: an 8k
@@ -314,6 +317,7 @@ class Settings(BaseSettings):
     MAX_TOKENS: int = 8192
     LLM_TEMPERATURE: float = 0.6
     LLM_CONTEXT_TOKENS: int = 16384
+    LLM_SLOTS: int = 4
     CONTEXTUALIZE_MAX_TOKENS: int = 2048
     CHAT_MODEL_TYPE: str = "default"
     CHAT_ENGINE: str = "simple"
@@ -541,6 +545,7 @@ class Settings(BaseSettings):
             "MAX_TOKENS",
             "TOP_K",
             "LLM_CONTEXT_TOKENS",
+            "LLM_SLOTS",
             "CONTEXTUALIZE_MAX_TOKENS",
         )
         for name in positives:

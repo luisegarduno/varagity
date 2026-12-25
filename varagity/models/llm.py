@@ -121,7 +121,7 @@ def _fit_max_tokens(messages: Sequence[ChatCompletionMessageParam], max_tokens: 
 
     llama.cpp builds have failed a request mid-decode with a hard 500
     ("Context size has been exceeded") once prompt + generated tokens
-    reached ``--ctx-size``. Guarantee ``prompt + cap + headroom ≤
+    reached its window. Guarantee ``prompt + cap + headroom ≤
     LLM_CONTEXT_TOKENS`` instead: a clamped generation stops with
     ``finish_reason=length``, which callers already handle (an unclosed
     ``<think>`` cleans to an empty response, a cut answer stays an answer).

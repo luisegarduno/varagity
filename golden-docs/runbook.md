@@ -953,7 +953,7 @@ real device memory, so the total must fit. Current topology on this host:
 
 | GPU | Card | Service | Steady-state VRAM |
 |---|---|---|---|
-| 0 | RTX 2080 Ti (22.5 GB) | `llamacpp` | ~9.0 GB (MoE experts offloaded to CPU) |
+| 0 | RTX 2080 Ti (22.5 GB) | `llamacpp` | ~10.7 GB with the four default slots, ~9.0 GB with `LLM_SLOTS=1` (MoE experts offloaded to CPU) |
 | 1 | RTX 5060 (8 GB) | `infinity-embeddings` | e5 + reranker ONNX, batch-capped to fit |
 
 Pinning gotchas learned the hard way:

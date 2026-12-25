@@ -363,7 +363,7 @@ flowchart LR
   task boundaries the engine does not have.
 - **Reads never wait for a build.** `graph_retrieve` takes no write lock, so
   a question is answered *during* a backfill — it queues only behind the
-  in-flight extraction call for the single llama.cpp slot.
+  in-flight extraction calls: a build leaves one of the `LLM_SLOTS` free.
 - **The answer is ours, not the engine's** ([ADR-017](adr/ADR-017-graphrag-engine.md)):
   the retrieval-only decision means the engine returns evidence and
   `varagity/graph/answer.py` renders the grounding context (budgeted against

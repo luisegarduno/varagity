@@ -15,8 +15,8 @@ services:
     # Pinned build. `server-cuda` is a moving tag that upstream re-points at
     # each new build, and one such build changed a server default under us
     # (see --parallel below). Bump it on purpose, then re-check what the LLM
-    # client relies on. b12888 has all four: one slot
-    # under --parallel 1, /tokenize at the server root, HTTP 400
+    # client relies on. b12888 has all four: a full window for every slot
+    # under --kv-unified-per-slot, /tokenize at the server root, HTTP 400
     # exceed_context_size_error for a prompt over the window, and
     # finish_reason=length when a generation reaches the window.
     image: ghcr.io/ggml-org/llama.cpp:server-cuda-b12888
@@ -31,18 +31,19 @@ services:
       - ${models_volume}:/models:ro           # no copy — model stays on host disk
     ports:
       - "8080:8080"
-    # --parallel 1 is load-bearing: newer server builds default to FOUR slots
-    # sharing the one --ctx-size KV pool (the default changed under us at
-    # b9935, while the image still tracked the moving server-cuda tag). Two
-    # ~8k contextualization prompts cached on different slots then exhaust
-    # the pool mid-decode ("Context size has been exceeded"). One slot = the
-    # full window per request, plus stable prompt-cache reuse across a
-    # document's chunks.
+    # LLM_SLOTS requests decode at once, 2.8x the tokens per second at four
+    # slots as at one (155 against 55 here), for 1.7 GB more VRAM.
+    # --kv-unified-per-slot is load-bearing, and so is leaving --ctx-size out:
+    # together they size the KV pool to a full window for every slot. With
+    # --ctx-size, all the slots share that one window, and two ~8k prompts
+    # cached on different slots exhaust it mid-decode ("Context size has been
+    # exceeded"). LLM_SLOTS=1 is the old single slot, for a model whose
+    # windows don't fit in VRAM four times over.
     command: >
       -m /models/${BASE_MODEL}
       --host 0.0.0.0 --port 8080
-      --jinja -ngl 99 --threads -1 --ctx-size ${LLM_CONTEXT_TOKENS:-16384}
-      --parallel 1
+      --jinja -ngl 99 --threads -1
+      --parallel ${LLM_SLOTS:-4} --kv-unified --kv-unified-per-slot ${LLM_CONTEXT_TOKENS:-16384}
       --temp 0.6 --min-p 0.0 --top-p 0.95 --top-k 20 --repeat-penalty 1.05
       -ot ".ffn_(up|down)_exps.=CPU"
       --no-webui

@@ -267,7 +267,7 @@ export const CODEBASE_MAP = {
         domain: "huggingface.co",
         sub: "GPU 0 · :8080 · 16k ctx",
         detail:
-          "Qwythos-9B-Claude-Mythos-5 Q8_0 gguf on llama.cpp server-cuda: single slot for a full 16k window per request, MoE expert tensors offloaded to CPU.",
+          "Qwythos-9B-Claude-Mythos-5 Q8_0 gguf on llama.cpp server-cuda: four slots, each with a full 16k window, MoE expert tensors offloaded to CPU.",
       },
       {
         id: "e5",
