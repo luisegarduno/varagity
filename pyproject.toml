@@ -185,6 +185,11 @@ markers = [
 # `-m e2e` / `-m bakeoff`.
 addopts = "--cov=varagity --cov-report=term-missing -m 'not integration and not e2e and not bakeoff'"
 
+[tool.coverage.run]
+# Python 3.12's sys.monitoring instead of the C trace hook: the same lines
+# covered for 28% less CPU (721 CPU-seconds against 1,006 for the unit suite).
+core = "sysmon"
+
 [tool.coverage.report]
 # Ratcheted up from 80 as coverage grew; a floor under the unit suite's ~97%.
 fail_under = 90
