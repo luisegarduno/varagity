@@ -40,6 +40,10 @@ repos:
     hooks:
       - id: mypy
         files: ^(varagity/|main\.py)
+        # The hook's defaults, plus a cache of its own. This hook's packages
+        # differ from the project's, so on one cache it and `uv run mypy` each
+        # threw the other's work away: 21 s and 48 s a run, now about 1 s.
+        args: [--ignore-missing-imports, --scripts-are-modules, --cache-dir=.mypy_cache/pre-commit]
         additional_dependencies:
           - pydantic-settings
           - rich
