@@ -38,12 +38,16 @@ RUN groupadd --gid ${APP_GID} user \
 # with the app image — Docling/EasyOCR/tiktoken downloads survive rebuilds).
 RUN mkdir -p /home/user/.cache && chown -R user:user /home/user/.cache
 
-ADD . /app
-
-# No dev group: the API image serves; it doesn't lint, test or build docs.
 WORKDIR /app
+
+# Dependencies before the source: a code change then reuses this ~2 GB layer
+# instead of writing it again.
+# No dev group: the API image serves; it doesn't lint, test or build docs.
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --no-dev
+
+COPY . .
 
 # Pre-create the graph workdir mount point owned by the app user: the
 # `graphdata` named volume copies this path's ownership on first mount —

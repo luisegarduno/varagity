@@ -24,11 +24,15 @@ RUN groupadd --gid ${APP_GID} user \
 # volume (compose: model_cache:/home/user/.cache) inherits writable ownership.
 RUN mkdir -p /home/user/.cache && chown -R user:user /home/user/.cache
 
-ADD . /app
-
 WORKDIR /app
+
+# Dependencies before the source: a code change then reuses this ~2 GB layer
+# instead of writing it again.
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync
+
+COPY . .
 
 USER user
 

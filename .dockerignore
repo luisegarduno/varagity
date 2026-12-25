@@ -1,24 +1,23 @@
-# Environment
-.venv/
-.env
+# The build context of the two Python images (web/ has its own). An
+# allow-list, because a deny-list grew stale: web/node_modules, .next, the
+# mypy cache, .claude/ and thoughts/ had all slipped in, 1.7 GB per image and
+# written again on every source edit.
+#
+# Left out on purpose, so never add them: .env, the corpora (docs/, and
+# graph-docs/, which holds REAL personal message archives), graph-data/ and
+# data/eval/results/. Compose passes or mounts them at runtime.
+*
 
-# Ingest corpus — bind-mounted at runtime (./docs:/app/docs), never baked in
-docs/
+!main.py
+!pyproject.toml
+!uv.lock
+!varagity/
 
-# Graph corpus + engine workdir — mounted at runtime (./graph-docs:/app/graph-docs
-# bind, graphdata:/app/graph-data volume), never baked in: the corpus holds REAL
-# personal message archives and the workdir runs to gigabytes on a full build
-graph-docs/
-graph-data/
+# What `eval ocr` and `eval graph` read. The other evals start their own store
+# containers, so they run from the host, and the 4.7 MB cookbook dataset only
+# they read stays out.
+!data/eval/*.jsonl
+!data/eval/ocr_truth/
+!tests/fixtures/
 
-# Cookbook eval dataset — 4.7 MB of vendored JSON that only `eval cookbook`
-# reads, and evals run from the host (they start their own store containers),
-# so neither image needs it
-data/eval/cookbook/
-
-# Saved eval runs — the api reads them through a read-only bind
-# (./data/eval/results:/app/data/eval/results:ro), so a new run shows up
-# without a rebuild and no image bakes in whatever runs the host had
-data/eval/results/
-
-.git/
+**/__pycache__/

@@ -1122,7 +1122,7 @@ it can't, so a long run is never lost at the end. A folder Docker did
 recreate root-owned (an `api` container created from the old short-form bind
 still can) takes `sudo chown -R "$USER" data/eval/results`.
 
-The runs are also in `.dockerignore`: they reach the API only through the
+`.dockerignore` keeps the runs out too: they reach the API only through the
 bind, so a new run appears without a rebuild, and no image bakes in whatever
 runs its build host had. Read-only access needs no uid match under the usual
 umask (the evals save their runs world-readable).
