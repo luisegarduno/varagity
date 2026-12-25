@@ -593,6 +593,40 @@ class TestRunnerLifecycle:
         assert snapshot.summary.resumed == 3
         assert snapshot.summary.documents == {"processed": 4, "failed": 1, "pending": 2}
 
+    async def test_progress_is_recorded_only_when_the_counts_move(
+        self, graph_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The feed keeps every frame for replay, and a multi-day build is 200,000 samples."""
+        import varagity.api.graph_runner as runner_module
+
+        monkeypatch.setattr(runner_module, "_SAMPLE_INTERVAL_S", 0.001)
+        build_may_finish = threading.Event()
+
+        class SlowlyIndexing(FakeService):
+            """Reports each count five samples running, then lets the build finish."""
+
+            samples = 0
+
+            def document_statuses(self) -> dict[str, int]:
+                self.samples += 1
+                done = min(self.samples // 5, 2)
+                if self.samples >= 20:
+                    build_may_finish.set()
+                return {"processed": done, "pending": 2 - done}
+
+        service = SlowlyIndexing(tmp_path / "lightrag", gate=build_may_finish)
+        runner, _ = make_runner(tmp_path, service=service)
+        runner.start()
+        await wait_terminal(runner)
+
+        assert service.samples >= 20
+        counts = [
+            (payload.docs_done, payload.docs_total)
+            for name, payload in await collect(runner)
+            if name == EVENT_PROGRESS and payload.stage == "process"
+        ]
+        assert counts == [(0, 2), (1, 2), (2, 2)]
+
     async def test_an_engine_that_will_not_report_statuses_is_no_news(
         self, graph_root: Path, tmp_path: Path
     ) -> None:

@@ -590,18 +590,25 @@ class GraphBuildRunner:
         return sum(count for name, count in statuses.items() if name.lower() in _INFLIGHT_STATUSES)
 
     def _sample_statuses(self, stop: threading.Event) -> None:
-        """Emit engine document-status progress until ``stop`` is set."""
+        """Emit engine document-status progress, when it moves, until ``stop`` is set.
+
+        A sample that repeats the last one is dropped, because the feed keeps
+        every frame for replay: a 112-hour build is 201,600 samples, which
+        held 131 MB and sent 25 MB to each page that opened. The stream stays
+        alive without them (FastAPI pings an idle one every 15 s).
+        """
+        last: tuple[int, int] | None = None
         while not stop.wait(_SAMPLE_INTERVAL_S):
             statuses = self._document_statuses()
             if not statuses:
                 continue
+            counts = (statuses.get("processed", 0), sum(statuses.values()))
+            if counts == last:
+                continue
+            last = counts
             self._emit(
                 EVENT_PROGRESS,
-                GraphBuildProgressEvent(
-                    stage="process",
-                    docs_done=statuses.get("processed", 0),
-                    docs_total=sum(statuses.values()),
-                ),
+                GraphBuildProgressEvent(stage="process", docs_done=counts[0], docs_total=counts[1]),
             )
 
     def _summary(self, run: _RunState, report: BuildReport | None) -> GraphBuildSummaryOut:
