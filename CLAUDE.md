@@ -168,7 +168,7 @@ Torch comes from CPU-only wheels (`[tool.uv.sources]` in `pyproject.toml`): OCR 
 </important>
 
 <important if="a compose service is failing or misbehaving, or you are changing docker-compose.yml">
-- Check the "Troubleshooting quick reference" table at the end of `golden-docs/runbook.md` first. Before changing a pinned setting, read its why: `docker-compose.yml`'s comments give llama.cpp's (`--parallel 1` above all), and the runbook's "The reranker rides the embedding container" gives infinity's `optimum` engine, GPU pinning and `'32;4'` batch cap.
+- Check the "Troubleshooting quick reference" table at the end of `golden-docs/runbook.md` first. Before changing a pinned setting, read its why: `docker-compose.yml`'s comments give llama.cpp's (`--kv-unified-per-slot` above all), and the runbook's "The reranker rides the embedding container" gives infinity's `optimum` engine, GPU pinning and `'32;4'` batch cap.
 - `pgdata` keeps the first-boot Postgres password: after a `.env` edit, host TCP auth fails while `docker compose exec postgres psql` still works (`ALTER USER`, or `down -v`).
 - `NEXT_PUBLIC_API_URL` is baked in at build time, so changing it needs `docker compose build web`. A browser on another machine needs the host's LAN address there and in `API_CORS_ORIGINS`.
 - Elasticsearch runs single-node, so `yellow` is healthy. With the host disk over 90% full, its default watermarks turn it `red` and writes hang; the testcontainers stores turn that check off.

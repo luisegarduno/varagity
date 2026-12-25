@@ -135,13 +135,15 @@ out of scope for now; it gets its own set later.
       e5 and the reranker share it, batch-capped (`'32;4'`) to fit.
     - There is **no VRAM isolation between containers** — both see real device
       memory, so the total must fit.
-    - llama.cpp runs `--parallel 1` deliberately: newer server builds default to
-      four slots sharing one `--ctx-size` KV pool, and two ~8k contextualization
-      prompts on different slots exhausted it mid-decode. One slot means the
-      full window per request plus stable prompt-cache reuse across a
-      document's chunks.
-    - `LLM_CONTEXT_TOKENS` (16384) is compose-interpolated into `--ctx-size`
-      *and* read by the app, so the two cannot drift; `LLMClient` clamps every
+    - llama.cpp decodes `LLM_SLOTS` (4) requests at once, and sizes its KV pool
+      with `--kv-unified-per-slot`, deliberately without `--ctx-size`: under
+      that flag the four slots share one window, and two ~8k contextualization
+      prompts on different slots exhausted it mid-decode. Sized per slot, every
+      request keeps the full window. A document's chunks still reuse the
+      prompt cache: llama.cpp gives a prompt the slot whose cache it matches.
+    - `LLM_CONTEXT_TOKENS` (16384) is compose-interpolated into
+      `--kv-unified-per-slot` *and* read by the app, so the two cannot drift;
+      `LLM_SLOTS` is shared with `--parallel` the same way. `LLMClient` clamps every
       generation cap against it because llama.cpp hard-500s when prompt plus
       generation reach the window instead of stopping gracefully.
 

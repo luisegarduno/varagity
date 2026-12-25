@@ -30,6 +30,7 @@ SETTINGS_ENV_VARS = (
     "MAX_TOKENS",
     "LLM_TEMPERATURE",
     "LLM_CONTEXT_TOKENS",
+    "LLM_SLOTS",
     "CONTEXTUALIZE_MAX_TOKENS",
     "CHAT_MODEL_TYPE",
     "CHAT_ENGINE",
@@ -145,7 +146,8 @@ def test_defaults_load() -> None:
     assert settings.BASE_MODEL_API_KEY == "none"
     assert settings.MAX_TOKENS == 8192
     assert settings.LLM_TEMPERATURE == 0.6
-    assert settings.LLM_CONTEXT_TOKENS == 16384  # mirrors the compose --ctx-size
+    assert settings.LLM_CONTEXT_TOKENS == 16384  # mirrors the compose --kv-unified-per-slot
+    assert settings.LLM_SLOTS == 4  # mirrors the compose --parallel
     assert settings.CONTEXTUALIZE_MAX_TOKENS == 2048
     assert settings.ELASTICSEARCH_URL == "http://elasticsearch:9200"
     assert settings.BM25_INDEX_NAME == "varagity_contextual_bm25"
@@ -196,6 +198,7 @@ class TestSizeValidation:
             "MAX_TOKENS",
             "TOP_K",
             "LLM_CONTEXT_TOKENS",
+            "LLM_SLOTS",
             "CONTEXTUALIZE_MAX_TOKENS",
         ],
     )

@@ -160,7 +160,7 @@ _MIN_TOKENS = 256
 # drift versus the served model's tokenizer (the varagity.models.llm constant).
 _CTX_HEADROOM_TOKENS = 512
 
-# Generous per-call HTTP timeouts: a single-slot llama.cpp queues extraction
+# Generous per-call HTTP timeouts: a busy llama.cpp queues extraction
 # calls, so the wait is the queue, not a hang (LightRAG's own LLM_TIMEOUT
 # otherwise falls back to its gunicorn worker's 150 s — a documented trap).
 _LLM_TIMEOUT_S = 1800.0
@@ -207,8 +207,8 @@ _UNKNOWN_SOURCE = "unknown_source"
 # Storage classes are pinned to the file-based defaults so a stray environment
 # on the machine cannot silently redirect the engine at a real database.
 _ENV_PINS: dict[str, str] = {
-    "MAX_ASYNC_LLM": "1",
-    "MAX_PARALLEL_INSERT": "1",
+    # Not MAX_ASYNC_LLM and MAX_PARALLEL_INSERT: `_pin_env` takes those two
+    # from LLM_SLOTS.
     "EMBEDDING_FUNC_MAX_ASYNC": "2",
     "LLM_TIMEOUT": str(int(_LLM_TIMEOUT_S)),
     "EMBEDDING_TIMEOUT": str(int(_EMBEDDING_TIMEOUT_S)),
@@ -485,7 +485,7 @@ class LightRAGEngine:
     def session(self, workdir: Path) -> Iterator[GraphSession]:
         """Open a LightRAG session storing everything under ``workdir`` (created if absent)."""
         settings = get_settings()
-        _pin_env()
+        _pin_env(settings.LLM_SLOTS)
         # Lazy even though lightrag is a main dependency: the registry stays
         # free to import, so unit tests and CI never pay for the engine —
         # numpy included, since LightRAG's EmbeddingFunc expects an array and
@@ -1083,9 +1083,15 @@ class _LightRAGSession:
             return None
 
 
-def _pin_env() -> None:
-    """Pin LightRAG's import-time environment knobs to single-slot values."""
-    os.environ.update(_ENV_PINS)
+def _pin_env(llm_slots: int) -> None:
+    """Pin LightRAG's import-time environment knobs, its concurrency to the LLM's slots.
+
+    A build takes every slot but one, which stays free for a chat turn. As
+    many documents run side by side, since a short transcript is a single
+    chunk and would otherwise leave the other slots idle.
+    """
+    calls = str(max(1, llm_slots - 1))
+    os.environ.update(_ENV_PINS, MAX_ASYNC_LLM=calls, MAX_PARALLEL_INSERT=calls)
 
 
 def _removed_note(prune_removed: bool, *, removed: int, respanned: int) -> str:
