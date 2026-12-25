@@ -152,8 +152,6 @@ _THREAD_HEADER_RE = re.compile(r"^Thread:\s*(.+?)\s*\(participants:", re.MULTILI
 _EMBEDDING_DIM = 1024
 
 # Generation cap per engine call, then clamped against the context window.
-# Extraction replies are structured records, not prose, so a modest cap keeps
-# a reasoning model from spending the whole window in <think>.
 _MAX_TOKENS = 2048
 _MIN_TOKENS = 256
 # Headroom for the chat template's scaffolding plus the cl100k approximation's
@@ -257,12 +255,13 @@ def make_llm_func(
     model: str,
     temperature: float,
     context_tokens: int,
+    max_tokens: int = _MAX_TOKENS,
+    thinking_tokens: int | None = None,
 ) -> Callable[..., Awaitable[str]]:
-    """Build the async completion callable LightRAG drives every LLM stage with.
+    """Build an async completion callable for LightRAG's LLM stages.
 
     Args:
-        model: Model name to send (llama.cpp echoes it — provenance, not
-            routing).
+        model: Model name to send: provenance, not routing (llama.cpp only echoes it).
     """
 
     async def llm_model_func(
@@ -284,8 +283,9 @@ def make_llm_func(
         response = await client.chat.completions.create(
             model=model,
             messages=messages,
-            max_tokens=fit_max_tokens(messages, _MAX_TOKENS, context_tokens),
+            max_tokens=fit_max_tokens(messages, max_tokens, context_tokens),
             temperature=temperature,
+            extra_body={"thinking_budget_tokens": thinking_tokens} if thinking_tokens else None,
         )
         # Mandatory: LightRAG parses delimiter-grammar records straight out of
         # this string, and an unstripped reasoning stage breaks that silently.
@@ -535,6 +535,24 @@ class LightRAGEngine:
                 # hook above, and the prefix setting is a dead knob.
                 supports_asymmetric=asymmetric,
             ),
+            # Extraction (and the entity summaries) gets a limit on the
+            # thinking alone, and room for a dense chunk's records after it.
+            # Under one 2,048-token cap for both, the served model thought
+            # through all of it, and 24 of 34 calls came back empty. This way
+            # none did. The longest reply that finished took 3,432 tokens;
+            # the cap is there for the 1 in 27 that repeats itself forever.
+            role_llm_configs={
+                "extract": {
+                    "func": make_llm_func(
+                        chat_client,
+                        model=settings.BASE_MODEL,
+                        temperature=settings.LLM_TEMPERATURE,
+                        context_tokens=settings.LLM_CONTEXT_TOKENS,
+                        max_tokens=4096,
+                        thinking_tokens=1024,
+                    )
+                }
+            },
         )
         session = _LightRAGSession(
             rag, QueryParam, workdir=workdir, share_finalizer=finalize_share_data

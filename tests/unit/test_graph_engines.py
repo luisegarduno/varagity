@@ -639,6 +639,33 @@ def lightrag_session(tmp_path: Path, *, llm: Any = None, **kwargs: Any) -> Any:
     return session
 
 
+def capture_lightrag(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Swap the engine library for a stand-in; return what ``LightRAG()`` gets built with."""
+    built_with: dict[str, Any] = {}
+
+    class LightRAG:
+        def __init__(self, **kwargs: Any) -> None:
+            built_with.update(kwargs)
+
+        async def initialize_storages(self) -> None: ...
+
+        async def finalize_storages(self) -> None: ...
+
+    async def initialize_pipeline_status() -> None: ...
+
+    for name, module in {
+        "lightrag": SimpleNamespace(LightRAG=LightRAG, QueryParam=object),
+        "lightrag.kg.shared_storage": SimpleNamespace(
+            finalize_share_data=lambda: None,
+            initialize_pipeline_status=initialize_pipeline_status,
+        ),
+        "lightrag.utils": SimpleNamespace(EmbeddingFunc=lambda **kwargs: kwargs),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(lightrag_adapter, "_pin_env", lambda *_: None)  # writes os.environ
+    return built_with
+
+
 class TestLightRAGSessionLoop:
     """The threading model that lets a query overtake a multi-day build."""
 
@@ -1729,6 +1756,23 @@ class TestLightRAGModelFuncs:
             client, model="m", temperature=0.6, context_tokens=16384
         )
         assert self.run(func("anything")) == ""
+
+    def test_only_extraction_has_its_thinking_limited(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A shared cap let the model think until no room was left for the records."""
+        client = self.client("ok")
+        monkeypatch.setattr(lightrag_adapter, "AsyncOpenAI", lambda **_: client)
+        built_with = capture_lightrag(monkeypatch)
+        with GRAPH_ENGINE_REGISTRY["lightrag"].session(tmp_path):
+            pass
+        self.run(built_with["role_llm_configs"]["extract"]["func"]("extract entities"))
+        self.run(built_with["llm_model_func"]("pick search keywords"))
+        extraction, keywords = client.chat.completions.calls
+        assert extraction["extra_body"] == {"thinking_budget_tokens": 1024}
+        assert extraction["max_tokens"] == 4096
+        assert keywords["extra_body"] is None
+        assert keywords["max_tokens"] == 2048
 
     def test_embeddings_come_back_in_order_without_a_query_prefix(self) -> None:
         """The default: unprefixed, exactly as the ADR-017 bake-off ran."""
