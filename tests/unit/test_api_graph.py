@@ -8,6 +8,7 @@ event replay, the bounded render's no-prune rule, and the resume accounting.
 """
 
 import asyncio
+import shutil
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -73,6 +74,7 @@ class FakeService:
         self.exports: list[tuple[str, int, int]] = []
         self.closes = 0
         self.opens = 0
+        self.resets = 0
         self.lock = threading.Lock()
         self.locked_events: list[str] = []
 
@@ -127,6 +129,11 @@ class FakeService:
     def close(self) -> None:
         self.closes += 1
         self.locked_events.append(f"close (locked={self.lock.locked()})")
+
+    def reset(self) -> None:
+        self.resets += 1
+        self.locked_events.append(f"reset (locked={self.lock.locked()})")
+        shutil.rmtree(self._workdir, ignore_errors=True)
 
     def session(self) -> object:
         self.opens += 1
@@ -559,9 +566,9 @@ class TestRunnerLifecycle:
         runner.start(reingest=True)
         await wait_terminal(runner)
         assert not workdir.exists()  # the fake reopen creates nothing
-        assert (service.closes, service.opens) == (1, 1)
+        assert (service.resets, service.opens) == (1, 1)
         # Like every change to the workdir, the wipe holds the write lock.
-        assert service.locked_events == ["close (locked=True)", "open (locked=True)"]
+        assert service.locked_events == ["reset (locked=True)", "open (locked=True)"]
         assert not service.lock.locked()
 
     async def test_a_plain_build_never_touches_the_workdir(

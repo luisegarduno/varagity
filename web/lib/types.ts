@@ -597,11 +597,11 @@ export interface paths {
          *     pressing Build again after a crash finishes the work instead of
          *     repeating it — the run's summary reports what it inherited as
          *     ``resumed``. That is why ``reingest`` is a separate, explicit flag: it
-         *     is the one path that throws the working directory away.
+         *     is the one path that throws the graph away.
          *
          *     Args:
-         *         payload: ``reingest`` (wipe and re-index — the only thing that
-         *             clears the graph-stale flag), plus the ``message_limit`` /
+         *         payload: ``reingest`` (drop the graph and re-index — the only thing
+         *             that clears the graph-stale flag), plus the ``message_limit`` /
          *             ``since`` bounds that make a minutes-long spot check possible on
          *             an archive whose full build runs for days.
          *
@@ -1782,9 +1782,10 @@ export interface components {
          * @description Body of ``POST /api/graph/build``.
          *
          *     Attributes:
-         *         reingest: Wipe the engine's working directory and index from
-         *             scratch. The **only** thing that clears the graph-stale flag —
-         *             and the only reason to pay a full backfill twice.
+         *         reingest: Drop the graph and index every source again. The **only**
+         *             thing that clears the graph-stale flag. The LLM's finished
+         *             replies are kept, so only transcripts that changed are
+         *             extracted again, or all of them after a model change.
          *         message_limit: Index at most this many messages, newest first — the
          *             bounded escape hatch that makes a minutes-long spot check
          *             possible on an archive whose full build runs for days. A bounded

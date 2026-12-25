@@ -468,10 +468,13 @@ costs nothing the second time.
 and build again. Thread-days whose content is byte-identical are skipped;
 **changed** days are deleted from the graph and re-extracted (the engine's
 own dedup would otherwise keep the stale transcript forever); genuinely new
-days are extracted. Only the difference costs GPU time. `reingest=true` is
-the sledgehammer — it wipes the working directory and re-indexes everything
-— and it is the **only** thing that clears the graph-stale flag that a
-deleted source file sets.
+days are extracted. Only the difference costs GPU time. `reingest=true`
+drops the graph and indexes every source again, and it is the **only** thing
+that clears the graph-stale flag that a deleted source file sets. It keeps
+the LLM's finished replies (the build log reads `rebuild: reusing N of M
+saved LLM replies`), so the GPU re-extracts only the transcripts that
+changed, and everything after a `BASE_MODEL` change. To extract it all
+again anyway, reset the graph (step 7).
 
 **6 · Back it up.** A graph that took days to build is worth a backup:
 Export on the tab writes the whole working directory into

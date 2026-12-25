@@ -871,9 +871,10 @@ class GraphBuildRequest(BaseModel):
     """Body of ``POST /api/graph/build``.
 
     Attributes:
-        reingest: Wipe the engine's working directory and index from
-            scratch. The **only** thing that clears the graph-stale flag —
-            and the only reason to pay a full backfill twice.
+        reingest: Drop the graph and index every source again. The **only**
+            thing that clears the graph-stale flag. The LLM's finished
+            replies are kept, so only transcripts that changed are
+            extracted again, or all of them after a model change.
         message_limit: Index at most this many messages, newest first — the
             bounded escape hatch that makes a minutes-long spot check
             possible on an archive whose full build runs for days. A bounded

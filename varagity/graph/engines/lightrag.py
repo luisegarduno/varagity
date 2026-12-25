@@ -69,7 +69,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.chat import ChatCompletionMessageParam, chat_completion
 
 from varagity.config import get_settings
 from varagity.graph.answer import synthesis_context, synthesis_max_chars, synthesize
@@ -289,7 +289,7 @@ def make_llm_func(
         )
         # Mandatory: LightRAG parses delimiter-grammar records straight out of
         # this string, and an unstripped reasoning stage breaks that silently.
-        return clean_response(response.choices[0].message.content or "")
+        return _reply_text(response.choices[0], system_prompt)
 
     return llm_model_func
 
@@ -481,6 +481,27 @@ class LightRAGEngine:
             version=importlib.metadata.version(ENGINE_PACKAGE),
         )
 
+    def carry_over(self, workdir: Path) -> dict[str, str]:
+        """Keep the LLM's finished replies, which are nearly all of a build's hours.
+
+        LightRAG looks each one up by its whole prompt and the model's name,
+        so a rebuild asks again only where a transcript, the model or
+        LightRAG's own prompt changed. A reply cut off at the token cap is
+        dropped: a rebuild is its chance to finish. So are the answers and
+        keywords cached for queries, which described the graph being dropped.
+        """
+        path = workdir / _LLM_CACHE_FILENAME
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            logger.warning("could not read %s, so the rebuild asks the LLM for everything", path)
+            return {}
+        kept = {key: entry for key, entry in entries.items() if _is_finished_reply(key, entry)}
+        logger.info("rebuild: reusing %d of %d saved LLM replies", len(kept), len(entries))
+        return {_LLM_CACHE_FILENAME: json.dumps(kept, ensure_ascii=False)} if kept else {}
+
     @contextmanager
     def session(self, workdir: Path) -> Iterator[GraphSession]:
         """Open a LightRAG session storing everything under ``workdir`` (created if absent)."""
@@ -522,6 +543,10 @@ class LightRAGEngine:
 
         rag = LightRAG(
             working_dir=str(workdir),
+            # Part of the key LightRAG caches each reply under: left at its
+            # default, a rebuild would replay the last model's replies as the
+            # new one's (``carry_over``).
+            llm_model_name=settings.BASE_MODEL,
             llm_model_func=make_llm_func(
                 chat_client,
                 model=settings.BASE_MODEL,
@@ -545,6 +570,36 @@ class LightRAGEngine:
             yield session
         finally:
             session.close()
+
+
+# LightRAG's reply cache: ``<mode>:<kind>:<hash of the prompt and the model>`` → the reply.
+_LLM_CACHE_FILENAME = "kv_store_llm_response_cache.json"
+# The line LightRAG's extraction prompt asks a finished reply to end on.
+_COMPLETION_MARKER = "<|COMPLETE|>"
+
+
+def _reply_text(choice: chat_completion.Choice, system_prompt: str | None) -> str:
+    """Strip a reply's reasoning, and sign off an extraction the model finished.
+
+    The served model leaves the marker out of most replies it does finish (24
+    of 34), and LightRAG saves no finish reason. Adding it is what tells a
+    whole reply from one cut off at the token cap when a rebuild picks which
+    to keep (``LightRAGEngine.carry_over``).
+    """
+    text = clean_response(choice.message.content or "")
+    asked_for = _COMPLETION_MARKER in (system_prompt or "")
+    if text and asked_for and choice.finish_reason == "stop" and _COMPLETION_MARKER not in text:
+        return f"{text}\n{_COMPLETION_MARKER}"
+    return text
+
+
+def _is_finished_reply(key: str, entry: Any) -> bool:
+    """Whether a cached reply is a build's, and whole."""
+    reply = entry.get("return") if isinstance(entry, Mapping) else None
+    if not isinstance(reply, str):
+        return False
+    kind = key.split(":")[1] if key.count(":") >= 2 else ""
+    return kind == "summary" or (kind == "extract" and _COMPLETION_MARKER in reply)
 
 
 class _LightRAGSession:

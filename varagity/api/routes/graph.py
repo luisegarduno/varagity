@@ -334,11 +334,11 @@ async def start_graph_build(
     pressing Build again after a crash finishes the work instead of
     repeating it — the run's summary reports what it inherited as
     ``resumed``. That is why ``reingest`` is a separate, explicit flag: it
-    is the one path that throws the working directory away.
+    is the one path that throws the graph away.
 
     Args:
-        payload: ``reingest`` (wipe and re-index — the only thing that
-            clears the graph-stale flag), plus the ``message_limit`` /
+        payload: ``reingest`` (drop the graph and re-index — the only thing
+            that clears the graph-stale flag), plus the ``message_limit`` /
             ``since`` bounds that make a minutes-long spot check possible on
             an archive whose full build runs for days.
 

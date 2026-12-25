@@ -435,7 +435,7 @@ and the API is that writer ([ADR-017](adr/ADR-017-graphrag-engine.md)):
 | `vdb_entities.json`, `vdb_relationships.json`, `vdb_chunks.json` | engine | The embedding indexes retrieval searches |
 | `kv_store_full_docs.json`, `kv_store_text_chunks.json`, `kv_store_full_entities.json`, `kv_store_full_relations.json`, `kv_store_entity_chunks.json`, `kv_store_relation_chunks.json` | engine | The extracted text and its derived records |
 | `kv_store_doc_status.json` | engine | Per-document processing status — **the resume ledger**, and what the `varagity_graph_documents{status}` gauge counts |
-| `kv_store_llm_response_cache.json` | engine | Extraction responses, reused by a delete-then-reinsert |
+| `kv_store_llm_response_cache.json` | engine | Extraction responses, keyed by prompt and model: reused by a delete-then-reinsert and, the finished ones, by a `reingest` rebuild |
 | `varagity_manifest.json` | **ours** | `doc_key → {content_sha256, message_guids, thread_name, span}` |
 | `varagity_graph_summary.json` | **ours** | Last known `{entities, relations, message_guids, docs, refreshed_at}` |
 

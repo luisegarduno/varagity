@@ -121,8 +121,10 @@ class FakeEngine:
         fail_close: bool = False,
         storage: EngineFormat = FAKE_FORMAT,
         on_open: Callable[[Path], None] | None = None,
+        carries: dict[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
+        self.carries = carries if carries is not None else {}
         self.fail_open = fail_open
         self.fail_close = fail_close
         self.storage = storage
@@ -136,6 +138,12 @@ class FakeEngine:
 
     def storage_format(self) -> EngineFormat:
         return self.storage
+
+    def carry_over(self, workdir: Path) -> dict[str, str]:
+        # The engine still has its files to choose from, and nothing is open.
+        assert (workdir / "graph.graphml").exists()
+        assert all(session.closed for session in self.sessions)
+        return self.carries
 
     @contextmanager
     def session(self, workdir: Path) -> Iterator[FakeSession]:
@@ -418,6 +426,47 @@ class TestWriteLock:
         with pytest.raises(OSError, match="disk full"), resolved.writing():
             raise OSError("disk full")
         assert resolved.building is False
+
+
+class TestReset:
+    """A rebuild's wipe: the graph goes, what the engine carries over stays."""
+
+    def test_only_what_the_engine_carries_over_survives(
+        self, registered: Any, tmp_path: Path
+    ) -> None:
+        resolved, engine = service(registered, tmp_path, carries={"replies.json": '{"a": "é"}'})
+        first = resolved.session()
+        (tmp_path / "graph.graphml").write_text("old")
+        (tmp_path / "replies.json").write_text("every reply")
+        (tmp_path / "nested").mkdir()
+        resolved.reset()
+        assert [path.name for path in tmp_path.iterdir()] == ["replies.json"]
+        assert (tmp_path / "replies.json").read_text(encoding="utf-8") == '{"a": "é"}'
+        assert resolved.session() is not first
+        assert engine.opens == 2
+        resolved.close()
+
+    def test_a_lazy_open_waits_for_the_wipe(self, registered: Any, tmp_path: Path) -> None:
+        """A status poll must not open a session over a half-emptied folder."""
+        resolved, engine = service(registered, tmp_path)
+        (tmp_path / "graph.graphml").write_text("old")
+        seen: list[bool] = []
+
+        def carry_over(workdir: Path) -> dict[str, str]:
+            poll = threading.Thread(target=resolved.session, daemon=True)
+            poll.start()
+            poll.join(timeout=0.2)
+            seen.append(poll.is_alive() and engine.opens == 0)
+            polls.append(poll)
+            return {}
+
+        polls: list[threading.Thread] = []
+        engine.carry_over = carry_over  # type: ignore[method-assign]
+        resolved.reset()
+        polls[0].join(timeout=5)
+        assert seen == [True]
+        assert engine.opens == 1
+        resolved.close()
 
 
 class TestStorageFormat:

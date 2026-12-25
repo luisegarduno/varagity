@@ -300,6 +300,22 @@ class GraphService:
         except Exception:
             logger.warning("graph session teardown failed", exc_info=True)
 
+    def reset(self) -> None:
+        """Close the session and empty the workdir for a rebuild.
+
+        What the engine carries over (``GraphEngine.carry_over``) is all that
+        survives. The caller holds the write lock; the open lock is held here
+        throughout, so no lazy open (a status poll, a ``/graph`` read) can
+        land on a half-emptied folder.
+        """
+        with self._open_lock:
+            self._close_locked()
+            kept = self._engine.carry_over(self._workdir)
+            shutil.rmtree(self._workdir, ignore_errors=True)
+            for name, content in kept.items():
+                self._workdir.mkdir(parents=True, exist_ok=True)
+                (self._workdir / name).write_text(content, encoding="utf-8")
+
     def staging_dir(self, run_id: str) -> Path:
         """Name the folder a restore extracts a bundle into before the swap.
 
