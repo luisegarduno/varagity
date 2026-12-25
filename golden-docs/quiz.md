@@ -115,7 +115,7 @@ out of scope for now; it gets its own set later.
     - Bring-up is `docker compose up -d --wait`: `app` and `api` declare
       `depends_on: condition: service_healthy` on all five backing services,
       `web` waits on `api`, `grafana` on `prometheus`. Healthcheck quirks worth
-      knowing: llama.cpp's `/health` returns 503 while the model loads (~30 s;
+      knowing: llama.cpp's `/health` returns 503 while the model loads (~5 s, or ~40 s on a first run;
       generous retries cover it), infinity's `/health` is outside the `/v1`
       prefix, a single-node Elasticsearch is `yellow` by design (never gate on
       green), and prefect/api probe with python's urllib because their images

@@ -95,7 +95,7 @@ flowchart LR
 
 | Service | Probe | Semantics to know |
 |---|---|---|
-| `llamacpp` | `curl /health` | Returns **503 while the model loads** (~30 s for the current 9B `.gguf`); the generous `retries: 20` covers it. Also unprioritized under load — a busy server can look slow to probe. |
+| `llamacpp` | `curl /health` | Returns **503 while the model loads** (~5 s for the current 9B `.gguf`, ~40 s the first time, while the GPU kernels compile); the generous `retries: 20` covers it. Also unprioritized under load — a busy server can look slow to probe. |
 | `infinity-embeddings` | `curl /health` | `/health` is **not** under the `/v1` prefix (API routes are). First boot may re-optimize ONNX graphs, which takes a minute. |
 | `postgres` | `pg_isready` | `schema.sql` runs on **first boot only** (empty data dir); everything newer arrives via the API's migration runner ([below](#volumes-and-resets)). |
 | `elasticsearch` | `curl /_cluster/health` | Reachability only — **single-node clusters are `yellow` by design** (replicas can never assign). Never gate on `green`. |
@@ -903,6 +903,7 @@ you need it:
 | `pgdata` | pgvector data — the ingested corpus + metadata, conversations, runtime setting overrides | re-runs `schema.sql` on next boot; the API re-applies all migrations on its next startup |
 | `esdata` | the BM25 index | index recreated on next ingest |
 | `model_cache` | Docling layout/table models + EasyOCR weights (`~/.cache`, shared by the `api` and `app` containers) | re-downloads on next PDF parse |
+| `llamacpp_kernels` | llama.cpp's GPU kernels, compiled by the NVIDIA driver for this card | recompiled at the next start and first prompt, about a minute |
 | `prefect` | the Prefect server's SQLite backing store | run history lost |
 | `prometheus_data` | scraped time-series history | metric history lost — dashboards start empty |
 | `grafana_data` | Grafana's internal state (sessions, preferences) | harmless — the datasource + dashboards re-provision at boot |
@@ -1427,7 +1428,7 @@ context):
 
 | Operation | Observed |
 |---|---|
-| llama.cpp model load | ~30 s |
+| llama.cpp model load | ~5 s (~40 s on an empty `llamacpp_kernels` volume) |
 | Chat decode | ~54 tok/s (slow prefill = MoE CPU-offload signature) |
 | Contextualization | ~8 s/chunk (one LLM call per chunk, per-document prompt-cache grouping) |
 | Fixtures corpus ingest (16 chunks) | ~42 s non-contextual; ~3 min contextual |
