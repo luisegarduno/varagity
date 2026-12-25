@@ -188,6 +188,16 @@ class GraphEngine(Protocol):
         """
         ...
 
+    def carry_over(self, workdir: Path) -> dict[str, str]:
+        """Pick what a rebuild may start from, as file name → content.
+
+        Called with no session open, just before everything under ``workdir``
+        is deleted; the files it names are then written back. That is for work
+        only the same input could repeat, the LLM's replies above all, and
+        never for anything that describes the graph being thrown away.
+        """
+        ...
+
     def storage_format(self) -> EngineFormat:
         """Name the format this engine's working-directory files are in.
 

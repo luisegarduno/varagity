@@ -11,6 +11,8 @@ by doubles so the only untested surface left is the lazy-import block inside
 
 import asyncio
 import importlib.metadata
+import importlib.util
+import json
 import logging
 import os
 import sys
@@ -177,6 +179,81 @@ class TestRegistry:
         """A bundle's folder is the engine's name — the workdir's own name."""
         assert lightrag_adapter.ENGINE_NAME in GRAPH_ENGINE_REGISTRY
         assert GRAPH_ENGINE_REGISTRY["lightrag"].storage_format().name == "lightrag"
+
+
+class TestCarryOver:
+    """What a rebuild keeps of the workdir it empties: replies it would only buy again."""
+
+    FINISHED = "entity<|#|>Bob<|#|>Person<|#|>Bob moves to Lisbon.\n<|COMPLETE|>"
+
+    def write(self, workdir: Path, entries: object) -> None:
+        payload = entries if isinstance(entries, str) else json.dumps(entries)
+        (workdir / "kv_store_llm_response_cache.json").write_text(payload, encoding="utf-8")
+
+    def kept(self, workdir: Path) -> set[str]:
+        files = GRAPH_ENGINE_REGISTRY["lightrag"].carry_over(workdir)
+        assert set(files) <= {"kv_store_llm_response_cache.json"}
+        return {key for content in files.values() for key in json.loads(content)}
+
+    def test_finished_extractions_and_summaries_are_kept_whole(self, tmp_path: Path) -> None:
+        entries = {
+            "default:extract:a1": {"return": self.FINISHED, "original_prompt": "¿Bob?"},
+            "default:summary:b2": {"return": "Bob, who moves to Lisbon."},
+        }
+        self.write(tmp_path, entries)
+        files = GRAPH_ENGINE_REGISTRY["lightrag"].carry_over(tmp_path)
+        assert json.loads(files["kv_store_llm_response_cache.json"]) == entries
+
+    def test_a_reply_cut_off_at_the_token_cap_is_asked_for_again(self, tmp_path: Path) -> None:
+        self.write(
+            tmp_path,
+            {
+                "default:extract:whole": {"return": self.FINISHED},
+                "default:extract:cut": {"return": "entity<|#|>Bob<|#|>Person<|#|>Bob mov"},
+            },
+        )
+        assert self.kept(tmp_path) == {"default:extract:whole"}
+
+    def test_cached_query_work_goes_with_the_graph_it_described(self, tmp_path: Path) -> None:
+        """LightRAG keys an answer by its question alone, so the old graph's would come back."""
+        self.write(
+            tmp_path,
+            {
+                "mix:query:c3": {"return": "Bob lives in Porto."},
+                "mix:keywords:d4": {"return": "{}"},
+                "default:extract:e5": {"return": self.FINISHED},
+            },
+        )
+        assert self.kept(tmp_path) == {"default:extract:e5"}
+
+    @pytest.mark.parametrize("entries", ["{not json", {"default:extract:a": None, "odd": {}}])
+    def test_an_unusable_cache_carries_nothing(self, tmp_path: Path, entries: object) -> None:
+        self.write(tmp_path, entries)
+        assert self.kept(tmp_path) == set()
+
+    def test_an_unbuilt_graph_carries_nothing(self, tmp_path: Path) -> None:
+        assert self.kept(tmp_path / "never-built") == set()
+
+    def test_replies_are_keyed_by_the_model_that_wrote_them(
+        self, tmp_path: Path, settings_env: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Under LightRAG's default name, a new model's rebuild would replay the old one's."""
+        settings_env(BASE_MODEL="served-9b-q8.gguf")
+        built_with = capture_lightrag(monkeypatch)
+        with GRAPH_ENGINE_REGISTRY["lightrag"].session(tmp_path):
+            pass
+        assert built_with["llm_model_name"] == "served-9b-q8.gguf"
+
+    def test_the_names_it_relies_on_are_the_librarys_own(self) -> None:
+        """Read as text: importing ``lightrag`` here would trip the import-light guard."""
+        spec = importlib.util.find_spec("lightrag")
+        assert spec is not None and spec.origin is not None
+        library = Path(spec.origin).parent
+        marker = f'"DEFAULT_COMPLETION_DELIMITER"] = "{lightrag_adapter._COMPLETION_MARKER}"'
+        assert marker in (library / "prompt.py").read_text(encoding="utf-8")
+        assert 'KV_STORE_LLM_RESPONSE_CACHE = "llm_response_cache"' in (
+            library / "namespace.py"
+        ).read_text(encoding="utf-8")
 
 
 class TestMergeBatches:
@@ -637,6 +714,33 @@ def lightrag_session(tmp_path: Path, *, llm: Any = None, **kwargs: Any) -> Any:
     session = new_session(tmp_path, llm=llm, **kwargs)
     session.build([batch(message("g1"), message("g2", when=START + timedelta(minutes=1)))])
     return session
+
+
+def capture_lightrag(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Swap the engine library for a stand-in; return what ``LightRAG()`` gets built with."""
+    built_with: dict[str, Any] = {}
+
+    class LightRAG:
+        def __init__(self, **kwargs: Any) -> None:
+            built_with.update(kwargs)
+
+        async def initialize_storages(self) -> None: ...
+
+        async def finalize_storages(self) -> None: ...
+
+    async def initialize_pipeline_status() -> None: ...
+
+    for name, module in {
+        "lightrag": SimpleNamespace(LightRAG=LightRAG, QueryParam=object),
+        "lightrag.kg.shared_storage": SimpleNamespace(
+            finalize_share_data=lambda: None,
+            initialize_pipeline_status=initialize_pipeline_status,
+        ),
+        "lightrag.utils": SimpleNamespace(EmbeddingFunc=lambda **kwargs: kwargs),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(lightrag_adapter, "_pin_env", lambda *_: None)  # writes os.environ
+    return built_with
 
 
 class TestLightRAGSessionLoop:
@@ -1669,14 +1773,20 @@ class TestLightRAGModelFuncs:
     """The engine hooks: the <think> strip and the embedding shape."""
 
     class FakeCompletions:
-        def __init__(self, content: str) -> None:
+        def __init__(self, content: str, finish_reason: str) -> None:
             self.content = content
+            self.finish_reason = finish_reason
             self.calls: list[dict[str, Any]] = []
 
         async def create(self, **kwargs: Any) -> Any:
             self.calls.append(kwargs)
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))]
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content=self.content),
+                        finish_reason=self.finish_reason,
+                    )
+                ]
             )
 
     class FakeEmbeddings:
@@ -1687,8 +1797,8 @@ class TestLightRAGModelFuncs:
             self.calls.append(kwargs)
             return SimpleNamespace(data=[SimpleNamespace(embedding=[0.5, 0.25])])
 
-    def client(self, content: str) -> Any:
-        completions = self.FakeCompletions(content)
+    def client(self, content: str, finish_reason: str = "stop") -> Any:
+        completions = self.FakeCompletions(content, finish_reason)
         return SimpleNamespace(
             chat=SimpleNamespace(completions=completions), embeddings=self.FakeEmbeddings()
         )
@@ -1722,6 +1832,25 @@ class TestLightRAGModelFuncs:
         sent = client.chat.completions.calls[0]["messages"]
         assert [m["role"] for m in sent] == ["system", "user", "user"]
         assert sent[-1]["content"] == "now this"
+
+    @pytest.mark.parametrize(
+        ("reply", "finish_reason", "expected"),
+        [
+            ("entity: Bob", "stop", "entity: Bob\n<|COMPLETE|>"),  # finished, marker left out
+            ("entity: Bob\n<|COMPLETE|>", "stop", "entity: Bob\n<|COMPLETE|>"),
+            ("entity: Bo", "length", "entity: Bo"),  # cut off at the cap
+            ("<think>all thinking</think>", "stop", ""),
+        ],
+    )
+    def test_an_extraction_the_model_finished_is_signed_off(
+        self, reply: str, finish_reason: str, expected: str
+    ) -> None:
+        """The served model forgets the marker, which a rebuild keeps replies by."""
+        func = lightrag_adapter.make_llm_func(
+            self.client(reply, finish_reason), model="m", temperature=0.6, context_tokens=16384
+        )
+        extraction = "List the entities, then output `<|COMPLETE|>`."
+        assert self.run(func("a transcript", system_prompt=extraction)) == expected
 
     def test_an_empty_completion_is_an_empty_string(self) -> None:
         client = self.client("")

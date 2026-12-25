@@ -36,7 +36,6 @@ of the scanned corpus.
 import asyncio
 import dataclasses
 import logging
-import shutil
 import threading
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
@@ -305,9 +304,8 @@ class GraphBuildRunner:
         """Start a background graph build.
 
         Args:
-            reingest: Wipe the engine's working directory first and index
-                from scratch (the only thing that clears the graph-stale
-                flag).
+            reingest: Drop the graph first and index every source again (the
+                only thing that clears the graph-stale flag).
             message_limit: Index at most this many messages, newest first.
             since: Ignore messages older than this date.
 
@@ -549,23 +547,20 @@ class GraphBuildRunner:
         return batches
 
     def _reset_workdir(self) -> None:
-        """Drop the engine's working directory so the build starts clean.
+        """Drop the graph so the build starts clean, then reopen the engine.
 
-        The session is closed first (the engine holds open handles on the
-        files about to be removed) and reopened straight after, which both
-        recreates the directory and keeps the window in which a concurrent
-        *read* could see a half-removed workdir as short as an open takes.
-        Concurrent writes cannot race this: the run holds the graph corpus's
-        gate, so no backup export can be copying the files being removed,
-        and the wipe itself runs under the service's write lock, like every
-        other change to the workdir.
+        ``GraphService.reset`` keeps the LLM's finished replies, so the
+        rebuild that a deleted source file asks for doesn't pay for every
+        other conversation's extraction again. Concurrent writes cannot race
+        this: the run holds the graph corpus's gate, so no backup export can
+        be copying the files being removed, and the wipe itself runs under
+        the service's write lock, like every other change to the workdir.
         """
         workdir = self.service.workdir
         logger.info("reingest: wiping the graph working directory %s", workdir)
         self._emit(EVENT_PROGRESS, GraphBuildProgressEvent(stage="reset"))
         with self.service.writing():
-            self.service.close()
-            shutil.rmtree(workdir, ignore_errors=True)
+            self.service.reset()
             self.service.session()
 
     def _document_statuses(self) -> dict[str, int]:

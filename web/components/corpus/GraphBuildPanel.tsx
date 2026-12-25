@@ -98,9 +98,11 @@ export function GraphBuildPanel({
         A full backfill of a decade-scale archive runs for hours to days. It
         can be stopped at any time — pressing <strong>Build</strong> again
         picks up exactly where it left off, and never re-extracts a
-        thread-day it already finished. <strong>Re-build from scratch</strong>
-        throws the graph away and starts over; it is the only thing that
-        clears the stale flag.
+        thread-day it already finished.{" "}
+        <strong>Re-build from scratch</strong> throws the graph away and
+        indexes every source again, reusing the LLM replies it already has for
+        conversations that have not changed. It is the only thing that clears
+        the stale flag.
       </p>
 
       <div>
