@@ -36,7 +36,7 @@ uv run main.py eval graph                  # graph-engine eval: live GPU service
 uv run --group eval main.py eval phoenix [RUN] [--replace]   # upload a saved run to Phoenix (:6006)
 curl -sX POST localhost:8000/api/graph/build -H 'content-type: application/json' -d '{}'   # graph builds are API-only
 
-uv run pytest                      # unit suite, coverage floor 90% (pre-commit runs it without coverage, in parallel)
+uv run pytest                      # unit suite, coverage floor 90% (pre-commit runs it without coverage, in parallel, when a commit touches what it reads)
 uv run pytest -m integration       # real Postgres/ES via testcontainers (Docker)
 uv run pytest -m e2e               # the full pipeline over tests/fixtures/corpus (Docker)
 uv run pytest -m bakeoff           # the graph engine against the live GPU services
